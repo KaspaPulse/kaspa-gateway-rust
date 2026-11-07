@@ -1,0 +1,46 @@
+[build]
+# Share the single R26 cache across ordinary Cargo and the local qualification scripts.
+# This path resolves relative to the repository root; do not create repo/target again.
+target-dir = "../kgw-r26-local-target-cache"
+
+[term]
+verbose = false
+
+[net]
+git-fetch-with-cli = true
+
+# Ship the Windows executable without a separately installed MSVC runtime.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

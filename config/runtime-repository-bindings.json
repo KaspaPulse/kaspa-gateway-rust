@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "mode": "release-pinned",
+  "description": "Single source of truth for stable Kaspa mainnet/TN10 and opt-in experimental TN13 runtime bindings.",
+  "rules": {
+    "bindingScope": "build-time",
+    "runtimeStartedByBindingTools": false,
+    "externalKaspadExeAllowed": false,
+    "sameExeSelfWorkerRequired": true,
+    "cargoLockMustBeCommitted": true,
+    "releaseModeShouldPinRev": true
+  },
+  "networks": {
+    "mainnet": {
+      "family": "mainline",
+      "repo": "https://github.com/kaspanet/rusty-kaspa.git",
+      "branch": "stable",
+      "rev": "01b532e8b553523216471682649693af92f0fd16",
+      "feature": "official-kaspa-runtime-mainline",
+      "upstreamBranch": "master",
+      "qualificationStatus": "candidate-not-qualified",
+      "nodeAliases": [
+        "kaspad-lib-mainline",
+        "kaspa-core-mainline",
+        "kaspa-grpc-client-mainline",
+        "kaspa-rpc-core-mainline",
+        "kaspa-utils-mainline",
+        "kaspa-wrpc-server-mainline"
+      ],
+      "bridgeAliases": [
+        "kaspa-grpc-client-mainline",
+        "kaspa-rpc-core-mainline",
+        "kaspa-stratum-bridge-mainline"
+      ],
+      "packages": {
+        "node": [
+          "kaspad",
+          "kaspa-core",
+          "kaspa-grpc-client",
+          "kaspa-rpc-core",
+          "kaspa-utils",
+          "kaspa-wrpc-server"
+        ],
+        "bridge": [
+          "kaspa-grpc-client",
+          "kaspa-rpc-core",
+          "kaspa-stratum-bridge"
+        ]
+      }
+    },
+    "testnet10": {
+      "family": "mainline",
+      "repo": "https://github.com/kaspanet/rusty-kaspa.git",
+      "branch": "stable",
+      "rev": "01b532e8b553523216471682649693af92f0fd16",
+      "feature": "official-kaspa-runtime-mainline",
+      "upstreamBranch": "master",
+      "qualificationStatus": "candidate-not-qualified",
+      "nodeAliases": [
+        "kaspad-lib-mainline",
+        "kaspa-core-mainline",
+        "kaspa-grpc-client-mainline",
+        "kaspa-rpc-core-mainline",
+        "kaspa-utils-mainline",
+        "kaspa-wrpc-server-mainline"
+      ],
+      "bridgeAliases": [
+        "kaspa-grpc-client-mainline",
+        "kaspa-rpc-core-mainline",
+        "kaspa-stratum-bridge-mainline"
+      ],
+      "packages": {
+        "node": [
+          "kaspad",
+          "kaspa-core",
+          "kaspa-grpc-client",
+          "kaspa-rpc-core",
+          "kaspa-utils",
+          "kaspa-wrpc-server"
+        ],
+        "bridge": [
+          "kaspa-grpc-client",
+          "kaspa-rpc-core",
+          "kaspa-stratum-bridge"
+        ]
+      }
+    },
+    "testnet13": {
+      "family": "tn13",
+      "repo": "https://github.com/kaspanet/rusty-kaspa.git",
+      "branch": "dagknight",
+      "rev": "ad45e241e6688a14901fd24dd8dc33c5c9a33f40",
+      "feature": "official-kaspa-runtime-tn13",
+      "experimental": true,
+      "enabledByDefault": false,
+      "nodeAliases": [
+        "kaspad-lib-tn13",
+        "kaspa-core-tn13",
+        "kaspa-grpc-client-tn13",
+        "kaspa-rpc-core-tn13",
+        "kaspa-utils-tn13",
+        "kaspa-wrpc-server-tn13"
+      ],
+      "bridgeAliases": [
+        "kaspa-grpc-client-tn13",
+        "kaspa-rpc-core-tn13",
+        "kaspa-stratum-bridge-tn13"
+      ],
+      "packages": {
+        "node": [
+          "kaspad",
+          "kaspa-core",
+          "kaspa-grpc-client",
+          "kaspa-rpc-core",
+          "kaspa-utils",
+          "kaspa-wrpc-server"
+        ],
+        "bridge": [
+          "kaspa-grpc-client",
+          "kaspa-rpc-core",
+          "kaspa-stratum-bridge"
+        ]
+      },
+      "upstreamBranch": "dagknight",
+      "qualificationStatus": "candidate-not-qualified"
+    }
+  }
+}

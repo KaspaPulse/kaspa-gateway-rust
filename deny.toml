@@ -1,0 +1,49 @@
+[advisories]
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/RustSec/advisory-db"]
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "deny"
+# Keep cargo-deny's default unused-ignore behavior (warn). cargo-deny evaluates
+# the active crate graph, while cargo-audit scans Cargo.lock; RUSTSEC-2026-0235
+# is currently lockfile-visible but not encountered in cargo-deny's active graph.
+ignore = [
+  "RUSTSEC-2026-0235",
+]
+
+[licenses]
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "0BSD",
+  "BSL-1.0",
+  "ISC",
+  "CC0-1.0",
+  "Unicode-DFS-2016",
+  "Unicode-3.0",
+  "Zlib",
+  "MPL-2.0",
+  "LGPL-3.0-only",
+  "CDLA-Permissive-2.0",
+  "bzip2-1.0.6",
+  "NCSA",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "warn"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+  "https://github.com/kaspanet/rusty-kaspa",
+  "https://github.com/kaspanet/workflow-perf-monitor-rs",
+]

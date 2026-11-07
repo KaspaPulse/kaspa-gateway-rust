@@ -1,0 +1,57 @@
+[package]
+name = "kaspa-gateway-rk-node"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = []
+kgw-inproc-owner = []
+
+official-kaspa-runtime-mainline = [
+    "kgw-inproc-owner",
+    "dep:kaspad-lib-mainline",
+    "dep:kaspa-core-mainline",
+    "dep:kaspa-grpc-client-mainline",
+    "dep:kaspa-rpc-core-mainline",
+    "dep:kaspa-utils-mainline",
+    "dep:kaspa-wrpc-server-mainline",
+    "kaspa-gateway-rk-bridge/official-kaspa-runtime-mainline"
+]
+
+official-kaspa-runtime-tn13 = [
+    "kgw-inproc-owner",
+    "dep:kaspad-lib-tn13",
+    "dep:kaspa-core-tn13",
+    "dep:kaspa-grpc-client-tn13",
+    "dep:kaspa-rpc-core-tn13",
+    "dep:kaspa-utils-tn13",
+    "dep:kaspa-wrpc-server-tn13",
+    "kaspa-gateway-rk-bridge/official-kaspa-runtime-tn13"
+]
+
+official-kaspa-runtime-all = [
+    "official-kaspa-runtime-mainline",
+    "official-kaspa-runtime-tn13"
+]
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+kaspa-gateway-rk-bridge = { path = "../kaspa-gateway-rk-bridge" }
+
+kaspad-lib-mainline = { package = "kaspad", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "01b532e8b553523216471682649693af92f0fd16", optional = true }
+kaspa-core-mainline = { package = "kaspa-core", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "01b532e8b553523216471682649693af92f0fd16", optional = true }
+kaspa-grpc-client-mainline = { package = "kaspa-grpc-client", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "01b532e8b553523216471682649693af92f0fd16", optional = true }
+kaspa-rpc-core-mainline = { package = "kaspa-rpc-core", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "01b532e8b553523216471682649693af92f0fd16", optional = true }
+kaspa-utils-mainline = { package = "kaspa-utils", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "01b532e8b553523216471682649693af92f0fd16", optional = true }
+kaspa-wrpc-server-mainline = { package = "kaspa-wrpc-server", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "01b532e8b553523216471682649693af92f0fd16", optional = true }
+
+kaspad-lib-tn13 = { package = "kaspad", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
+kaspa-core-tn13 = { package = "kaspa-core", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
+kaspa-grpc-client-tn13 = { package = "kaspa-grpc-client", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
+kaspa-rpc-core-tn13 = { package = "kaspa-rpc-core", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
+kaspa-utils-tn13 = { package = "kaspa-utils", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
+kaspa-wrpc-server-tn13 = { package = "kaspa-wrpc-server", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }

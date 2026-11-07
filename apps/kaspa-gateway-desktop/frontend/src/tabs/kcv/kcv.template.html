@@ -1,0 +1,97 @@
+<section id="kcv" class="page kgw-kcv-root" data-tab-panel="kcv">
+  <div class="kgw-kcv-layout kgw-kcv-v27">
+    <nav class="kgw-explorer-subtabs" role="tablist" aria-label="Explorer sections" data-i18n-aria-label="kgwExplorerKcvNav.sections">
+      <button type="button" class="kgw-explorer-subtab" data-tab="explorer" role="tab" aria-selected="false" data-i18n="kgwExplorerKcvNav.blocksTransactions">Blocks &amp; Transactions</button>
+      <button type="button" class="kgw-explorer-subtab active" data-tab="kcv" role="tab" aria-selected="true" data-i18n="kgwExplorerKcvNav.contracts">Contracts (KCV)</button>
+    </nav>
+    <header class="kgw-kcv-heading kgw-kcv-v27-heading">
+      <h2><span class="kgw-kcv-en">Covenant Explorer</span><span class="kgw-kcv-ar">مستكشف العهود</span></h2>
+      <span id="kcvProofBadge" class="kgw-kcv-proof-badge" role="status" aria-live="polite" aria-label="Verification state"><span class="kgw-kcv-en">Not independently verified</span><span class="kgw-kcv-ar">غير متحقق منه بشكل مستقل</span></span>
+    </header>
+    <section class="kgw-kcv-card kgw-kcv-lookup-card" aria-label="On-demand Kaspa search" data-i18n-aria-label="kgwKcv.search">
+      <div id="kcvSearchCompact" class="kgw-kcv-search-compact" hidden><span id="kcvSearchCompactLabel" dir="auto"></span><button id="kcvSearchExpand" type="button">Edit</button></div>
+      <div id="kcvSearchForm" class="kgw-kcv-search-form">
+        <div class="kgw-kcv-search-row">
+          <input id="kcvLookupKind" type="hidden" value="address" />
+          <div class="kgw-kcv-kind-buttons" role="group" aria-label="Search type">
+            <button id="kcvKindAddress" type="button" aria-pressed="true" class="kgw-kcv-kind-button active"><span class="kgw-kcv-en">Address</span><span class="kgw-kcv-ar">عنوان</span></button>
+            <button id="kcvKindTransaction" type="button" aria-pressed="false" class="kgw-kcv-kind-button"><span class="kgw-kcv-en">Transaction</span><span class="kgw-kcv-ar">معاملة</span></button>
+            <button id="kcvKindCovenant" type="button" aria-pressed="false" class="kgw-kcv-kind-button"><span class="kgw-kcv-en">Covenant</span><span class="kgw-kcv-ar">عهد</span></button>
+          </div>
+          <label for="kcvLookupValue" class="kgw-kcv-visually-hidden"><span class="kgw-kcv-en">Address or identifier</span><span class="kgw-kcv-ar">العنوان أو المعرّف</span></label>
+          <input id="kcvLookupValue" dir="ltr" autocomplete="off" spellcheck="false" maxlength="256" placeholder="kaspa:… / 64 hex" />
+          <button id="kcvLookupRun" class="kgw-kcv-primary-action" type="button"><span class="kgw-kcv-en">Search</span><span class="kgw-kcv-ar">بحث</span></button>
+        </div>
+        <details class="kgw-kcv-source-details">
+          <summary><span class="kgw-kcv-en">Data source &amp; privacy</span><span class="kgw-kcv-ar">مصدر البيانات والخصوصية</span></summary>
+          <p><span class="kgw-kcv-en">Queries are sent only when you press Search. Address and transaction searches use the configured KGW API; results are bounded source data, not independent covenant proof.</span><span class="kgw-kcv-ar">تُرسل الطلبات عند الضغط على بحث فقط. تستخدم العناوين والمعاملات واجهة KGW المحددة؛ النتائج بيانات محدودة من المصدر وليست إثباتًا مستقلاً للعهد.</span></p>
+          <label class="kgw-kcv-external-consent"><input id="kcvUsePublicIndexer" type="checkbox" checked /><span class="kgw-kcv-en">For Covenant IDs, allow the public kascov.io indexer on Search (sends this ID to the provider). Disable here to use KGW only. Indexer claims remain unverified.</span><span class="kgw-kcv-ar">لمعرّفات العهود، السماح باستخدام فهرس kascov.io العام عند البحث (يُرسل المعرّف إلى المزود). أزل الاختيار لاستخدام KGW فقط. بيانات الفهرس ليست إثباتًا.</span></label>
+        </details>
+      </div>
+      <div class="kgw-kcv-journey" aria-label="Search navigation">
+        <button id="kcvGoBack" type="button" hidden><span class="kgw-kcv-en">← Back</span><span class="kgw-kcv-ar">↩ رجوع</span></button>
+        <span id="kcvJourneyHint" class="kgw-kcv-journey-hint"><span class="kgw-kcv-en">Explore connections from the loaded results.</span><span class="kgw-kcv-ar">استكشف الروابط المتاحة من النتائج المحمّلة.</span></span>
+      </div>
+      <nav class="kgw-kcv-result-tabs" role="tablist" aria-label="KCV result sections">
+        <button id="kcvTabSummary" type="button" role="tab" aria-selected="true" aria-controls="kcvPanelSummary" class="kgw-kcv-result-tab active"><span class="kgw-kcv-en">Overview</span><span class="kgw-kcv-ar">نظرة عامة</span></button>
+        <button id="kcvTabTransactions" type="button" role="tab" aria-selected="false" aria-controls="kcvPanelTransactions" class="kgw-kcv-result-tab"><span class="kgw-kcv-en">Transactions</span><span class="kgw-kcv-ar">المعاملات</span></button>
+        <button id="kcvTabOutputs" type="button" role="tab" aria-selected="false" aria-controls="kcvPanelOutputs" class="kgw-kcv-result-tab"><span class="kgw-kcv-en">Outputs &amp; covenants</span><span class="kgw-kcv-ar">المخرجات والعهود</span></button>
+      </nav>
+      <div id="kcvPanelSummary" class="kgw-kcv-result-panel" role="tabpanel" aria-labelledby="kcvTabSummary">
+        <div id="kcvLookupSummary" role="status" aria-live="polite" data-kgw-no-i18n="true">No search requested.</div>
+        <div id="kcvSummaryGrid" class="kgw-kcv-overview-grid"></div>
+        <details class="kgw-kcv-source-details kgw-kcv-result-source">
+          <summary><span class="kgw-kcv-en">Source &amp; coverage</span><span class="kgw-kcv-ar">المصدر ونطاق البيانات</span></summary>
+          <pre id="kcvLookupResults" class="kgw-kcv-source-raw" data-kgw-no-i18n="true"></pre>
+        </details>
+        <button id="kcvCopySummary" type="button" class="kgw-kcv-copy"><span class="kgw-kcv-en">Copy summary</span><span class="kgw-kcv-ar">نسخ الملخص</span></button>
+      </div>
+      <div id="kcvPanelTransactions" class="kgw-kcv-result-panel" role="tabpanel" aria-labelledby="kcvTabTransactions" hidden>
+        <div id="kcvTransactionsTable" class="kgw-kcv-table-slot"></div>
+        <pre id="kcvLookupTransactions" class="kgw-kcv-data-copy" hidden></pre>
+        <button id="kcvCopyTransactions" type="button" class="kgw-kcv-copy"><span class="kgw-kcv-en">Copy loaded transactions</span><span class="kgw-kcv-ar">نسخ المعاملات المحمّلة</span></button>
+      </div>
+      <div id="kcvPanelOutputs" class="kgw-kcv-result-panel kgw-kcv-related-panel" role="tabpanel" aria-labelledby="kcvTabOutputs" hidden>
+        <nav id="kcvRelatedTabs" class="kgw-kcv-inner-tabs" role="tablist" aria-label="Outputs and covenant details">
+          <button id="kcvInnerTabOutputs" type="button" role="tab" aria-selected="false" aria-controls="kcvInnerPanelOutputs" tabindex="-1" hidden><span class="kgw-kcv-en">Outputs</span><span class="kgw-kcv-ar">المخرجات</span></button>
+          <button id="kcvInnerTabCovenants" type="button" role="tab" aria-selected="false" aria-controls="kcvInnerPanelCovenants" tabindex="-1" hidden><span class="kgw-kcv-en">Covenants</span><span class="kgw-kcv-ar">العهود</span></button>
+          <button id="kcvInnerTabVerification" type="button" role="tab" aria-selected="true" aria-controls="kcvInnerPanelVerification" tabindex="0" class="active"><span class="kgw-kcv-en">Verification</span><span class="kgw-kcv-ar">التحقق</span></button>
+          <button id="kcvInnerTabTechnical" type="button" role="tab" aria-selected="false" aria-controls="kcvInnerPanelTechnical" tabindex="-1" hidden><span class="kgw-kcv-en">Technical</span><span class="kgw-kcv-ar">تقني</span></button>
+        </nav>
+        <div class="kgw-kcv-inner-viewport" id="kcvRelatedViewport" aria-label="Selected covenant details">
+          <section id="kcvInnerPanelOutputs" class="kgw-kcv-inner-panel" role="tabpanel" aria-labelledby="kcvInnerTabOutputs" hidden>
+            <div id="kcvOutputsTable" class="kgw-kcv-table-slot"></div>
+            <pre id="kcvLookupOutputs" class="kgw-kcv-data-copy" hidden></pre>
+            <button id="kcvCopyOutputs" type="button" class="kgw-kcv-copy"><span class="kgw-kcv-en">Copy loaded outputs</span><span class="kgw-kcv-ar">نسخ المخرجات المحمّلة</span></button>
+          </section>
+          <section id="kcvInnerPanelCovenants" class="kgw-kcv-inner-panel" role="tabpanel" aria-labelledby="kcvInnerTabCovenants" hidden>
+            <p id="kcvCovenantIndexNote" class="kgw-kcv-covenant-context" role="status" data-kgw-no-i18n="true">Source data are not independent covenant proof.</p>
+            <div id="kcvCovenantLinks" class="kgw-kcv-table-slot"></div>
+          </section>
+          <section id="kcvInnerPanelVerification" class="kgw-kcv-inner-panel" role="tabpanel" aria-labelledby="kcvInnerTabVerification">
+            <pre id="kcvVerificationResult" class="kgw-kcv-verification-status" role="status" aria-live="polite" data-kgw-no-i18n="true">Awaiting inputs.</pre>
+            <section class="kgw-kcv-verification-form" aria-label="Covenant genesis verification">
+              
+            
+            <div class="kgw-kcv-form-grid">
+              <div class="kgw-kcv-field kgw-kcv-wide"><label for="kcvExpectedId" data-i18n="kgwKcvAdvanced.expectedId">Expected covenant ID (64 hex)</label><input id="kcvExpectedId" dir="ltr" autocomplete="off" spellcheck="false" maxlength="64" placeholder="64 hexadecimal characters" /></div>
+              <div class="kgw-kcv-field kgw-kcv-wide"><label for="kcvAuthorizingTx" data-i18n="kgwKcvAdvanced.authorizingTx">Authorizing transaction ID (64 hex)</label><input id="kcvAuthorizingTx" dir="ltr" autocomplete="off" spellcheck="false" maxlength="64" placeholder="64 hexadecimal characters" /></div>
+              <div class="kgw-kcv-field"><label for="kcvAuthorizingIndex" data-i18n="kgwKcvAdvanced.outputIndex">Authorizing output index</label><input id="kcvAuthorizingIndex" type="number" min="0" max="4294967295" value="0" /></div>
+              <div class="kgw-kcv-field kgw-kcv-wide"><label for="kcvAuthorizedOutputs" data-i18n="kgwKcvAdvanced.authorizedOutputs">Authorized outputs (JSON array)</label><textarea id="kcvAuthorizedOutputs" spellcheck="false" rows="6" dir="ltr" placeholder='[{"index":0,"value":30000000,"scriptPublicKeyVersion":0,"scriptHex":"aa20...87"}]'></textarea></div>
+            </div>
+            <button id="kcvVerifyGenesis" type="button" data-i18n="kgwKcvAdvanced.verifyClaim">Verify supplied claim</button>
+            
+          
+            </section>
+            <button id="kcvCopyCovenants" type="button" class="kgw-kcv-copy"><span class="kgw-kcv-en">Copy verification</span><span class="kgw-kcv-ar">نسخ نتيجة التحقق</span></button>
+          </section>
+          <section id="kcvInnerPanelTechnical" class="kgw-kcv-inner-panel" role="tabpanel" aria-labelledby="kcvInnerTabTechnical" hidden>
+            <pre id="kcvLookupRaw" dir="ltr" class="kgw-kcv-source-raw"></pre>
+            <button id="kcvCopyRaw" type="button" class="kgw-kcv-copy"><span class="kgw-kcv-en">Copy source data</span><span class="kgw-kcv-ar">نسخ بيانات المصدر</span></button>
+          </section>
+        </div>
+      </div>
+      <footer class="kgw-kcv-copy-all"><span id="kcvCopyStatus" role="status" aria-live="polite"></span><button id="kcvCopyAll" type="button" class="kgw-kcv-copy"><span class="kgw-kcv-en">Copy loaded data</span><span class="kgw-kcv-ar">نسخ البيانات المحمّلة</span></button></footer>
+    </section>
+  </div>
+</section>
