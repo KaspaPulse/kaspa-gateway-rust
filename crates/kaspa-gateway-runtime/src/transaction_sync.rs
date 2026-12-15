@@ -191,12 +191,7 @@ fn launch_parallel_history_workers(
                     }).await;
                     return;
                 }
-                if count > page_limit {
-                    let _ = tx.send(ParallelHistoryEvent::Failed {
-                        lane, error: format!("API returned overfull accepted page lane={lane} page={page_no} rows={count} limit={page_limit}")
-                    }).await;
-                    return;
-                }
+                // The API client verifies expanded timestamp groups before dispatch.
                 let next = page.next_before;
                 let reason = if count == 0 {
                     Some("empty_page")
@@ -1085,17 +1080,12 @@ async fn sync_transactions_with_config(
         pages += 1;
 
         let raw_count = page.transactions.len();
-        if raw_count > page_limit {
-            return Err(format!(
-                "API returned overfull accepted transaction page address={} page={} rows={} limit={}",
-                address, page_number, raw_count, page_limit
-            ));
-        }
+        // Keep the complete checked page, including tied boundary records.
         let mut unique_page_ids = HashSet::with_capacity(raw_count);
         for (index, raw) in page.transactions.iter().enumerate() {
             let accepted = raw.get("is_accepted").and_then(Value::as_bool) == Some(true);
             let id = transaction_id(raw);
-            if !accepted || block_time_seconds(raw) <= 0 || id.is_none() {
+            if !accepted || block_time_seconds(raw) <= 0 || id.as_deref().is_none_or(|s| s.trim().is_empty()) {
                 return Err(format!(
                     "invalid accepted-only transaction page address={} page={} item={} accepted={} timestamp_valid={} id_present={}",
                     address, page_number, index + 1, accepted,

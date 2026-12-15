@@ -614,7 +614,27 @@ fn aud010_contract(root: &Path) -> Result<(), String> {
         root,
         "apps/kaspa-gateway-desktop/src-tauri/src/lib.rs",
     )?);
-    validate_aud010(&source)
+    validate_aud010(&source)?;
+    let prefix = "apps/kaspa-gateway-desktop/src-tauri/src/";
+    validate_first_input(
+        &normalize_newlines(&read(root, &format!("{prefix}first_input.js"))?),
+        &normalize_newlines(&read(root, &format!("{prefix}first_input.rs"))?),
+    )
+}
+
+// Only the reviewed, local, single-use draft transfer may run alongside
+// the trace flag and the separate test-only WDIO initialization.
+fn validate_first_input(js: &str, bridge: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    for (source, expected) in [
+        (js, "f6e416698804960cf13401a6b850ab67b4f26413560d21315cc7ff77a71689b5"),
+        (bridge, "f56ddbfb519d31412d8c639c07ebed2fa4ec49933a18cabce4136cf5f06b783a"),
+    ] {
+        if format!("{:x}", Sha256::digest(source.as_bytes())) != expected {
+            return Err("AUD-010 unreviewed Explorer input bridge".to_owned());
+        }
+    }
+    Ok(())
 }
 
 fn normalize_newlines(value: &str) -> String {
@@ -705,11 +725,13 @@ fn validate_aud010(source: &str) -> Result<(), String> {
     if seam.matches("append_invoke_initialization_script").count() != 1
         || !seam.contains(GUEST_PATH)
         || !seam.contains("builder.append_invoke_initialization_script(&initialization_script)")
-        || source.matches("append_invoke_initialization_script").count() != 2
+        || source.matches("append_invoke_initialization_script").count() != 3
+        || source.matches("let builder = if first_input::arm() {\n        builder.append_invoke_initialization_script(include_str!(\"first_input.js\"))\n    } else {\n        builder\n    };").count() != 1
+        || source.matches("first_input::listen(app.handle())?;").count() != 1
         || !source.contains("let builder = if kgw_ui_trace_level_v1().is_some() {\n        builder.append_invoke_initialization_script(")
         || !source.contains("Object.defineProperty(globalThis,'__KGW_UI_TRACE_ENABLED__',{value:true})")
     {
-        return Err("AUD-010 requires one test-only guest seam and the fixed opt-in trace flag seam".to_owned());
+        return Err("AUD-010 requires exactly the guarded Explorer input, opt-in trace flag and test-only guest".to_owned());
     }
     if count_regex(source, r"on_page_load\(\|webview, _payload\|") != 0 {
         return Err("late page-load seam must not remain".to_owned());
@@ -1207,6 +1229,19 @@ mod tests {
     #[test]
     fn aud010_real_contract_passes() {
         aud010_contract(&root()).unwrap();
+    }
+
+    #[test]
+    fn aud010_input_bridge_rejects_script_and_guard_drift() {
+        let root = root();
+        let dir = "apps/kaspa-gateway-desktop/src-tauri/src";
+        let get = |file: &str| normalize_newlines(&read(&root, &format!("{dir}/{file}")).unwrap());
+        let js = get("first_input.js");
+        let bridge = get("first_input.rs");
+        let source = get("lib.rs");
+        assert!(validate_aud010(&source.replace("if first_input::arm()", "if true")).is_err());
+        assert!(validate_first_input(&format!("{js}\nextra()"), &bridge).is_err());
+        assert!(validate_first_input(&js, &bridge.replace("if inherited()", "if true")).is_err());
     }
 
     #[test]

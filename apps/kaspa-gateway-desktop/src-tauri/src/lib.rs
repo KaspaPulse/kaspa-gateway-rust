@@ -239,6 +239,7 @@ pub fn rc21_guarded_gui_run() {
         Err(e) => { eprintln!("RC21 GUI guard unavailable: {e}"); std::process::exit(2); },
     }
 }
+mod first_input;
 mod top_addresses_commands;
 mod top_addresses_deep;
 mod transaction_analysis;
@@ -1110,6 +1111,11 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init());
+    let builder = if first_input::arm() {
+        builder.append_invoke_initialization_script(include_str!("first_input.js"))
+    } else {
+        builder
+    };
     let builder = if kgw_ui_trace_level_v1().is_some() {
         builder.append_invoke_initialization_script(
             "\n;Object.defineProperty(globalThis,'__KGW_UI_TRACE_ENABLED__',{value:true});\n",
@@ -1182,6 +1188,8 @@ pub fn run() {
         .manage(diagnostics::LogState::default())
         .invoke_handler({
             let generated: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+            first_input::kgw_explorer_first_input_v1,
+            first_input::kgw_explorer_show_v1,
             kgw_memory_pressure_v1,
             kgw_local_node_raw_log_v1,
             kcv_lookup::kgw_kcv_lookup_v1,
@@ -1418,6 +1426,7 @@ pub fn run() {
                         app_logger::log_error("secure_settings", "Secure settings migration incomplete. Check the original Windows account.");
                     }
                 })?;
+            first_input::listen(app.handle())?;
             kgw_set_runtime_main_window_icon(app)?;
             #[cfg(windows)]
             window_fit::startup(app)?;

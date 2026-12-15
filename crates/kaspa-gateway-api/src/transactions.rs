@@ -151,11 +151,112 @@ pub fn build_transactions_page_accepted_url(
     Url::parse(&url).map_err(|error| format!("invalid accepted transaction page API URL: {error}"))
 }
 
-fn parse_i64_header(headers: &reqwest::header::HeaderMap, name: &str) -> Option<i64> {
-    headers
-        .get(name)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<i64>().ok())
+fn parse_i64_header(
+    headers: &reqwest::header::HeaderMap,
+    name: &str,
+) -> Result<Option<i64>, String> {
+    let mut entries = headers.get_all(name).iter();
+    let Some(value) = entries.next() else {
+        return Ok(None);
+    };
+    if entries.next().is_some() {
+        return Err(format!("ambiguous transaction header {name}"));
+    }
+    value
+        .to_str()
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|n| *n >= 0)
+        .map(Some)
+        .ok_or_else(|| format!("invalid transaction header {name}"))
+}
+
+const MAX_ACCEPTED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_ACCEPTED_ROWS: usize = 8192;
+
+// The server expands a page to keep all transactions with the same boundary
+// block_time together. A descending request is exclusive of its before cursor.
+// Check the actual millisecond timestamps, never the UI's rounded seconds.
+fn accepted_boundary(
+    rows: &[Value],
+    limit: usize,
+    before: i64,
+    after: i64,
+    next_before: Option<i64>,
+    next_after: Option<i64>,
+    reported: Option<i64>,
+) -> Result<(Option<i64>, Option<i64>), String> {
+    let count = rows.len();
+    let limit = limit.clamp(1, 500);
+    if count > MAX_ACCEPTED_ROWS || reported.is_some_and(|n| n != count as i64) {
+        return Err(format!(
+            "invalid accepted page size or X-Page-Count rows={count}"
+        ));
+    }
+    if count < limit || (count == limit && (next_before.is_some() || reported.is_none())) {
+        return Ok((next_before, next_after));
+    }
+    let overflow = || {
+        format!(
+            "API returned overfull accepted transaction page without a verified boundary rows={count} limit={limit}"
+        )
+    };
+    let mut times = Vec::with_capacity(count);
+    for row in rows {
+        let t = row
+            .get("block_time")
+            .and_then(|n| n.as_i64().or_else(|| n.as_str()?.parse().ok()))
+            .filter(|t| {
+                *t > 10_000_000_000 && (before <= 0 || *t < before) && (after <= 0 || *t > after)
+            })
+            .ok_or_else(overflow)?;
+        times.push(t);
+    }
+    let oldest = *times.iter().min().ok_or_else(overflow)?;
+    let newest = *times.iter().max().ok_or_else(overflow)?;
+    if next_before.is_some_and(|t| t != oldest)
+        || next_after.is_some_and(|t| t != newest)
+        || (count > limit
+            && times
+                .iter()
+                .filter(|&&t| t != if after > 0 { newest } else { oldest })
+                .count()
+                >= limit)
+    {
+        return Err(overflow());
+    }
+    if next_before.is_none() && after == 0 {
+        if reported.is_none() {
+            return Err(overflow());
+        }
+        // At an exact or expanded final page with a verified count, probe
+        // strictly below its oldest timestamp. The usual page loop, cancellation
+        // and max-pages budget still apply. Never infer completion from size.
+        return Ok((Some(oldest), next_after));
+    }
+    Ok((next_before, next_after))
+}
+
+async fn read_accepted_rows(mut response: reqwest::Response) -> Result<Vec<Value>, String> {
+    if response
+        .content_length()
+        .is_some_and(|n| n > MAX_ACCEPTED_BYTES as u64)
+    {
+        return Err("accepted transaction response exceeds byte budget".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("accepted page body: {e}"))?
+    {
+        if chunk.len() > MAX_ACCEPTED_BYTES - bytes.len() {
+            return Err("accepted transaction response exceeds byte budget".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|e| format!("invalid accepted transaction page API JSON: {e}"))
 }
 
 fn retryable_status(status: reqwest::StatusCode) -> bool {
@@ -318,13 +419,19 @@ pub async fn fetch_transactions_page_accepted(
             ));
         }
 
-        let next_before = parse_i64_header(response.headers(), "X-Next-Page-Before");
-        let next_after = parse_i64_header(response.headers(), "X-Next-Page-After");
-
-        let transactions = response
-            .json::<Vec<Value>>()
-            .await
-            .map_err(|error| format!("invalid accepted transaction page API JSON: {error}"))?;
+        let next_before = parse_i64_header(response.headers(), "X-Next-Page-Before")?;
+        let next_after = parse_i64_header(response.headers(), "X-Next-Page-After")?;
+        let reported = parse_i64_header(response.headers(), "X-Page-Count")?;
+        let transactions = read_accepted_rows(response).await?;
+        let (next_before, next_after) = accepted_boundary(
+            &transactions,
+            limit,
+            before,
+            after,
+            next_before,
+            next_after,
+            reported,
+        )?;
         if attempt > 0 || attempt_started.elapsed() > Duration::from_secs(5) {
             eprintln!(
                 "[KGW][transactions][API] accepted-page succeeded attempt={}/{} elapsed_ms={} rows={} before={} after={}",
@@ -613,5 +720,56 @@ mod tests {
         server.join().expect("server");
         assert!(page.transactions.is_empty());
         assert!(page.next_before.is_none());
+    }
+
+    #[test]
+    fn accepted_expansion_requires_exact_boundary_ties_and_cursor() {
+        let t = 1_700_000_000_018_i64;
+        let mut rows: Vec<_> = (0_i64..503)
+            .map(|i| {
+                serde_json::json!({
+                    "block_time": t + (499-i).max(0), "transaction_id": format!("tx-{i}")
+                })
+            })
+            .collect();
+        let verify = |r: &[Value], n, count| accepted_boundary(r, 500, t + 1000, 0, n, None, count);
+        assert_eq!(verify(&rows, Some(t), Some(503)).unwrap(), (Some(t), None));
+        rows.reverse();
+        assert_eq!(verify(&rows, Some(t), None).unwrap(), (Some(t), None));
+        assert!(verify(&rows, Some(t - 1), None).is_err());
+        assert!(verify(&rows, Some(t), Some(500)).is_err());
+        assert!(verify(&rows, None, None).is_err());
+        assert_eq!(verify(&rows, None, Some(503)).unwrap(), (Some(t), None));
+        rows[0]["block_time"] = Value::from(t + 1);
+        assert!(verify(&rows, Some(t), Some(503)).is_err());
+        rows[0]["block_time"] = Value::from(t + 1000);
+        assert!(verify(&rows, Some(t), Some(503)).is_err());
+    }
+
+    #[test]
+    fn terminal_count_requests_exclusive_probe_and_rejects_bad_headers() {
+        let t = 1_700_000_000_019_i64;
+        let single = [serde_json::json!({"block_time":t})];
+        assert_eq!(
+            accepted_boundary(&single, 1, t + 1, 0, None, None, Some(1)).unwrap(),
+            (Some(t), None)
+        );
+        assert!(accepted_boundary(&single, 1, t, 0, None, None, Some(1)).is_err());
+        assert!(
+            accepted_boundary(
+                &vec![Value::Null; MAX_ACCEPTED_ROWS + 1],
+                500,
+                0,
+                0,
+                None,
+                None,
+                None
+            )
+            .is_err()
+        );
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.append("x-next-page-before", "120".parse().unwrap());
+        headers.append("x-next-page-before", "121".parse().unwrap());
+        assert!(parse_i64_header(&headers, "X-Next-Page-Before").is_err());
     }
 }

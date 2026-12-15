@@ -708,3 +708,103 @@ fn op301_force_mid_page_rollback_restores_exact_original_records() {
     drop(repo);
     std::fs::remove_dir_all(root).expect("cleanup local test DB");
 }
+
+async fn tied_page_round_trip(parallel: bool, duplicate: bool) {
+    let _guard = op163_single_sync_guard();
+    let (root, repo) = fixture("tie");
+    let start = 1_700_000_000_i64;
+    let end = start + (if parallel { 400 } else { 1 }) * 86_400;
+    let oldest = end * 1000 - 2000;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let worker = thread::spawn(move || {
+        let mut seen = std::collections::HashSet::new();
+        let begin = Instant::now();
+        let expected = 1 + usize::from(parallel) + usize::from(!duplicate);
+        while seen.len() < expected && begin.elapsed() < Duration::from_secs(10) {
+            let (mut stream, _) = match listener.accept() {
+                Ok(s) => s,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                Err(e) => panic!("{e}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut head = String::new();
+            std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut head).unwrap();
+            let before = head
+                .split("before=")
+                .nth(1)
+                .unwrap()
+                .split(['&', ' '])
+                .next()
+                .unwrap()
+                .parse::<i64>()
+                .unwrap();
+            assert!(seen.insert(before));
+            let (rows, more) = if before == (end + 1) * 1000 {
+                let mut rows: Vec<_> = (0_i64..503)
+                    .map(|i| raw_coinbase(&format!("{i:064x}"), oldest + (499 - i).max(0)))
+                    .collect();
+                if duplicate {
+                    rows[502] = rows[501].clone();
+                }
+                (rows, format!("X-Next-Page-Before: {oldest}\r\n"))
+            } else if before == oldest {
+                (
+                    vec![raw_coinbase(&format!("{:064x}", 9999), oldest - 10)],
+                    String::new(),
+                )
+            } else {
+                assert!(parallel);
+                assert_eq!(before, (end - 180 * 86400 + 1) * 1000);
+                (vec![], String::new())
+            };
+            let body = serde_json::to_string(&rows).unwrap();
+            let reply = response(200, &body).replacen(
+                "Content-Length:",
+                &format!("X-Page-Count: {}\r\n{more}Content-Length:", rows.len()),
+                1,
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+        assert_eq!(seen.len(), expected);
+    });
+    let result = sync_transactions_with_test_config(
+        &repo,
+        request(start, end, "tie-expansion"),
+        config(url),
+    )
+    .await;
+    worker.join().unwrap();
+    if duplicate {
+        assert!(result.is_err());
+    } else {
+        assert_eq!(result.unwrap().stored, 504);
+    }
+    assert_eq!(
+        repo.count_for_address(TEST_ADDRESS).unwrap(),
+        if duplicate { 0 } else { 504 }
+    );
+    assert_eq!(repo.force_refresh_staged_count(TEST_ADDRESS).unwrap(), 0);
+    drop(repo);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn serial_keeps_503_tied_rows_and_follows_exact_cursor() {
+    tied_page_round_trip(false, false).await;
+}
+#[tokio::test(flavor = "current_thread")]
+async fn parallel_keeps_503_tied_rows_and_follows_exact_cursor() {
+    tied_page_round_trip(true, false).await;
+}
+#[tokio::test(flavor = "current_thread")]
+async fn expanded_page_duplicate_is_never_promoted() {
+    tied_page_round_trip(false, true).await;
+}
