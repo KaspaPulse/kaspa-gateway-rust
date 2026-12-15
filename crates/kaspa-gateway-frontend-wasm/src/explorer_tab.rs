@@ -1468,26 +1468,6 @@ pub async fn explorer_init_tab() -> Result<(), JsValue> {
     crate::explorer_controls::explorer_bind_font_spinbox(section.clone());
     let _ = crate::explorer_render::explorer_sync_current_action_state(section.clone());
 
-    let _ = crate::explorer_addresses::explorer_load_known_address_names().await;
-    let _ = crate::explorer_addresses::explorer_load_saved_addresses(section.clone()).await;
-
-    let address = crate::explorer_addresses::explorer_normalize_address(JsValue::from_str(&value(
-        &section,
-        "#explorerAddress",
-    )));
-    if crate::explorer_controls::explorer_is_kaspa_address(JsValue::from_str(&address)) {
-        let _ = crate::explorer_addresses::explorer_fetch_balance(
-            section.clone(),
-            JsValue::from_str(&address),
-        )
-        .await;
-        let _ = crate::explorer_addresses::explorer_refresh_address_name(
-            section.clone(),
-            JsValue::from_str(&address),
-        )
-        .await;
-    }
-
     let _ = crate::explorer_render::explorer_render_table(section.clone());
     crate::explorer_microscope::explorer_microscope_element_report(section.clone());
     crate::explorer_microscope::explorer_microscope_layout_report(section.clone());
@@ -1495,6 +1475,22 @@ pub async fn explorer_init_tab() -> Result<(), JsValue> {
         "INIT STATE AFTER".to_owned(),
     );
     set_status(&section, "Ready", "info");
+
+    // The address book and balance are optional data, not shell readiness
+    // prerequisites. A user edit while loading must supersede the initial value.
+    let initial = value(&section, "#explorerAddress");
+    spawn_local(async move {
+        let _ = crate::explorer_addresses::explorer_load_known_address_names().await;
+        let _ = crate::explorer_addresses::explorer_load_saved_addresses(section.clone()).await;
+        if initial.is_empty() || value(&section, "#explorerAddress") != initial {
+            return;
+        }
+        let address = crate::explorer_addresses::explorer_normalize_address(JsValue::from_str(&initial));
+        if crate::explorer_controls::explorer_is_kaspa_address(JsValue::from_str(&address)) {
+            // fetch_balance already resolves and refreshes the address name.
+            let _ = crate::explorer_addresses::explorer_fetch_balance(section, JsValue::from_str(&address)).await;
+        }
+    });
     Ok(())
 }
 

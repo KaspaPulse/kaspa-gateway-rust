@@ -8,6 +8,11 @@
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title data-i18n="app.title">Kaspa Gateway</title>
+    <link rel="preload" as="fetch" href="./generated/kgw_frontend_wasm/kgw_frontend_wasm_bg.wasm" crossorigin="anonymous" />
+    <link rel="modulepreload" href="./generated/kgw_frontend_wasm/kgw_frontend_wasm.js" />
+    <link rel="modulepreload" href="./src/tabs/tab-registry.js" />
+    <link rel="modulepreload" href="./src/tabs/explorer/explorer.js" />
+    <link rel="preload" as="style" href="./src/tabs/explorer/explorer.css" />
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./src/styles/settings-ux.css" />
     <link rel="stylesheet" href="./src/styles/status.css" />
@@ -154,10 +159,23 @@
           <label class="kgw-top-control">
             <span data-i18n="settings.currency">Currency</span>
             <select id="shellCurrencySelect">
-              <option value="USD" selected data-i18n="ui.shell.usd">USD</option>
-              <option value="KAS" data-i18n="ui.shell.kas">KAS</option>
-              <option value="SAR" data-i18n="ui.shell.sar">SAR</option>
-              <option value="EUR" data-i18n="ui.shell.eur">EUR</option>
+              <option value="USD" selected>USD</option>
+              <option value="SAR">SAR</option>
+              <option value="EUR">EUR</option>
+              <option value="GBP">GBP</option>
+              <option value="CAD">CAD</option>
+              <option value="AUD">AUD</option>
+              <option value="CHF">CHF</option>
+              <option value="JPY">JPY</option>
+              <option value="KRW">KRW</option>
+              <option value="CNY">CNY</option>
+              <option value="TRY">TRY</option>
+              <option value="RUB">RUB</option>
+              <option value="INR">INR</option>
+              <option value="IDR">IDR</option>
+              <option value="SGD">SGD</option>
+              <option value="BRL">BRL</option>
+              <option value="HKD">HKD</option>
             </select>
           </label>
 

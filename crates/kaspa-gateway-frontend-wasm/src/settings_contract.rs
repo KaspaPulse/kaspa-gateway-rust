@@ -1059,18 +1059,12 @@ fn western_digits_text(value: &str) -> String {
         .collect()
 }
 
-fn display_defaults() -> [(&'static str, bool); 9] {
-    [
-        ("language:en", true),
-        ("currency:USD", true),
-        ("tab:kaspa-node", true),
-        ("tab:kaspa-bridge", true),
-        ("tab:settings", true),
-        ("tab:explorer", false),
-        ("tab:analysis", false),
-        ("tab:top-addresses", false),
-        ("tab:log", false),
-    ]
+fn display_defaults() -> Vec<String> {
+    let (languages, currencies, tabs) = crate::shell_display::default_values();
+    [("language", languages), ("currency", currencies), ("tab", tabs)]
+        .into_iter()
+        .flat_map(|(prefix, items)| items.into_iter().map(move |item| format!("{prefix}:{item}")))
+        .collect()
 }
 
 fn copy_object(value: &JsValue) -> Object {
@@ -1160,10 +1154,10 @@ pub fn settings_display_checks_with_defaults(checks: JsValue, known_entries: Arr
         }
     }
 
-    for (key, enabled) in display_defaults() {
-        let value = JsValue::from_bool(enabled);
-        let _ = set_property(next.as_ref(), key, &value);
-        if let Some((_, id)) = known.iter().find(|(known_key, _)| known_key == key)
+    for key in display_defaults() {
+        let value = JsValue::TRUE;
+        let _ = set_property(next.as_ref(), &key, &value);
+        if let Some((_, id)) = known.iter().find(|(known_key, _)| known_key == &key)
             && !id.is_empty()
         {
             let _ = set_property(next.as_ref(), id, &value);
@@ -1174,7 +1168,7 @@ pub fn settings_display_checks_with_defaults(checks: JsValue, known_entries: Arr
         "settingsCurrencySelectAll",
         "settingsTabSelectAll",
     ] {
-        let _ = set_property(next.as_ref(), id, &JsValue::FALSE);
+        let _ = set_property(next.as_ref(), id, &JsValue::TRUE);
     }
     next.into()
 }
@@ -1199,12 +1193,14 @@ pub fn settings_display_preferences(checks: JsValue) -> JsValue {
     if !checks.is_object() {
         return JsValue::NULL;
     }
-    let languages = unique_or(selected_display_values(&checks, "language:"), &["en"]);
-    let currencies = unique_or(selected_display_values(&checks, "currency:"), &["USD"]);
-    let mut tabs = unique_or(
-        selected_display_values(&checks, "tab:"),
-        &["kaspa-node", "kaspa-bridge", "settings"],
-    );
+    let (languages, currencies, tabs) = crate::shell_display::default_values();
+    let selected = |prefix, fallback: Vec<String>| {
+        let items = unique_or(selected_display_values(&checks, prefix), &[]);
+        if items.is_empty() { fallback } else { items }
+    };
+    let languages = selected("language:", languages);
+    let currencies = selected("currency:", currencies);
+    let mut tabs = selected("tab:", tabs);
     if !tabs.iter().any(|tab| tab == "settings") {
         tabs.push("settings".to_owned());
     }
@@ -1291,10 +1287,14 @@ mod tests {
 
     #[test]
     fn display_defaults_preserve_canonical_shell_contract() {
-        assert_eq!(display_defaults()[0], ("language:en", true));
-        assert!(display_defaults().contains(&("currency:USD", true)));
-        assert!(display_defaults().contains(&("tab:settings", true)));
-        assert!(display_defaults().contains(&("tab:explorer", false)));
+        let defaults = display_defaults();
+        assert_eq!(defaults.len(), 12 + 17 + 6);
+        for key in ["language:en", "language:ar", "language:zh-CN", "currency:USD",
+                    "currency:SAR", "currency:HKD", "tab:settings", "tab:explorer",
+                    "tab:log", "tab:top-addresses"] {
+            assert!(defaults.iter().any(|item| item == key), "missing {key}");
+        }
+        assert!(!defaults.iter().any(|key| key == "tab:analysis"));
     }
 
     #[test]

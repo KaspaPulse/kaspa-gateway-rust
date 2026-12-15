@@ -6,8 +6,7 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 const THEME_KEY: &str = "kgw-shell-theme";
 const LAST_TAB_KEY: &str = "kgw.shell.lastMainTab";
-const DEFAULT_TAB: &str = "kaspa-node";
-const RESTORE_DELAYS: [i32; 5] = [0, 80, 250, 800, 1600];
+const DEFAULT_TAB: &str = "explorer";
 
 thread_local! {
     static TABS: RefCell<Vec<JsValue>> = const { RefCell::new(Vec::new()) };
@@ -16,7 +15,6 @@ thread_local! {
     static INITIALIZED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static BOOT_RUNNING: Cell<bool> = const { Cell::new(false) };
     static BOOT_DONE: Cell<bool> = const { Cell::new(false) };
-    static PENDING_SAVED_TAB: RefCell<String> = const { RefCell::new(String::new()) };
     static EXPLICIT_GENERATION: Cell<u32> = const { Cell::new(0) };
     static EXPLICIT_SEEN: Cell<bool> = const { Cell::new(false) };
 }
@@ -266,19 +264,6 @@ fn resolve_startup_tab(input: &str, reason: &str) -> String {
         DEFAULT_TAB.to_owned()
     }
 }
-fn resolve_initial(hash: &str) -> String {
-    let saved = read_last_tab();
-    if !saved.is_empty() {
-        return saved;
-    }
-    let requested = known_tab(hash);
-    if !requested.is_empty() {
-        requested
-    } else {
-        resolve_startup_tab("", "boot-initial-default")
-    }
-}
-
 #[cfg(test)]
 #[derive(Debug, Default, Clone)]
 struct NavigationGuard {
@@ -315,7 +300,6 @@ fn record_explicit(tab: &str) -> u32 {
     });
     if !known.is_empty() {
         EXPLICIT_SEEN.set(true);
-        PENDING_SAVED_TAB.with(|p| p.borrow_mut().clear());
     }
     generation
 }
@@ -324,17 +308,6 @@ fn generation_current(generation: u32) -> bool {
 }
 fn restore_token_current(generation: u32) -> bool {
     !EXPLICIT_SEEN.with(Cell::get) && generation_current(generation)
-}
-fn should_bypass_display_filter(tab: &str, options: &JsValue) -> bool {
-    let requested = known_tab(tab);
-    if requested.is_empty() {
-        return false;
-    }
-    if truthy(&property(options, "allowHiddenSavedTab")) {
-        return true;
-    }
-    let saved = read_last_tab();
-    !saved.is_empty() && saved == requested && !truthy(&property(options, "persist"))
 }
 fn trace_tab(tab: &str, phase: &str, details: &JsValue) {
     if !crate::ui_trace_enabled() {
@@ -746,7 +719,7 @@ async fn open_tab_internal(tab_id_value: String, options: JsValue) -> Result<boo
     if boot_restore_generation.is_some_and(|g| !restore_token_current(g)) {
         return Ok(false);
     }
-    let bypass = allow_hidden || should_bypass_display_filter(&requested, &options);
+    let bypass = allow_hidden;
     let owner = display_owner();
     let resolved = if bypass {
         known_tab(&requested)
@@ -791,8 +764,7 @@ async fn open_tab_internal(tab_id_value: String, options: JsValue) -> Result<boo
         crate::kcv_tab::consume_pending_lookup();
     }
     if persist {
-        let saved = save_last_tab(&selected);
-        PENDING_SAVED_TAB.with(|p| *p.borrow_mut() = saved);
+        save_last_tab(&selected);
     }
     let details = Object::new();
     set(
@@ -830,70 +802,24 @@ async fn open_tab_internal(tab_id_value: String, options: JsValue) -> Result<boo
     }
     Ok(true)
 }
+// Compatibility entry point for an explicit restore request. Startup and
+// settings application never schedule a previous session over Explorer.
 fn schedule_saved_restore(reason: String) -> bool {
-    if EXPLICIT_SEEN.with(Cell::get) {
+    let generation = EXPLICIT_GENERATION.with(Cell::get);
+    if !BOOT_DONE.with(Cell::get) || !restore_token_current(generation) {
         return false;
     }
     let saved = read_last_tab();
     if saved.is_empty() {
         return false;
     }
-    let generation = EXPLICIT_GENERATION.with(Cell::get);
-    PENDING_SAVED_TAB.with(|p| *p.borrow_mut() = saved.clone());
-    for delay in RESTORE_DELAYS {
-        let reason = reason.clone();
-        let saved = saved.clone();
-        let cb = Closure::once_into_js(move || {
-            if !restore_token_current(generation) {
-                return;
-            }
-            let pending = PENDING_SAVED_TAB.with(|p| {
-                let v = p.borrow().clone();
-                if v.is_empty() { saved.clone() } else { v }
-            });
-            if pending.is_empty() {
-                return;
-            }
-            let hash = text(&property(&property(&window(), "location"), "hash"))
-                .trim_start_matches('#')
-                .to_owned();
-            if hash == pending {
-                return;
-            }
-            let details = Object::new();
-            set(details.as_ref(), "reason", &JsValue::from_str(&reason));
-            set(details.as_ref(), "delay", &JsValue::from_f64(delay as f64));
-            trace_tab(
-                &pending,
-                "r102c-saved-main-tab-deferred-restore",
-                details.as_ref(),
-            );
-            let opts = Object::new();
-            set(opts.as_ref(), "persist", &JsValue::FALSE);
-            set(opts.as_ref(), "allowHiddenSavedTab", &JsValue::TRUE);
-            set(
-                opts.as_ref(),
-                "reason",
-                &JsValue::from_str("r102c-deferred-saved-main-tab-restore"),
-            );
-            // The timer's generation must survive across init_tab().await.
-            // A user click after this callback starts invalidates the restore.
-            set(
-                opts.as_ref(),
-                "bootRestoreGeneration",
-                &JsValue::from_f64(generation as f64),
-            );
-            spawn_local(async move {
-                let _ = open_tab_internal(pending, opts.into()).await;
-            });
-        });
-        let _ = call2(
-            &window(),
-            "setTimeout",
-            &cb,
-            &JsValue::from_f64(delay as f64),
-        );
-    }
+    let opts = Object::new();
+    set(opts.as_ref(), "persist", &JsValue::FALSE);
+    set(opts.as_ref(), "reason", &JsValue::from_str(&reason));
+    set(opts.as_ref(), "bootRestoreGeneration", &JsValue::from_f64(generation as f64));
+    spawn_local(async move {
+        let _ = open_tab_internal(saved, opts.into()).await;
+    });
     true
 }
 async fn hydrate_version() {
@@ -1030,27 +956,19 @@ async fn boot_internal() {
     let boot_generation = EXPLICIT_GENERATION.with(Cell::get);
     bind_theme();
     bind_navigation();
-    hydrate_version().await;
+    spawn_local(hydrate_version());
     if !restore_token_current(boot_generation) {
         BOOT_DONE.set(true);
         BOOT_RUNNING.set(false);
         log("shell boot restore superseded by explicit navigation", "");
         return;
     }
-    let saved = read_last_tab();
-    if !saved.is_empty() {
-        PENDING_SAVED_TAB.with(|p| *p.borrow_mut() = saved.clone());
-    }
-    let hash = text(&property(&property(&window(), "location"), "hash"));
-    let initial = resolve_initial(&hash);
+    // A fresh launch always starts on Explorer. An explicit navigation
+    // while the module is loading still wins via bootRestoreGeneration.
+    let initial = DEFAULT_TAB.to_owned();
     let opts = Object::new();
     set(opts.as_ref(), "persist", &JsValue::FALSE);
-    set(
-        opts.as_ref(),
-        "allowHiddenSavedTab",
-        &JsValue::from_bool(!saved.is_empty() && saved == initial),
-    );
-    set(opts.as_ref(), "reason", &JsValue::from_str("boot-restore"));
+    set(opts.as_ref(), "reason", &JsValue::from_str("boot-explorer"));
     set(
         opts.as_ref(),
         "bootRestoreGeneration",
@@ -1064,9 +982,6 @@ async fn boot_internal() {
             return;
         }
     };
-    if boot_restored && restore_token_current(boot_generation) {
-        schedule_saved_restore("boot-after-open-tab".to_owned());
-    }
     BOOT_DONE.set(true);
     BOOT_RUNNING.set(false);
     log(
@@ -1164,12 +1079,12 @@ mod tests {
         assert!(guard.current(click_generation));
     }
     #[test]
-    fn restore_delays_match_frozen_aud013_contract() {
-        assert_eq!(RESTORE_DELAYS, [0, 80, 250, 800, 1600]);
+    fn home_starts_on_explorer() {
+        assert_eq!(DEFAULT_TAB, "explorer");
+        assert_eq!(crate::shell_display::default_values().2[0], DEFAULT_TAB);
     }
     #[test]
     fn theme_allowlist_is_stable() {
-        assert_eq!(DEFAULT_TAB, "kaspa-node");
         assert_eq!(THEME_KEY, "kgw-shell-theme");
         assert_eq!(LAST_TAB_KEY, "kgw.shell.lastMainTab");
     }

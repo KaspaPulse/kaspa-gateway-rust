@@ -157,69 +157,67 @@ fn values(value: &JsValue) -> Vec<String> {
         .filter(|v| !v.is_empty())
         .collect()
 }
-fn unique_known(input: Vec<String>, known: &[&str], fallback: &str) -> Vec<String> {
-    let known: HashSet<&str> = known.iter().copied().collect();
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for value in input {
-        if known.contains(value.as_str()) && seen.insert(value.clone()) {
-            out.push(value);
+pub(crate) fn default_values() -> (Vec<String>, Vec<String>, Vec<String>) {
+    let codes = |items: &[(&str, &str)]| -> Vec<String> {
+        items.iter().map(|(code, _)| (*code).to_owned()).collect()
+    };
+    let mut tabs = codes(&TAB_OPTIONS);
+    tabs.push("settings".to_owned());
+    (codes(&LANGUAGES), codes(&CURRENCIES), tabs)
+}
+
+// Upgrade the old restricted menu once. Keep the selected language, currency,
+// theme and every non-display setting, including saved API and path fields.
+// Later visibility edits made in Settings remain explicit user choices.
+fn upgrade_catalog() {
+    const KEY: &str = "kgw.shell.fullCatalog.v1";
+    if storage_get(KEY) == "1" {
+        return;
+    }
+    let raw = storage_get(CANONICAL_SETTINGS_KEY);
+    if !raw.trim().is_empty() {
+        let saved = json_parse(&raw);
+        if !saved.is_object() || Array::is_array(&saved) {
+            return;
+        }
+        let checks = crate::settings_contract::settings_display_checks_with_defaults(
+            property(&saved, "checks"),
+            Array::new(),
+        );
+        set(&saved, "checks", &checks);
+        let next = json_stringify(&saved);
+        if next == "{}" {
+            return;
+        }
+        storage_set(CANONICAL_SETTINGS_KEY, &next);
+        if storage_get(CANONICAL_SETTINGS_KEY) != next {
+            return;
         }
     }
-    if out.is_empty() {
-        out.push(fallback.to_owned());
-    }
-    out
+    storage_set(STORAGE_KEY, &json_stringify(&defaults_object()));
+    storage_set(KEY, "1");
 }
-fn default_values() -> (Vec<String>, Vec<String>, Vec<String>) {
-    (
-        vec!["en".to_owned()],
-        vec!["USD".to_owned()],
-        vec![
-            "kaspa-node".to_owned(),
-            "kaspa-bridge".to_owned(),
-            "settings".to_owned(),
-        ],
-    )
-}
+
 fn normalized_parts(input: &JsValue) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let (default_languages, default_currencies, default_tabs) = default_values();
-    let source = if input.is_object() {
-        input.clone()
-    } else {
-        JsValue::UNDEFINED
-    };
-    let known_languages: Vec<&str> = LANGUAGES.iter().map(|(v, _)| *v).collect();
-    let known_currencies: Vec<&str> = CURRENCIES.iter().map(|(v, _)| *v).collect();
-    let mut known_tabs: Vec<&str> = TAB_OPTIONS.iter().map(|(v, _)| *v).collect();
-    known_tabs.push("settings");
-    let languages = unique_known(
-        if present(&source) {
-            values(&property(&source, "languages"))
-        } else {
-            default_languages
-        },
-        &known_languages,
-        "en",
-    );
-    let currencies = unique_known(
-        if present(&source) {
-            values(&property(&source, "currencies"))
-        } else {
-            default_currencies
-        },
-        &known_currencies,
-        "USD",
-    );
-    let mut tabs = unique_known(
-        if present(&source) {
-            values(&property(&source, "tabs"))
-        } else {
-            default_tabs
-        },
-        &known_tabs,
-        "kaspa-node",
-    );
+    let (mut languages, mut currencies, mut tabs) = default_values();
+    if input.is_object() {
+        for (key, catalog) in [
+            ("languages", &mut languages),
+            ("currencies", &mut currencies),
+            ("tabs", &mut tabs),
+        ] {
+            let requested = values(&property(input, key));
+            let mut filtered = Vec::new();
+            for code in requested {
+                if catalog.contains(&code) && !filtered.contains(&code) {
+                    filtered.push(code);
+                }
+            }
+            if !filtered.is_empty() {
+                *catalog = filtered;
+            }
+        }
+    }
     if !tabs.iter().any(|v| v == "settings") {
         tabs.push("settings".to_owned());
     }
@@ -246,7 +244,7 @@ fn normalize(input: &JsValue) -> JsValue {
 fn defaults_object() -> JsValue {
     let (languages, currencies, tabs) = default_values();
     let out = prefs_object(&languages, &currencies, &tabs);
-    set(&out, "activeTab", &JsValue::from_str("kaspa-node"));
+    set(&out, "activeTab", &JsValue::from_str("explorer"));
     out
 }
 fn read_canonical() -> Option<JsValue> {
@@ -478,7 +476,7 @@ fn tab_id_visible(tab_id: &str) -> bool {
 }
 fn preferred_tab() -> String {
     let buttons = tab_buttons();
-    for wanted in ["kaspa-node", "kaspa-bridge", "settings"] {
+    for wanted in ["explorer", "kaspa-node", "kaspa-bridge", "settings"] {
         if buttons
             .iter()
             .any(|b| text(&property(&dataset(b), "tab")) == wanted && tab_visible(b))
@@ -490,7 +488,7 @@ fn preferred_tab() -> String {
         .iter()
         .find(|b| !text(&property(&dataset(b), "tab")).is_empty() && tab_visible(b))
         .map(|b| text(&property(&dataset(b), "tab")))
-        .unwrap_or_else(|| "kaspa-node".to_owned())
+        .unwrap_or_else(|| "explorer".to_owned())
 }
 fn resolve_tab(tab_id: &str, reason: &str) -> String {
     let requested = tab_id.trim();
@@ -522,7 +520,7 @@ fn resolve_tab(tab_id: &str, reason: &str) -> String {
     }
     if fallback.is_empty() {
         if requested.is_empty() {
-            "kaspa-node".to_owned()
+            "explorer".to_owned()
         } else {
             requested.to_owned()
         }
@@ -556,39 +554,17 @@ fn ensure_active(reason: &str) -> bool {
     let active_id = active_button()
         .map(|b| text(&property(&dataset(&b), "tab")))
         .unwrap_or_default();
-    let saved = crate::shell_runtime::saved_main_tab();
-    let mut resolved = resolve_tab(&active_id, reason);
-    if (active_id.is_empty() || resolved != active_id) && !saved.is_empty() {
-        resolved = saved.clone();
-    }
+    let resolved = resolve_tab(&active_id, reason);
     if resolved.is_empty() || resolved == active_id {
-        crate::shell_runtime::schedule_saved_main_tab_restore("ensure-active-no-change".to_owned());
         return false;
     }
-    let allow_hidden = !saved.is_empty() && saved == resolved;
     let target = resolved.clone();
     spawn_local(async move {
         let options = Object::new();
         set(options.as_ref(), "persist", &JsValue::FALSE);
-        set(
-            options.as_ref(),
-            "allowHiddenSavedTab",
-            &JsValue::from_bool(allow_hidden),
-        );
-        set(
-            options.as_ref(),
-            "reason",
-            &JsValue::from_str(if allow_hidden {
-                "display-owner-restore-saved-tab"
-            } else {
-                "display-owner-ensure-active"
-            }),
-        );
+        set(options.as_ref(), "reason", &JsValue::from_str("display-owner-ensure-active"));
         let _ = crate::shell_runtime::open_tab(target, options.into()).await;
     });
-    crate::shell_runtime::schedule_saved_main_tab_restore(
-        "ensure-active-after-schedule".to_owned(),
-    );
     true
 }
 fn style_display(node: &JsValue, visible: bool) {
@@ -607,11 +583,7 @@ fn style_display(node: &JsValue, visible: bool) {
 fn apply_tabs(selected: &[String]) {
     let mut tabs = selected.to_vec();
     if tabs.is_empty() {
-        tabs = vec![
-            "kaspa-node".to_owned(),
-            "kaspa-bridge".to_owned(),
-            "settings".to_owned(),
-        ];
+        tabs = default_values().2;
     }
     if !tabs.iter().any(|v| v == "settings") {
         tabs.push("settings".to_owned());
@@ -1092,6 +1064,7 @@ pub fn install() {
     if present(&property(&window(), "kgwShellDisplayPreferencesR71")) {
         return;
     }
+    upgrade_catalog();
     publish_owner();
     publish_preferences_api();
     bind_currency_selection();
@@ -1173,9 +1146,9 @@ mod tests {
     #[test]
     fn defaults_preserve_required_settings_tab() {
         let (languages, currencies, tabs) = default_values();
-        assert_eq!(languages, ["en"]);
-        assert_eq!(currencies, ["USD"]);
-        assert!(tabs.iter().any(|value| value == "settings"));
+        assert_eq!(languages, LANGUAGES.map(|(code, _)| code));
+        assert_eq!(currencies, CURRENCIES.map(|(code, _)| code));
+        assert_eq!(tabs, ["explorer", "kaspa-node", "kaspa-bridge", "top-addresses", "log", "settings"]);
         assert_eq!(STORAGE_KEY, "kgw.shell.display.preferences.v71");
         assert_eq!(CANONICAL_SETTINGS_KEY, "kgw-settings-python-exact-state");
     }
