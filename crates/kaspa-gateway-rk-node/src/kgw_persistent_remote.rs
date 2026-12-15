@@ -357,6 +357,52 @@ fn start_remote_transport(
     Ok(result)
 }
 
+// GUI close only needs ownership, never a full snapshot of RPC status.
+// Keep the event loop out of both blocking mutexes. A busy owner must go
+// through the existing shutdown worker, never the empty-session fast path.
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+pub(crate) fn remote_close_requires_worker() -> Result<bool, String> {
+    probe_close_owner(owner())
+}
+
+#[cfg(any(test, feature = "official-kaspa-runtime-mainline"))]
+fn probe_close_owner(registry: &Mutex<Owner>) -> Result<bool, String> {
+    use std::sync::TryLockError;
+    match registry.try_lock() {
+        Ok(guard) => Ok(guard.stopping || guard.current.is_some()),
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Poisoned(_)) => Err("remote owner lock poisoned".into()),
+    }
+}
+
+#[cfg(test)]
+mod close_owner_tests {
+    use super::{Mutex, Owner, probe_close_owner};
+
+    #[test]
+    fn only_an_idle_unlocked_owner_allows_fast_exit() {
+        let registry = Mutex::new(Owner::default());
+        assert_eq!(probe_close_owner(&registry), Ok(false));
+        let mut guard = registry.lock().unwrap();
+        assert_eq!(probe_close_owner(&registry), Ok(true));
+        guard.stopping = true;
+        drop(guard);
+        assert_eq!(probe_close_owner(&registry), Ok(true));
+        registry.lock().unwrap().stopping = false;
+        assert_eq!(probe_close_owner(&registry), Ok(false));
+    }
+
+    #[test]
+    fn poisoned_registry_cannot_authorize_close() {
+        let registry = Mutex::new(Owner::default());
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = registry.lock().unwrap();
+            panic!("lost owner");
+        });
+        assert!(probe_close_owner(&registry).is_err());
+    }
+}
+
 pub fn kgw_persistent_remote_status_v1() -> Result<Option<KgwPersistentRemoteStatusV1>, String> {
     let locked = owner().lock().map_err(|_| "remote owner lock poisoned")?;
     locked

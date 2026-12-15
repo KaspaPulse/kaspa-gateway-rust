@@ -22,6 +22,20 @@ members = [
 ]
 
 # Reduce native desktop debug-link memory without rebuilding dependency profiles.
+# Keep the embedded WebView asset decoder and the Windows event loop fast
+# in desktop development builds too. Preserve debug checks and timeouts.
+[profile.dev.package.brotli-decompressor]
+opt-level = 3
+debug = 0
+
+[profile.dev.package.tauri-utils]
+opt-level = 2
+debug = 0
+
+[profile.dev.package.tao]
+opt-level = 2
+debug = 0
+
 [profile.dev.package.kaspa-gateway-desktop]
 debug = 0
 incremental = false

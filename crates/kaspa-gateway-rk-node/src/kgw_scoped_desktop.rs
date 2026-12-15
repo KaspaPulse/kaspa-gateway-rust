@@ -377,7 +377,7 @@ pub fn start_legacy_remote_v1(network:KgwNetwork,endpoint:&str)->Result<KgwPersi
 /// begin while a verified shutdown is in progress.
 pub fn begin_gui_close_v1()->Result<bool,String>{
     let mut o=owner().try_lock().map_err(|_|"remote owner busy; close remains guarded")?;
-    let remote=kgw_persistent_remote_status_v1()?.is_some();
+    let remote=crate::kgw_persistent_remote::remote_close_requires_worker()?;
     o.closing=true;
     Ok(remote||o.active.is_some()||o.bridge.is_some()||controlled_attached(&o))
 }
@@ -395,7 +395,7 @@ pub fn shutdown_for_gui_close_v1()->Result<(),String>{
     }else if kgw_persistent_remote_status_v1()?.is_some(){
         kgw_persistent_remote_stop_v1()?;
     }
-    if kgw_persistent_remote_status_v1()?.is_some()||o.active.is_some()||o.bridge.is_some(){
+    if crate::kgw_persistent_remote::remote_close_requires_worker()?||o.active.is_some()||o.bridge.is_some(){
         return Err("native remote shutdown not verified".into());
     }
     Ok(())

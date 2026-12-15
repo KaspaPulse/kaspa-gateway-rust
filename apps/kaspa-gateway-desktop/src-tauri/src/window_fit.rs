@@ -43,6 +43,5 @@ pub fn startup(app:&App)->Result<(),Box<dyn std::error::Error>>{
  if let Err(e)=w.hwnd().map_err(|e|e.to_string()).and_then(|h|apply(h.0 as Handle)){
   tracing::warn!(%e,"Normal startup sizing failed; using default window");
  }
- if !crate::first_input::active(){w.show()?;}
- Ok(())
+ w.show()?;Ok(())
 }
