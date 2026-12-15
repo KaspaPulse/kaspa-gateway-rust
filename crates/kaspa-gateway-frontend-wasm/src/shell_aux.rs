@@ -3,9 +3,13 @@ use std::cell::{Cell, RefCell};
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
+mod chain_record_links;
+pub(crate) mod fetch_interaction_lock;
+
 thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
     static LAST_TEXT: RefCell<String> = RefCell::new("Ready".to_owned());
+    static EXPLORER_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 const GITHUB_URL: &str = "https://github.com/KaspaPulse";
@@ -32,11 +36,6 @@ fn property(target: &JsValue, name: &str) -> JsValue {
 }
 fn set(target: &JsValue, name: &str, value: &JsValue) {
     let _ = Reflect::set(target, &JsValue::from_str(name), value);
-}
-fn delete(target: &JsValue, name: &str) {
-    if let Ok(object) = target.clone().dyn_into::<Object>() {
-        let _ = Reflect::delete_property(&object, &JsValue::from_str(name));
-    }
 }
 fn func(target: &JsValue, name: &str) -> Option<Function> {
     property(target, name).dyn_into::<Function>().ok()
@@ -132,181 +131,6 @@ async fn invoke(command: &str, args: &JsValue) -> Result<JsValue, JsValue> {
     JsFuture::from(Promise::resolve(&result)).await
 }
 
-fn key_of(element: &JsValue) -> String {
-    if !present(element) {
-        return String::new();
-    }
-    let mut parts = vec![
-        text(&property(element, "id")),
-        text(&property(element, "className")),
-        text(&call1(
-            element,
-            "getAttribute",
-            &JsValue::from_str("data-tab"),
-        )),
-        text(&call1(
-            element,
-            "getAttribute",
-            &JsValue::from_str("data-target"),
-        )),
-        text(&call1(
-            element,
-            "getAttribute",
-            &JsValue::from_str("aria-controls"),
-        )),
-        text(&call1(element, "getAttribute", &JsValue::from_str("href"))),
-        text(&property(element, "textContent")).trim().to_owned(),
-    ];
-    parts.retain(|part| !part.is_empty());
-    parts.join(" ").to_lowercase()
-}
-fn tab_name(element: &JsValue) -> &'static str {
-    let key = key_of(element);
-    if key.contains("explorer") || key.contains("المستكشف") {
-        "explorer"
-    } else if key.contains(" log")
-        || key == "log"
-        || key.contains("#log")
-        || key.contains("لوج")
-        || key.contains("السجل")
-    {
-        "log"
-    } else if key.contains("kaspa node") || key.contains("kaspa-node") {
-        "kaspa-node"
-    } else if key.contains("kaspa bridge") || key.contains("kaspa-bridge") {
-        "kaspa-bridge"
-    } else if key.contains("analysis") {
-        "analysis"
-    } else if key.contains("top addresses") || key.contains("top-addresses") {
-        "top-addresses"
-    } else if key.contains("settings") {
-        "settings"
-    } else {
-        ""
-    }
-}
-fn top_tab_control(element: &JsValue) -> bool {
-    if !present(element) || present(&closest(element, "#kaspa-node,#kaspa-bridge")) {
-        return false;
-    }
-    let name = tab_name(element);
-    if name.is_empty() {
-        return false;
-    }
-    let key = key_of(element);
-    truthy(&call1(
-        element,
-        "matches",
-        &JsValue::from_str("button,a,[role='tab'],[data-tab],[data-target],[aria-controls]"),
-    )) || key.contains("tab")
-        || key.contains("nav")
-}
-fn set_tab_enabled(element: &JsValue, enabled: bool) {
-    if !present(element) {
-        return;
-    }
-    if present(&property(element, "disabled")) {
-        set(element, "disabled", &JsValue::from_bool(!enabled));
-    }
-    let style = property(element, "style");
-    if enabled {
-        remove_attr(element, "disabled");
-        remove_attr(element, "aria-disabled");
-        class_call(element, "remove", "disabled");
-        class_call(element, "remove", "is-disabled");
-        set(&style, "pointerEvents", &JsValue::from_str("auto"));
-        set(&style, "cursor", &JsValue::from_str("pointer"));
-    } else {
-        set_attr(element, "aria-disabled", "true");
-        class_call(element, "add", "disabled");
-        set(&style, "pointerEvents", &JsValue::from_str("none"));
-        set(&style, "cursor", &JsValue::from_str("not-allowed"));
-    }
-}
-fn apply_tab_busy_policy(busy: bool) {
-    set(
-        &window(),
-        "__kgwExplorerFetchBusy",
-        &JsValue::from_bool(busy),
-    );
-    for element in query_all("button,a,[role='tab'],[data-tab],[data-target],[aria-controls]") {
-        if !top_tab_control(&element) {
-            continue;
-        }
-        let name = tab_name(&element);
-        set_tab_enabled(&element, !busy || name == "explorer" || name == "log");
-    }
-}
-fn inside_explorer(element: &JsValue) -> bool {
-    present(&closest(element, "#explorer,.explorer-python-root"))
-}
-fn save_and_set_disabled(element: &JsValue, disabled: bool) {
-    if !present(element) || present(&closest(element, "#kaspa-node,#kaspa-bridge")) {
-        return;
-    }
-    let data = dataset(element);
-    let current = property(&data, "kgwGlobalPrevDisabled");
-    if disabled {
-        if current.is_undefined() {
-            set(
-                &data,
-                "kgwGlobalPrevDisabled",
-                &JsValue::from_str(if truthy(&property(element, "disabled")) {
-                    "true"
-                } else {
-                    "false"
-                }),
-            );
-        }
-        set(element, "disabled", &JsValue::TRUE);
-        set_attr(element, "aria-disabled", "true");
-        class_call(element, "add", "disabled");
-        class_call(element, "add", "is-disabled");
-        set(
-            &property(element, "style"),
-            "pointerEvents",
-            &JsValue::from_str("none"),
-        );
-        set(
-            &property(element, "style"),
-            "cursor",
-            &JsValue::from_str("not-allowed"),
-        );
-    } else {
-        if !current.is_undefined() {
-            set(
-                element,
-                "disabled",
-                &JsValue::from_bool(text(&current) == "true"),
-            );
-            delete(&data, "kgwGlobalPrevDisabled");
-        } else {
-            set(element, "disabled", &JsValue::FALSE);
-        }
-        remove_attr(element, "aria-disabled");
-        class_call(element, "remove", "disabled");
-        class_call(element, "remove", "is-disabled");
-        set(
-            &property(element, "style"),
-            "pointerEvents",
-            &JsValue::from_str(""),
-        );
-        set(
-            &property(element, "style"),
-            "cursor",
-            &JsValue::from_str(""),
-        );
-    }
-}
-fn lock_header_dropdowns(busy: bool) {
-    for select in query_all("select") {
-        let id = text(&property(&select, "id"));
-        if id == "shellLanguageSelect" || id == "shellCurrencySelect" || inside_explorer(&select) {
-            continue;
-        }
-        save_and_set_disabled(&select, busy);
-    }
-}
 fn ensure_progress_style() {
     if present(&by_id("kgwInlineReadyProgressStyle")) {
         return;
@@ -378,12 +202,60 @@ fn translated_ready() -> String {
     }
     "Ready".to_owned()
 }
+// Keep a terminal Explorer error in the existing shell status region. The
+// busy overlay still owns progress until its actual engine claim settles.
+pub(crate) fn publish_explorer_status(message: &str, state: &str) {
+    let next = (state == "error" && !message.trim().is_empty()).then(|| message.trim().to_owned());
+    let changed = EXPLORER_ERROR.with(|current| {
+        let mut current = current.borrow_mut();
+        if *current == next {
+            false
+        } else {
+            *current = next;
+            true
+        }
+    });
+    if changed && !BUSY.get() && !fetch_interaction_lock::engine_busy() {
+        set_progress_visible(false, "");
+    }
+}
+
 fn set_progress_visible(busy: bool, message: &str) {
     BUSY.set(busy);
     if !message.trim().is_empty() {
         LAST_TEXT.with(|last| *last.borrow_mut() = message.trim().to_owned());
     }
     let node = progress_node();
+    let error = if busy {
+        None
+    } else {
+        EXPLORER_ERROR.with(|v| v.borrow().clone())
+    };
+    set_attr(
+        &node,
+        "role",
+        if error.is_some() { "alert" } else { "status" },
+    );
+    set_attr(
+        &node,
+        "aria-live",
+        if error.is_some() {
+            "assertive"
+        } else {
+            "polite"
+        },
+    );
+    set_attr(&node, "aria-atomic", "true");
+    if busy || error.is_some() {
+        set_attr(&node, "data-kgw-no-i18n", "true");
+        let _ = call1(&node, "removeAttribute", &JsValue::from_str("data-i18n"));
+    } else {
+        let _ = call1(
+            &node,
+            "removeAttribute",
+            &JsValue::from_str("data-kgw-no-i18n"),
+        );
+    }
     if text(&property(&node, "id")) == "kgwShellReadyStatus" {
         if busy {
             set(&dataset(&node), "busy", &JsValue::from_str("true"));
@@ -407,11 +279,14 @@ fn set_progress_visible(busy: bool, message: &str) {
         } else {
             set(&dataset(&node), "busy", &JsValue::from_str("false"));
             class_call(&node, "remove", "kgw-ready-fetching");
-            set(
-                &node,
-                "textContent",
-                &JsValue::from_str(&translated_ready()),
-            );
+            let value = error.clone().unwrap_or_else(translated_ready);
+            set(&node, "textContent", &JsValue::from_str(&value));
+            if error.is_some() {
+                set_attr(&node, "title", &value);
+            } else {
+                let _ = call1(&node, "removeAttribute", &JsValue::from_str("title"));
+                set_attr(&node, "data-i18n", "status.ready");
+            }
         }
     } else {
         set(
@@ -422,16 +297,25 @@ fn set_progress_visible(busy: bool, message: &str) {
         let value = if busy {
             LAST_TEXT.with(|last| last.borrow().clone())
         } else {
-            "Ready".to_owned()
+            error.clone().unwrap_or_else(translated_ready)
         };
         set(&node, "textContent", &JsValue::from_str(&value));
     }
     let _ = crate::apply_status_tone_js(
         node,
-        JsValue::from_str(if busy { "loading" } else { "ready" }),
+        JsValue::from_str(if busy {
+            "loading"
+        } else if error.is_some() {
+            "error"
+        } else {
+            "ready"
+        }),
     );
 }
 fn set_global_fetch_busy(busy: bool, detail: &JsValue) {
+    if !busy && fetch_interaction_lock::engine_busy() {
+        return;
+    }
     let value = property(detail, "text");
     let fallback = property(detail, "status");
     let message = if truthy(&value) {
@@ -443,7 +327,9 @@ fn set_global_fetch_busy(busy: bool, detail: &JsValue) {
     } else {
         "Ready".to_owned()
     };
-    lock_header_dropdowns(busy);
+    if busy && !BUSY.get() {
+        EXPLORER_ERROR.with(|v| *v.borrow_mut() = None);
+    }
     set_progress_visible(busy, &message);
 }
 fn url_for_key(key: &str) -> Option<&'static str> {
@@ -524,8 +410,9 @@ fn normalize_footer_buttons() {
 fn install_event_owners() {
     let busy_event = Closure::wrap(Box::new(move |event: JsValue| {
         let detail = property(&event, "detail");
-        let busy = truthy(&property(&detail, "busy"));
-        apply_tab_busy_policy(busy);
+        let Some(busy) = property(&detail, "busy").as_bool() else {
+            return;
+        };
         set_global_fetch_busy(busy, &detail);
     }) as Box<dyn FnMut(JsValue)>);
     let _ = call2(
@@ -535,62 +422,6 @@ fn install_event_owners() {
         busy_event.as_ref().unchecked_ref(),
     );
     busy_event.forget();
-
-    let tab_guard = Closure::wrap(Box::new(move |event: JsValue| {
-        if !truthy(&property(&window(), "__kgwExplorerFetchBusy")) {
-            return;
-        }
-        let target = property(&event, "target");
-        let tab = closest(
-            &target,
-            "button,a,[role='tab'],[data-tab],[data-target],[aria-controls]",
-        );
-        if !top_tab_control(&tab) {
-            return;
-        }
-        let name = tab_name(&tab);
-        if name == "explorer" || name == "log" {
-            set_tab_enabled(&tab, true);
-            return;
-        }
-        let _ = call0(&event, "preventDefault");
-        let _ = call0(&event, "stopPropagation");
-        let _ = call0(&event, "stopImmediatePropagation");
-    }) as Box<dyn FnMut(JsValue)>);
-    let _ = call3_capture(&document(), "addEventListener", "click", &tab_guard);
-    tab_guard.forget();
-
-    for event_name in ["pointerdown", "click", "input", "change"] {
-        let name = event_name.to_owned();
-        let callback = Closure::wrap(Box::new(move |event: JsValue| {
-            if !truthy(&property(&window(), "__kgwExplorerFetchBusy")) {
-                return;
-            }
-            let target = closest(
-                &property(&event, "target"),
-                "select,button,input,textarea,a,[role='button']",
-            );
-            if !present(&target)
-                || inside_explorer(&target)
-                || text(&property(&target, "tagName")) != "SELECT"
-            {
-                return;
-            }
-            let id = text(&property(&target, "id"));
-            if id == "shellLanguageSelect" || id == "shellCurrencySelect" {
-                return;
-            }
-            let _ = call0(&event, "preventDefault");
-            let _ = call0(&event, "stopPropagation");
-            let _ = call0(&event, "stopImmediatePropagation");
-            console(
-                "warn",
-                &format!("[KGW Explorer][busy-ui] blocked {name} on non-shell select"),
-            );
-        }) as Box<dyn FnMut(JsValue)>);
-        let _ = call3_capture(&document(), "addEventListener", event_name, &callback);
-        callback.forget();
-    }
 
     let footer = Closure::wrap(Box::new(move |event: JsValue| {
         let target = closest(&property(&event, "target"), "[data-kgw-link]");
@@ -676,10 +507,21 @@ pub fn install() {
         return;
     }
     set(&window(), "__kgwShellAuxRustInstalled", &JsValue::TRUE);
-    apply_tab_busy_policy(truthy(&property(&window(), "__kgwExplorerFetchBusy")));
+    if let Err(error) = fetch_interaction_lock::install() {
+        console(
+            "warn",
+            &format!("[KGW fetch lock] installation failed: {}", text(&error)),
+        );
+    }
     normalize_footer_buttons();
     install_globals();
     install_event_owners();
+    if let Err(error) = chain_record_links::install() {
+        console(
+            "warn",
+            &format!("[KGW chain links] installation failed: {}", text(&error)),
+        );
+    }
     console("log", "[KGW shell aux] Rust busy/footer owner installed");
 }
 

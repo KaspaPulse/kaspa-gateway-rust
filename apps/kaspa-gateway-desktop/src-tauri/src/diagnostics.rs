@@ -40,6 +40,11 @@ pub fn append_log(
     let severity = normalize_severity(&severity)?;
     let source = clean_field("source", &source)?;
     let message = clean_field("message", &message)?;
+    let message = if source == "[redacted]" {
+        "[redacted]".to_owned()
+    } else {
+        message
+    };
 
     let mut guard = state
         .entries
@@ -114,12 +119,28 @@ pub fn clear_logs(state: State<'_, LogState>) -> Result<String, String> {
 
 #[tauri::command]
 pub fn kgw_app_version_v1() -> String {
-    env!("CARGO_PKG_VERSION").to_string()
+    release_version(env!("CARGO_PKG_VERSION"), option_env!("KGW_RELEASE_BUILD"))
+}
+
+fn release_version(package: &str, build: Option<&str>) -> String {
+    match build {
+        Some(build)
+            if !build.is_empty()
+                && build.len() <= 32
+                && build
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') =>
+        {
+            format!("{package}+{build}")
+        }
+        _ => package.to_owned(),
+    }
 }
 
 #[tauri::command]
 pub fn diagnostics_report(state: State<'_, LogState>) -> Result<DesktopDiagnosticsReport, String> {
-    let runtime = runtime_check_default().map_err(|error| error.to_string())?;
+    // Configuration errors may include the supplied URL or a user path.
+    let runtime = runtime_check_default().map_err(|_| "Runtime diagnostics unavailable.".to_owned())?;
     let logs_count = state
         .entries
         .lock()
@@ -127,12 +148,25 @@ pub fn diagnostics_report(state: State<'_, LogState>) -> Result<DesktopDiagnosti
         .len();
 
     Ok(DesktopDiagnosticsReport {
-        runtime_lines: runtime.to_lines(),
+        runtime_lines: safe_runtime_lines(runtime.to_lines()),
         logs_count,
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         package_version: env!("CARGO_PKG_VERSION").to_string(),
     })
+}
+
+pub(crate) fn safe_runtime_lines(lines: Vec<String>) -> Vec<String> {
+    lines.iter().map(|line| diagnostic_line(line)).collect()
+}
+
+fn diagnostic_line(line: &str) -> String {
+    // A provider may put an API key in any part of a URL, including its path.
+    if line.starts_with("api_network_url=") {
+        "api_network_url=[redacted]".into()
+    } else {
+        crate::app_logger::diagnostic_text(line)
+    }
 }
 
 fn normalize_severity(value: &str) -> Result<String, String> {
@@ -162,8 +196,7 @@ fn clean_field(name: &str, value: &str) -> Result<String, String> {
         return Err(format!("{name} cannot contain null bytes."));
     }
 
-    Ok(cleaned
-        .replace(['\r', '\n'], " ")
+    Ok(crate::app_logger::diagnostic_text(cleaned)
         .chars()
         .take(MAX_FIELD_CHARS)
         .collect())
@@ -183,13 +216,41 @@ mod tests {
 
     #[test]
     fn app_version_matches_package_metadata() {
-        assert_eq!(kgw_app_version_v1(), env!("CARGO_PKG_VERSION"));
+        let package = env!("CARGO_PKG_VERSION");
+        let version = kgw_app_version_v1();
+        if let Some(suffix) = version.strip_prefix(&format!("{package}+")) {
+            assert_eq!(Some(suffix), option_env!("KGW_RELEASE_BUILD"));
+            assert!(!suffix.is_empty());
+        } else {
+            assert_eq!(version, package);
+            assert_eq!(release_version(package, option_env!("KGW_RELEASE_BUILD")), package);
+        }
+    }
+
+    #[test]
+    fn release_build_tags_are_optional_and_bounded() {
+        assert_eq!(release_version("1.2.3", Some("RC21-V65-C5")), "1.2.3+RC21-V65-C5");
+        for tag in [None, Some(""), Some("a b"), Some("a+b"), Some("a\n"), Some("123456789012345678901234567890123")] {
+            assert_eq!(release_version("1.2.3", tag), "1.2.3");
+        }
     }
 
     #[test]
     fn severity_filters_are_normalized() {
         assert_eq!(normalize_severity("info").unwrap(), "INFO");
         assert_eq!(normalize_query_severity("bad"), "ALL");
+    }
+
+    #[test]
+    fn provider_and_diagnostic_secrets_never_enter_the_report_or_memory_log() {
+        let url = "api_network_url=https://node.example/opaque-demo-access";
+        assert_eq!(diagnostic_line(url), "api_network_url=[redacted]");
+        assert_eq!(
+            safe_runtime_lines(vec!["healthy=true".into(), url.into()]),
+            ["healthy=true", "api_network_url=[redacted]"],
+        );
+        assert_eq!(clean_field("source", "X-Api-Key: demo").unwrap(), "[redacted]");
+        assert_eq!(clean_field("message", "Authorization: Basic demo").unwrap(), "[redacted]");
     }
 
     #[test]

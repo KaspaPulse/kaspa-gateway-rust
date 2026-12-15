@@ -1,3 +1,4 @@
+pub mod network_profiles;
 use kaspa_addresses::Address as NativeKaspaAddress;
 use serde::{Deserialize, Serialize};
 use std::fmt;

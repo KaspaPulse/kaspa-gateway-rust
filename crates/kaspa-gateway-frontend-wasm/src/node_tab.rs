@@ -444,10 +444,15 @@ fn runtime_notice(
     error: Option<&str>,
     source: Option<&str>,
 ) {
+    let evidence_text = match evidence {
+        "No process owner" => node_local("idle",evidence),
+        "Self-worker process owner" => node_local("owner",evidence),
+        _=>evidence.to_owned()
+    };
     let _ = crate::node_frontend_helpers::node_set_runtime_notice(
         net.to_owned(),
         JsValue::from_str(state),
-        JsValue::from_str(evidence),
+        JsValue::from_str(&evidence_text),
         error.map(JsValue::from_str).unwrap_or(JsValue::NULL),
         source.map(JsValue::from_str).unwrap_or(JsValue::NULL),
     );
@@ -467,7 +472,14 @@ fn set_runtime_buttons(
 
     let display_only_locked = bridge_inprocess_locked || bridge_locked(net);
     let network_enabled = crate::node_frontend_helpers::node_network_enabled(net.to_owned());
-    let transition = transition(net);
+    let fields =
+        crate::node_frontend_helpers::node_parse_runtime_fields(JsValue::from_str(status_text));
+    let local_transition = transition(net);
+    // Native window-close is not a UI Stop click. Keep polling the actual owner
+    // and honor its reported transition, without treating it as terminal.
+    let transition = if text(&property(&fields, "runtime_state"))=="stopping" {
+        "stopping".to_owned()
+    } else { local_transition };
     let starting = transition == "starting";
     let stopping = transition == "stopping";
     let transition_active = starting || stopping;
@@ -501,8 +513,6 @@ fn set_runtime_buttons(
     let presentation =
         crate::settings_runtime::runtime_presentation(state.into()).unwrap_or(JsValue::UNDEFINED);
     let runtime_state = text(&property(&presentation, "process"));
-    let fields =
-        crate::node_frontend_helpers::node_parse_runtime_fields(JsValue::from_str(status_text));
     let readiness = crate::settings_runtime::runtime_semantic_readiness(
         &fields,
         running,
@@ -513,11 +523,9 @@ fn set_runtime_buttons(
     .unwrap_or("Awaiting telemetry");
 
     if present(&policy_status) {
-        set(
-            &policy_status,
-            "textContent",
-            &JsValue::from_str(&format!("Node: {runtime_state} | Readiness: {readiness}")),
-        );
+        set(&dataset(&policy_status), "nodeProcess", &JsValue::from_str(&runtime_state));
+        set(&dataset(&policy_status), "nodeReadiness", &JsValue::from_str(readiness));
+        render_localized_policy(&policy_status);
         set(
             &dataset(&policy_status),
             "state",
@@ -595,7 +603,7 @@ fn set_runtime_buttons(
     runtime_notice(
         net,
         &runtime_state,
-        if running || starting {
+        if running || starting || stopping {
             "Self-worker process owner"
         } else {
             "No process owner"
@@ -720,11 +728,8 @@ fn set_runtime_unknown(net: &str, message: &str, error_source: &str) {
         crate::node_frontend_helpers::node_element_id(net.to_owned(), "policyStatus".to_owned()),
     );
     if present(&policy_status) {
-        set(
-            &policy_status,
-            "textContent",
-            &JsValue::from_str("Reconciling"),
-        );
+        set(&dataset(&policy_status), "nodeProcess", &JsValue::from_str("Reconciling"));
+        render_localized_policy(&policy_status);
         set(
             &dataset(&policy_status),
             "state",
@@ -1649,7 +1654,7 @@ async fn run_integrated_action(action: String, net: String) -> bool {
 fn normalize_net(value: &str) -> String {
     let normalized = value.trim();
     match normalized {
-        "mainnet" | "testnet10" | "testnet13" => normalized.to_owned(),
+        "mainnet" | "testnet10" | "testnet13" | "testnet14" => normalized.to_owned(),
         _ => String::new(),
     }
 }
@@ -1954,7 +1959,8 @@ fn handle_network_change(target: JsValue, net: String, event_trusted: bool) {
         if enabled && bool_value(&property(&profile, "experimental")) {
             set(&target, "checked", &JsValue::FALSE);
             set(&target, "disabled", &JsValue::TRUE);
-            let message = "Testnet 13 is experimental and uses a separate non-production runtime. Enable it only for isolated testing. Continue?";
+            let tn14_prompt=crate::bridge_tab::tn14_confirmation();
+            let message = if net == "testnet14" { tn14_prompt.as_str() } else { "Testnet 13 is experimental and uses a separate non-production runtime. Enable it only for isolated testing. Continue?" };
             enabled = crate::settings_contract::confirm_user_action(JsValue::from_str(message))
                 .await
                 .unwrap_or(false);
@@ -2406,6 +2412,20 @@ pub fn node_init_kaspa_node_tab(root: JsValue) -> bool {
     );
 
     render_all_networks(&node_root);
+    // Render the last known state only. Language changes must not issue IPC or write settings.
+    let lang = Closure::wrap(Box::new(move |_event: JsValue| {
+        for net in node_keys() {
+            let status = crate::node_frontend_helpers::node_by_id(
+                crate::node_frontend_helpers::node_element_id(net.clone(), "policyStatus".to_owned()),
+            );
+            if present(&status) {
+                render_localized_policy(&status);
+            }
+            crate::node_frontend_helpers::refresh_node_resource_label(&net);
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    let _ = call2(&window(), "addEventListener", &JsValue::from_str("kgw:language-applied"), lang.as_ref());
+    lang.forget();
     let _ = crate::node_start_trace::node_trace_rendered_start_controls(node_root.clone());
     let _ = crate::node_start_trace::node_install_start_trace_document_click_observer(
         node_root.clone(),
@@ -2631,4 +2651,34 @@ mod tests {
         assert_eq!(normalize_net(" mainnet "), "mainnet");
         assert_eq!(normalize_net("mainnet extra"), "");
     }
+}
+
+fn node_local(key:&str,fallback:&str)->String {
+    text(&crate::node_frontend_helpers::node_i18n_text(format!("nodeV66.{key}"),fallback.to_owned()))
+}
+fn node_state_label(value:&str)->String {
+    match value {
+        "Stopped"=>node_local("stopped",value),
+        "Running"=>node_local("running",value),
+        "Starting"=>node_local("starting",value),
+        "Stopping"=>node_local("stopping",value),
+        "Ready"=>node_local("ready",value),
+        "Not ready"=>node_local("notReady",value),
+        "Awaiting telemetry"=>node_local("waiting",value),
+        _=>value.to_owned()
+    }
+}
+
+fn render_localized_policy(status: &JsValue) {
+    let details = dataset(status);
+    let process = text(&property(&details, "nodeProcess"));
+    if process.is_empty() { return; }
+    let label = if process == "Reconciling" {
+        node_local("reconciling", &process)
+    } else {
+        node_local("status", "Node · {state} | Readiness · {ready}")
+            .replace("{state}", &node_state_label(&process))
+            .replace("{ready}", &node_state_label(&text(&property(&details, "nodeReadiness"))))
+    };
+    set(status, "textContent", &JsValue::from_str(&label));
 }

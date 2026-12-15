@@ -1,6 +1,148 @@
 {
-  "explorerCompact": {"from": "開始:","to": "終了:","export": "出力:","reset": "リセット","fontSize": "文字サイズ:","address": "Kaspaアドレス","transactions": "取引検索","direction": "方向","type": "種類","csv": "CSV","html": "HTML","pdf": "PDF"},
-
+  "bridgeControl": {
+    "testnet14": "テストネット 14",
+    "tn14Prompt": "実験用テストネット 14 を有効にしますか？",
+    "tn14Policy": "PQ テストネット。ノード設定に信頼できる TN14 ピアを追加してください。マイニングは利用できません。",
+    "tn14Miner": "TN14 の試験に合格するまでマイニングは無効です。",
+    "tn14Log": "TN14 のマイニングセッションはありません。",
+    "tn14Monitor": "ブリッジモニターで RPC ログを確認できます。"
+  },
+  "bridgeNative": {
+    "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.": "PQ テストネット。ノード設定に信頼できる TN14 ピアを追加してください。マイニングは利用できません。"},
+  "rc21SimpleStartup": {
+    "gui": "Windows サインイン時にアプリを起動",
+    "node": "PC 起動時にノードを開始",
+    "bridge": "PC 起動時にブリッジを開始",
+    "pending": "設定のみ。自動起動はまだ利用できません。",
+    "saved": "選択を保存しました。自動起動はまだ利用できません。",
+    "saving": "保存中…",
+    "conflict": "競合：統合ブリッジは同じネットワークの自動起動ノードと共存できません。",
+    "modeChanged": "ブリッジモードが変わりました。起動設定を解除して再選択してください。",
+    "unavailable": "この構成では自動起動は利用できません。",
+    "error": "起動設定を保存できませんでした。アプリを開き直してください。",
+    "loading": "起動設定を読み込み中…",
+    "testnet13": "テストネット 13",
+    "bridges": "ブリッジ",
+    "mainnet": "メインネット",
+    "testnet10": "テストネット 10"
+  },
+  "rc21Startup": {
+    "tab": "起動",
+    "heading": "自動起動",
+    "draftHelp": "テスト用下書き。保存してもコンポーネントは起動しません。",
+    "host": "ホスト",
+    "loginTitle": "Windows サインイン時の GUI（分離テスト）",
+    "loginHelp": "明示的な承認後に GUI のみ起動します。ノード、ブリッジ、マイナーは起動しません。",
+    "loginEnable": "Windows と同時に GUI を起動",
+    "loginDisable": "Windows 同時起動を無効化",
+    "loginRefresh": "サインイン状態を更新",
+    "loginChecking": "Windows の登録を確認中…",
+    "draftGui": "サインイン時に起動（下書き）",
+    "nodes": "ノード",
+    "mainnet": "メインネット",
+    "testnet10": "テストネット 10",
+    "mainRetry": "メインネットの復旧",
+    "testRetry": "テストネット 10 の復旧",
+    "bridgePrefs": "ブリッジ設定",
+    "bridgeHelp": "下書きの識別子。実際のブリッジ識別は未確認です。",
+    "addBridge": "ブリッジ設定を追加",
+    "reload": "再読み込み",
+    "saveDraft": "下書きを保存",
+    "disableDraft": "下書きを無効化",
+    "qaTitle": "分離されたテストサービス",
+    "qaHelp": "手動テスト操作のみ。本番有効化は保留中です。",
+    "qaRefresh": "テストサービスを更新",
+    "osTitle": "Windows と実行状態（読み取り専用）",
+    "osRefresh": "実際の状態を更新",
+    "notObserved": "未確認",
+    "notLoaded": "未読み込み",
+    "bridgeId": "識別子",
+    "network": "ネットワーク",
+    "mode": "モード",
+    "external": "外部",
+    "inprocess": "プロセス内",
+    "enable": "有効化",
+    "retry": "失敗後に再試行",
+    "remove": "削除",
+    "checking": "確認中…",
+    "draftVerified": "下書き確認済み。自動有効化は利用できません。",
+    "draftError": "下書き操作に失敗しました。技術詳細を確認してください。",
+    "windowsLogin": "Windows GUI サインイン",
+    "active": "有効",
+    "yes": "はい",
+    "no": "いいえ",
+    "unknown": "不明",
+    "enabled": "有効",
+    "disabled": "無効",
+    "conflict": "競合",
+    "unavailable": "利用不可",
+    "missing": "未インストール",
+    "stopped": "停止",
+    "running": "実行中",
+    "startPending": "起動中",
+    "stopPending": "停止中",
+    "paused": "一時停止",
+    "pausePending": "一時停止中",
+    "continuePending": "再開中",
+    "loginActive": "GUI のみ登録・有効化済み。",
+    "loginDisabled": "サインイン時の GUI 起動は無効です。",
+    "loginConflict": "異なる登録です。変更していません。",
+    "loginMismatch": "登録と承認が一致しません。起動は保留中です。",
+    "loginUnavailable": "分離テスト用のインストールが必要です。",
+    "loginError": "状態不明。変更前に更新してください。",
+    "mainNode": "メインネットノード",
+    "testNode": "テストネット 10 ノード",
+    "mainBridge": "メインネット外部ブリッジ",
+    "testBridge": "テストネット 10 外部ブリッジ",
+    "bindingOk": "関連付け確認済み",
+    "bindingHeld": "関連付け不可",
+    "parentPid": "サービス PID",
+    "workerPid": "ワーカー PID",
+    "startQa": "テスト開始",
+    "stopQa": "安全に停止",
+    "checkingServices": "Windows サービス状態を確認中…",
+    "startRequested": "起動を要求済み",
+    "stopRequested": "停止を要求済み",
+    "requestSubmitted": "要求を送信しました。上の実際の状態を確認してください。",
+    "servicesRefreshed": "サービス状態を更新しました。本番有効化は保留中です。",
+    "servicesError": "状態不明、または操作が拒否されました。技術詳細を確認してください。",
+    "serviceMissing": "分離テストサービスは未インストールです。操作できません。",
+    "startAvailable": "検証済みの手動テスト起動が可能です。",
+    "stopAvailable": "テストサービスの所有者を確認済み。安全に停止できます。",
+    "transition": "サービスは遷移中または未確認です。操作は保留中です。",
+    "dependent": "先に確認済みの依存ブリッジを停止してください。",
+    "dependentNode": "依存テストノードは実行されていません。",
+    "unsynced": "ノードの同期が未完了です。ブリッジは保留中です。",
+    "ownerUnverified": "サービス所有者または待受ポートを確認できません。",
+    "bindingInvalid": "インストール済みサービスの承認または関連付けを確認できません。",
+    "accessDenied": "Windows サービスの権限が不足しています。",
+    "portUnavailable": "必要なローカルポートが利用できません。",
+    "technical": "技術詳細（原文）",
+    "checkingOs": "Windows と所有ランタイムを確認中…",
+    "osError": "確認失敗。状態は不明です。",
+    "osScope": "読み取り専用：本番サービスとこの GUI の所有ワーカー。外部ノードを停止済みとはみなしません。",
+    "nodeRole": "ノード",
+    "bridgeRole": "ブリッジ",
+    "notOwned": "この GUI が所有する実行中のワーカーは未確認です。",
+    "observedRunning": "所有ワーカーは実行中と報告されています。",
+    "osConflict": "既存の登録は別の実行ファイルのものです。変更していません。",
+    "exitCode": "Windows 終了コード",
+    "osLogin": "Windows サインイン"
+  },
+  "explorerCompact": {
+    "from": "開始:",
+    "to": "終了:",
+    "export": "出力:",
+    "reset": "リセット",
+    "fontSize": "文字サイズ:",
+    "address": "Kaspaアドレス",
+    "transactions": "取引検索",
+    "direction": "方向",
+    "type": "種類",
+    "csv": "CSV",
+    "html": "HTML",
+    "pdf": "PDF"
+  },
   "kgwExplorerKcvNav": {
     "sections": "エクスプローラーのセクション",
     "blocksTransactions": "ブロックと取引",
@@ -10,6 +152,7 @@
     "title": "コベナント検証",
     "tagline": "取引の発見はコベナントの証明ではありません。主張を別途検証してください。",
     "search": "Kaspaデータを検索",
+    "inputPlaceholder": "Kaspaアドレス / トランザクションまたはCovenant ID",
     "searchNote": "KGWで設定したAPIを要求時のみ使用します。結果は証明ではありません。",
     "type": "検索の種類",
     "address": "Kaspaアドレス",
@@ -46,8 +189,10 @@
     "authorizedOutputs": "承認された出力（JSON配列）",
     "verifyClaim": "提示した主張を検証"
   },
-  "kgwSettingsNav": {"filesLogs": "ファイルとログ"},
-"actions": {
+  "kgwSettingsNav": {
+    "filesLogs": "ファイルとログ"
+  },
+  "actions": {
     "add": "追加",
     "backup": "バックアップ",
     "browse": "参照...",
@@ -158,13 +303,6 @@
       }
     }
   },
-  "analysis.counterparties": "Counterparties",
-  "analysis.counterparty": "Counterparty",
-  "analysis.incoming": "Incoming",
-  "analysis.net": "Net",
-  "analysis.noCounterpartyRowsAvailable": "No counterparty rows available.",
-  "analysis.outgoing": "Outgoing",
-  "analysis.transactions": "Transactions",
   "app": {
     "title": "Kaspa Gateway"
   },
@@ -1777,7 +1915,12 @@
     "working": {
       "directory": "作業ディレクトリ"
     },
-    "general": "一般"
+    "general": "一般",
+    "feedback": {
+      "restored": "復元済み",
+      "saved": "保存済み",
+      "setAsDefaults": "既定値として設定"
+    }
   },
   "settings.language": "言語",
   "settings.logDiagnostics": "Log & Diagnostics",
@@ -1831,7 +1974,6 @@
     "kaspaBridge": "Kaspaブリッジ",
     "topAddresses": "トップアドレス"
   },
-  "tabs.analysis": "分析",
   "tabs.explorer": "エクスプローラー",
   "tabs.log": "ログ",
   "tabs.settings": "設定",
@@ -2128,7 +2270,7 @@
             "tabs": "API and performance tabs"
           }
         },
-        "key": "api_key"
+        "key": "APIキー"
       },
       "english": {
         "en": "English (en)"
@@ -2226,7 +2368,7 @@
           "endpoints": "⊟ Kaspa API Endpoints"
         },
         "address": {
-          "sort": "Kaspa Address ↕"
+          "sort": "Kaspa アドレス ↕"
         }
       },
       "local": {
@@ -2295,7 +2437,7 @@
         "list": "Refresh List"
       },
       "name": {
-        "sort": "Name ↕"
+        "sort": "名前 ↕"
       },
       "add": {
         "edit": {
@@ -2306,15 +2448,15 @@
         "address": "Delete Address"
       },
       "last": {
-        "updated": "Last Updated: —"
+        "updated": "最終更新: —"
       },
       "known": {
         "name": {
-          "sort": "Known Name ↕"
+          "sort": "既知の名前 ↕"
         }
       },
       "balance": {
-        "sort": "Balance ↕"
+        "sort": "残高 ↕"
       },
       "loading": {
         "database": {
@@ -2331,6 +2473,11 @@
       },
       "managed": {
         "addresses": "Managed addresses"
+      },
+      "database": {
+        "scope": {
+          "help": "バックアップと復元は Transactions.sqlite を含む4つのデータベースすべてを対象とします。削除は選択した DuckDB データベースのみを再初期化します。SQLite 台帳は削除から保護されています。"
+        }
       }
     },
     "top": {
@@ -2363,11 +2510,6 @@
       }
     }
   },
-  "ui.analysis.net": "Net",
-  "ui.analysis.reset.filter": "フィルターをリセット",
-  "ui.analysis.save.as.csv": "CSVとして保存",
-  "ui.analysis.save.as.html": "HTMLとして保存",
-  "ui.analysis.save.as.pdf": "PDFとして保存",
   "ui.explorer.amount.kas.sort": "金額 (KAS) ↕",
   "ui.explorer.balance": "残高:",
   "ui.explorer.date.time.sort": "日時 ↕",
@@ -2433,12 +2575,6 @@
   "common.search": "検索",
   "common.autoScroll": "自動スクロール",
   "common.all": "すべて",
-  "ui.analysis.address": "アドレス",
-  "ui.analysis.counterparty": "相手方",
-  "ui.analysis.loadAddressPrompt": "分析を表示するにはアドレスを読み込んでください。",
-  "ui.analysis.last30Days": "過去30日",
-  "ui.analysis.last90Days": "過去90日",
-  "ui.analysis.lastYear": "過去1年",
   "ui.explorer.noSavedAddresses": "保存されたアドレスはありません",
   "bridge.inprocessNodeSettings.title": "In-Process Node Settings",
   "bridge.inprocessNodeSettings.description": "These node arguments are used only when Bridge Node Mode is In-Process. They are appended after the -- separator.",
@@ -2485,5 +2621,29 @@
   "bridge.autofixPorts.failedButton": "Auto Fix Failed",
   "bridge.autofixPorts.disabledButton": "Auto Fix Ports",
   "bridge.autofixPorts.title": "ポートを自動修正",
-  "bridge.autofixPorts.changedPrefix": "変更されたポート"
+  "bridge.autofixPorts.changedPrefix": "変更されたポート",
+  "qa11": {
+    "databaseNav": {
+      "files": "データベースファイル",
+      "actions": "操作"
+    }
+  },
+  "calendar.close": "閉じる",
+  "explorer.export.modal.cancelButton": "キャンセル",
+  "explorer.export.modal.closeButton": "閉じる",
+  "explorer.export.modal.openButton": "ファイルを開く",
+  "explorer.export.modal.pathLabel": "ファイルパス",
+  "explorer.export.modal.pdfPending": "PDF エクスポートはフェーズ2で対応予定です。",
+  "explorer.export.modal.saveButton": "保存",
+  "explorer.export.modal.saveMessage": "ファイルの保存先を選択してください。",
+  "explorer.export.modal.saveTitle": "エクスポートを保存",
+  "explorer.export.modal.savedMessage": "保存しました。ファイルを開きますか？",
+  "explorer.export.modal.savedTitle": "保存済み",
+  "qa11.databaseRestore.confirm": "最新のデータベースバックアップを復元しますか？現在のデータは安全のためのバックアップに保存されます。",
+  "qa11.databaseClear.confirm": "アプリのキャッシュ行を削除しますか？保存済みアドレスと取引履歴は削除されません。",
+  "qa11.databaseClear.cancelled": "キャッシュの削除をキャンセルしました。データは変更されていません。",
+  "qa11.databaseClear.running": "アプリのキャッシュを削除中…",
+  "qa11.databaseClear.completed": "削除したキャッシュ行：{count}。",
+  "qa11.databaseClear.unverified": "削除結果を確認できませんでした。データベース一覧を更新してください。",
+  "qa11.databaseClear.failed": "キャッシュの削除に失敗しました"
 }

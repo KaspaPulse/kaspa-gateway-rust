@@ -15,7 +15,6 @@ fn kgw_set_runtime_main_window_icon(app: &tauri::App) -> Result<(), Box<dyn std:
 
 mod address_book;
 mod address_commands;
-mod analysis_commands;
 mod app_logger;
 pub mod commands;
 mod db_state;
@@ -23,17 +22,64 @@ mod db_status_commands;
 mod diagnostics;
 mod explorer_services;
 mod export_commands;
+mod export_ipc_budget;
+mod export_open_guard;
+mod export_secure_write;
 mod export_system;
 mod i18n_commands;
 mod integrated_runtime_commands;
+mod kcv_history_archive;
 mod kcv_lookup;
 mod kcv_native_commands;
 mod kgw_single_asic_canary;
 mod r26_private_bridge_service;
 pub use r26_private_bridge_service::try_run_kgw_r26_private_bridge_parent_from_args;
 mod live_metrics;
+mod memory_pressure;
+mod local_raw_logs;
+#[tauri::command]
+async fn kgw_local_node_raw_log_v1(network:String,stream:String)->Result<serde_json::Value,String>{
+    if !matches!(network.as_str(),"mainnet"|"testnet10")||!matches!(stream.as_str(),"stdout"|"stderr"){
+        return Err("Unsupported local node log selection".into());
+    }
+    let net=network.clone();
+    let out=stream.clone();
+    let permit = local_raw_logs::try_read_permit()
+        .ok_or_else(|| "Local raw log reader busy".to_string())?;
+    let r = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        local_raw_logs::read_configured(&net, &out)
+    })
+    .await
+    .map_err(|_| "Local raw log worker unavailable".to_string())?;
+    Ok(match r{
+        Ok(Some(s))=>serde_json::json!({"version":1,"network":network,"stream":stream,"configured":true,"available":true,"pid":s.pid,"text":s.text}),
+        Ok(None)=>serde_json::json!({"version":1,"network":network,"stream":stream,"configured":false,"available":false,"text":null}),
+        Err(e)=>serde_json::json!({"version":1,"network":network,"stream":stream,"configured":true,"available":false,"text":null,"reason":e}),
+    })
+}
+
+#[cfg(windows)]
+mod owner_memory;
+#[cfg(windows)]
+mod webview_recovery_policy;
+#[cfg(windows)]
+mod webview_browser_watch;
+#[cfg(windows)]
+mod webview_recovery;
 mod transaction_commands;
 mod transaction_routes;
+#[cfg(feature = "e2e-local-transaction-api")]
+#[path = "op612r13_fixture_policy.rs"]
+mod op612r13_fixture_policy;
+
+#[cfg(feature = "e2e-local-transaction-api")]
+pub fn assert_op612r13_test_fixture_or_exit() {
+    if let Err(error) = op612r13_fixture_policy::vetted_fixture_url_from_environment() {
+        eprintln!("OP612R13_STARTUP_FAIL_CLOSED: {error}");
+        std::process::exit(2);
+    }
+}
 
 mod config_commands;
 mod data_enforcement_commands;
@@ -45,11 +91,154 @@ mod python_migration_real;
 mod real_reports;
 mod release_qa;
 mod remote_commands;
+#[cfg(all(windows, feature="official-kaspa-runtime-mainline"))]
+mod scoped_profile_enrollment;
+#[cfg(all(windows, feature="official-kaspa-runtime-mainline"))]
+mod native_enrollment;
+#[cfg(all(windows, feature="official-kaspa-runtime-mainline"))]
+mod scoped_node_worker_v64;
+#[cfg(all(windows, feature="official-kaspa-runtime-mainline"))]
+mod scoped_preflight_v64;
+
+/// Trusted local CLI only. Its receipts contain public metadata, never keys.
+pub fn try_run_kgw_native_enrollment_from_args() -> bool {
+    #[cfg(all(windows, feature="official-kaspa-runtime-mainline"))]
+    {
+        use std::io::Write;
+        let args: Vec<String> = std::env::args().collect();
+        let Some(position) = args.iter().position(|arg| arg == native_enrollment::CLI_FLAG) else {
+            return false;
+        };
+        if position != 1 {
+            eprintln!("Native enrollment refused: mixed entry mode");
+            std::process::exit(2);
+        }
+        match native_enrollment::run_native_cli(&args[2..]) {
+            Ok(receipt) => match serde_json::to_string(&receipt) {
+                Ok(public_receipt) => {
+                    println!("{public_receipt}");
+                    let _ = std::io::stdout().flush();
+                    return true;
+                }
+                Err(_) => {
+                    eprintln!("Native enrollment public receipt encoding failed");
+                    std::process::exit(2);
+                }
+            },
+            Err(error) => {
+                eprintln!("Native enrollment refused: {error}");
+                std::process::exit(2);
+            }
+        }
+    }
+    #[cfg(not(all(windows, feature="official-kaspa-runtime-mainline")))]
+    { false }
+}
+
+/// Bounded, read-only template authorization proof using one sealed profile.
+pub fn try_run_kgw_scoped_preflight_from_args() -> bool {
+    #[cfg(all(windows, feature="official-kaspa-runtime-mainline"))]
+    {
+        use std::io::Write;
+        let args: Vec<String> = std::env::args().collect();
+        let Some(position) = args.iter().position(|arg| arg == scoped_preflight_v64::CLI_FLAG) else {
+            return false;
+        };
+        if position != 1 {
+            eprintln!("Scoped preflight refused: mixed entry mode");
+            std::process::exit(2);
+        }
+        match scoped_preflight_v64::run_native_cli(&args[2..]) {
+            Ok(evidence) => {
+                let passed = evidence.passed();
+                match serde_json::to_string(&evidence) {
+                    Ok(public_evidence) => {
+                        println!("{public_evidence}");
+                        let _ = std::io::stdout().flush();
+                        if !passed { std::process::exit(3); }
+                        return true;
+                    }
+                    Err(_) => {
+                        eprintln!("Scoped preflight evidence encoding failed");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("Scoped preflight refused: {error}");
+                std::process::exit(2);
+            }
+        }
+    }
+    #[cfg(not(all(windows, feature="official-kaspa-runtime-mainline")))]
+    { false }
+}
+
 mod runtime_commands;
 mod security_audit;
 mod security_hardening;
 mod settings;
 mod settings_commands;
+mod startup_settings;
+#[cfg(any(test, feature = "e2e-test"))]
+mod startup_os_evidence;
+#[cfg(windows)]
+mod windows_login_registration;
+#[cfg(windows)]
+mod windows_service_inventory;
+#[cfg(windows)]
+mod windows_service_binding;
+#[cfg(windows)]
+mod windows_gui_guard;
+#[cfg(windows)]
+mod startup_gui_entry;
+#[cfg(windows)]
+mod startup_login_activation;
+#[cfg(windows)]
+mod rc21_startup_actual;
+#[cfg(windows)]
+mod operator_session_startup_v50;
+#[cfg(windows)]
+mod windows_scm_host;
+#[cfg(windows)]
+mod rc21_service_contract;
+#[cfg(windows)]
+mod rc21_boot_policy;
+#[cfg(windows)]
+mod rc21_boot_gate;
+#[cfg(windows)]
+mod rc21_service_owner;
+#[cfg(windows)]
+mod rc21_tcp_owner;
+#[cfg(windows)]
+mod rc21_service_evidence;
+#[cfg(windows)]
+mod rc21_process_identity;
+#[cfg(windows)]
+mod rc21_node_attestation;
+#[cfg(windows)]
+mod rc21_db_preservation;
+#[cfg(windows)]
+mod rc21_service_ui_policy;
+#[cfg(windows)]
+mod rc21_service_controls;
+#[cfg(windows)]
+mod window_fit_policy;
+#[cfg(windows)]
+mod window_fit;
+#[cfg(windows)]
+pub fn rc21_run_service_or_observation() -> bool { rc21_service_owner::try_run_service() || rc21_service_owner::try_run_rpc_observation() || rc21_startup_actual::try_run_observation() }
+
+#[cfg(windows)]
+pub fn rc21_prepare_startup_entry() -> Result<(), String> { startup_login_activation::prepare_entry(&std::env::args_os().collect::<Vec<_>>()).map_err(|e|e.to_string()) }
+#[cfg(windows)]
+pub fn rc21_guarded_gui_run() { 
+    match startup_gui_entry::acquire_current_user() {
+        Ok(Some(_guard)) => run(),
+        Ok(None) => { eprintln!("RC21 GUI already active; duplicate refused"); std::process::exit(0); },
+        Err(e) => { eprintln!("RC21 GUI guard unavailable: {e}"); std::process::exit(2); },
+    }
+}
 mod top_addresses_commands;
 mod top_addresses_deep;
 mod transaction_analysis;
@@ -187,7 +376,7 @@ impl KgwTraceSessionR69F2 {
             "{{\"event\":\"session-start\",\"owner\":\"KGW_TRACE_BACKEND_GATE_OWNER\",\"pid\":{},\"unix_ms\":{},\"log_path\":\"{}\"}}",
             pid,
             now_ms,
-            kgw_trace_json_escape_r69f2(&log_path.to_string_lossy())
+            kgw_trace_json_escape_r69f2(&format!("{base_name}.log"))
         )
         .map_err(|error| format!("write trace session-start failed: {error}"))?;
 
@@ -245,16 +434,16 @@ impl KgwTraceSessionR69F2 {
                 let _ = std::fs::remove_file(&self.log_path);
                 eprintln!(
                     "[KGW_TRACE_SESSION][R69F2] zipped={} removed_log={}",
-                    self.zip_path.display(),
-                    self.log_path.display()
+                    self.zip_path.file_name().unwrap_or_default().to_string_lossy(),
+                    self.log_path.file_name().unwrap_or_default().to_string_lossy()
                 );
             }
             Err(error) => {
                 eprintln!(
                     "[KGW_TRACE_SESSION][R69F2] zip_failed log={} zip={} error={}",
-                    self.log_path.display(),
-                    self.zip_path.display(),
-                    error
+                    self.log_path.file_name().unwrap_or_default().to_string_lossy(),
+                    self.zip_path.file_name().unwrap_or_default().to_string_lossy(),
+                    app_logger::diagnostic_text(&error)
                 );
             }
         }
@@ -296,7 +485,7 @@ fn kgw_trace_session_r69f2() -> Option<std::sync::Arc<KgwTraceSessionR69F2>> {
             match KgwTraceSessionR69F2::new(dir) {
                 Ok(session) => Some(std::sync::Arc::new(session)),
                 Err(error) => {
-                    eprintln!("[KGW_TRACE_SESSION][R69F2] init_failed error={error}");
+                    eprintln!("[KGW_TRACE_SESSION][R69F2] init_failed error={}", app_logger::diagnostic_text(&error));
                     None
                 }
             }
@@ -411,16 +600,56 @@ fn kgw_start_trace_frontend_v1(
     result: String,
     details: Option<String>,
 ) -> bool {
+    let sensitive = [&stage, &network, &action, &result]
+        .iter()
+        .any(|value| integrated_runtime_commands::kgw_diagnostic_sensitive_v1(value));
     integrated_runtime_commands::kgw_start_trace_emit_v1(
         "frontend",
         &stage,
         &network,
         &action,
-        &result,
-        details.as_deref(),
+        if sensitive { "[redacted]" } else { &result },
+        if sensitive { Some("[redacted]") } else { details.as_deref() },
     );
 
     integrated_runtime_commands::kgw_start_trace_enabled_v1()
+}
+
+#[tauri::command]
+fn kgw_memory_pressure_v1() -> Result<serde_json::Value, String> {
+    use memory_pressure::Workload;
+    let s = memory_pressure::sample()?;
+    #[cfg(windows)]
+    let owned_memory=integrated_runtime_commands::kgw_owned_memory_snapshot_v1();
+    #[cfg(not(windows))]
+    let owned_memory=serde_json::Value::Null;
+    Ok(serde_json::json!({
+        "owned_memory":owned_memory,"version":1,"source":"windows_get_performance_info","physical_total_bytes":s.physical_total,
+        "physical_available_bytes":s.physical_available,"commit_charge_bytes":s.commit_charge,
+        "commit_limit_bytes":s.commit_limit,"commit_headroom_bytes":s.commit_headroom(),
+        "commit_used_permille":s.commit_permille(),"sampled_ms":s.sampled_ms,
+        "pressure":s.pressure()?.label(),"heavy_start_allowed":s.admit(Workload::Heavy).is_ok(),
+        "light_start_allowed":s.admit(Workload::Light).is_ok()
+    }))
+}
+
+fn kgw_safe_ui_trace_fields(fields: [&str; 5]) -> [String; 5] {
+    let mut clean = fields.map(app_logger::diagnostic_text);
+    if clean[..4].iter().any(|value| value == "[redacted]") {
+        // Some events carry the sensitive field name in the action and only
+        // its value in details. Never log those fields independently.
+        clean[4] = "[redacted]".into();
+    }
+    clean
+}
+
+#[cfg(test)]
+#[test]
+fn ui_trace_keeps_nonsecret_progress_and_protects_contextual_details() {
+    let trace = kgw_safe_ui_trace_fields(["settings", "ui", "apiKey", "input", "demo-value"]);
+    assert_eq!(trace[4], "[redacted]");
+    let trace = kgw_safe_ui_trace_fields(["bridge", "testnet10", "run", "ok", "cpu=2\naccepted=1"]);
+    assert_eq!(trace[4], "cpu=2 accepted=1");
 }
 
 #[tauri::command]
@@ -439,6 +668,10 @@ fn kgw_frontend_button_trace_v1(
         return false;
     }
 
+    // Use the same sanitized fields for the console and the zipped trace.
+    let [scope, net, action, phase, details] =
+        kgw_safe_ui_trace_fields([&scope, &net, &action, &phase, &details]);
+
     println!(
         "[KGW_BUTTON_TRACE] level={} scope={} net={} action={} phase={} details={}",
         trace_level, scope, net, action, phase, details
@@ -452,7 +685,7 @@ fn kgw_frontend_button_trace_v1(
 fn kgw_clipboard_normalize_network_v1(network: &str) -> Result<String, String> {
     let clean = network.trim().to_ascii_lowercase();
     match clean.as_str() {
-        "mainnet" | "testnet10" | "testnet13" => Ok(clean),
+        "mainnet" | "testnet10" | "testnet13" | "testnet14" => Ok(clean),
         _ => Err(format!(
             "clipboard_write_failed=true;reason=unsupported-network;network={};message=Copy Log received an unsupported network.",
             kgw_clipboard_safe_field_v1(network, "unknown")
@@ -839,71 +1072,30 @@ mod kgw_clipboard_tests {
 #[tauri::command]
 fn kgw_open_exported_file_v1(path: String) -> Result<(), String> {
     use std::path::PathBuf;
-    use std::process::Command;
-
-    let requested = PathBuf::from(&path);
-    if !requested.is_absolute() {
-        return Err("export path must be absolute".to_string());
-    }
-
-    if !requested.exists() {
-        return Err(format!(
-            "export file does not exist: {}",
-            requested.display()
-        ));
-    }
 
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .ok_or_else(|| "LOCALAPPDATA is not available".to_string())?;
     let exports_root = PathBuf::from(local_app_data)
         .join("KaspaGateway")
         .join("exports");
-
-    let exports_root_canonical = std::fs::canonicalize(&exports_root).map_err(|e| {
-        format!(
-            "failed to canonicalize exports root {}: {e}",
-            exports_root.display()
-        )
-    })?;
-
-    let requested_parent = requested
-        .parent()
-        .ok_or_else(|| "export file has no parent directory".to_string())?;
-
-    let requested_parent_canonical = std::fs::canonicalize(requested_parent).map_err(|e| {
-        format!(
-            "failed to canonicalize export parent {}: {e}",
-            requested_parent.display()
-        )
-    })?;
-
-    if !requested_parent_canonical.starts_with(&exports_root_canonical) {
-        return Err(format!(
-            "refusing to open file outside exports directory: {}",
-            requested.display()
-        ));
-    }
+    let checked_path =
+        export_open_guard::validate_target(std::path::Path::new(&path), &exports_root)?;
 
     #[cfg(target_os = "windows")]
-    {
-        Command::new("cmd")
-            .args(["/C", "start", "", &path])
-            .spawn()
-            .map_err(|e| format!("failed to open exported file: {e}"))?;
-    }
+    export_open_guard::open_checked_windows(&checked_path)?;
 
     #[cfg(target_os = "macos")]
     {
-        Command::new("open")
-            .arg(&path)
+        std::process::Command::new("open")
+            .arg(&checked_path)
             .spawn()
             .map_err(|e| format!("failed to open exported file: {e}"))?;
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Command::new("xdg-open")
-            .arg(&path)
+        std::process::Command::new("xdg-open")
+            .arg(&checked_path)
             .spawn()
             .map_err(|e| format!("failed to open exported file: {e}"))?;
     }
@@ -918,6 +1110,13 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init());
+    let builder = if kgw_ui_trace_level_v1().is_some() {
+        builder.append_invoke_initialization_script(
+            "\n;Object.defineProperty(globalThis,'__KGW_UI_TRACE_ENABLED__',{value:true});\n",
+        )
+    } else {
+        builder
+    };
 
     #[cfg(feature = "e2e-test")]
     let builder = builder
@@ -981,8 +1180,16 @@ pub fn run() {
     builder
         .manage(commands::DesktopRuntimeState::default())
         .manage(diagnostics::LogState::default())
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler({
+            let generated: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+            kgw_memory_pressure_v1,
+            kgw_local_node_raw_log_v1,
             kcv_lookup::kgw_kcv_lookup_v1,
+            kcv_lookup::kgw_kcv_events_page_v1,
+            kcv_lookup::kgw_kcv_fallback_page_v1,
+            kcv_history_archive::kgw_kcv_archive_advance_v1,
+            kcv_history_archive::kgw_kcv_archive_status_v1,
+            kcv_history_archive::kgw_kcv_archive_page_v1,
             kcv_native_commands::kgw_kcv_verify_native_genesis_v1,
             integrated_runtime_commands::kgw_runtime_owner_summary_v1,
             integrated_runtime_commands::kgw_runtime_owner_status_v1,
@@ -991,6 +1198,15 @@ pub fn run() {
             remote_commands::kgw_remote_session_start_v1,
             remote_commands::kgw_remote_session_status_v1,
             remote_commands::kgw_remote_session_stop_v1,
+            remote_commands::kgw_scoped_desktop_profiles_v1,
+            remote_commands::kgw_scoped_desktop_status_v1,
+            remote_commands::kgw_scoped_desktop_start_v1,
+            remote_commands::kgw_scoped_desktop_stop_v1,
+            remote_commands::kgw_scoped_desktop_bridge_start_v1,
+            remote_commands::kgw_scoped_desktop_bridge_stop_v1,
+            remote_commands::kgw_scoped_desktop_miner_view_v1,
+            remote_commands::kgw_scoped_desktop_miner_start_v1,
+            remote_commands::kgw_scoped_desktop_miner_request_v1,
             integrated_runtime_commands::kgw_runtime_owner_plan_v1,
             integrated_runtime_commands::kgw_all_parallel_node_bridge_plans_v1,
             integrated_runtime_commands::kgw_kgw_runtime_logs_v1,
@@ -998,6 +1214,10 @@ pub fn run() {
             integrated_runtime_commands::kgw_kgw_real_owner_summary_v1,
             integrated_runtime_commands::kgw_kgw_real_owner_feature_status_v1,
             integrated_runtime_commands::kgw_kgw_apply_node_settings_v1,
+            integrated_runtime_commands::kgw_independent_miner_request_v1,
+            integrated_runtime_commands::kgw_independent_miner_status_v1,
+            integrated_runtime_commands::kgw_local_miner_raw_log_v1,
+            integrated_runtime_commands::kgw_local_miner_raw_pair_v1,
             integrated_runtime_commands::kgw_node_settings_preview_v1,
             integrated_runtime_commands::kgw_runtime_settings_preview_v1,
             integrated_runtime_commands::kgw_settings_context_v1,
@@ -1007,6 +1227,7 @@ pub fn run() {
             integrated_runtime_commands::kgw_kgw_smoke_stop_network_v1,
             integrated_runtime_commands::kgw_kgw_node_bridge_service_plan_v1,
             commands::open_external_url,
+            commands::kgw_open_chain_record_v1,
             transaction_commands::explorer_list_transactions_grouped_rust,
             transaction_commands::explorer_transaction_day_summaries_rust,
             db_status_commands::kgw_settings_database_status,
@@ -1061,6 +1282,22 @@ pub fn run() {
             settings_commands::settings_save,
             settings_commands::settings_load,
             settings_commands::settings_defaults,
+            startup_settings::kgw_startup_preview_load_v1,
+            startup_settings::kgw_startup_preview_save_v1,
+            #[cfg(feature = "e2e-test")]
+            startup_os_evidence::kgw_startup_os_evidence_v1,
+            #[cfg(windows)]
+            startup_login_activation::kgw_login_activation_status_v1,
+            #[cfg(windows)]
+            startup_login_activation::kgw_login_activation_set_v1,
+            #[cfg(windows)]
+            rc21_startup_actual::kgw_startup_actual_status_v1,
+            #[cfg(windows)]
+            rc21_startup_actual::kgw_startup_actual_set_v1,
+            #[cfg(windows)]
+            rc21_service_controls::kgw_qa_services_status_v1,
+            #[cfg(windows)]
+            rc21_service_controls::kgw_qa_service_action_v1,
             persistent_logs::persistent_log_stats,
             persistent_logs::persistent_log_clear,
             persistent_logs::persistent_log_tail,
@@ -1072,9 +1309,6 @@ pub fn run() {
             top_addresses_commands::top_addresses_save_known_names,
             top_addresses_commands::top_addresses_search,
             top_addresses_commands::top_addresses_fetch_api,
-            analysis_commands::analysis_graph_report,
-            analysis_commands::analysis_report,
-            analysis_commands::analysis_time_range_options,
             address_book::address_book_import_json,
             address_book::address_book_import_csv,
             address_book::address_book_export_json,
@@ -1152,9 +1386,47 @@ pub fn run() {
             kgw_frontend_button_trace_v1,
             kgw_copy_text_to_clipboard_v1,
             kgw_open_exported_file_v1,
-        ])
+        ];
+            move |invoke: tauri::ipc::Invoke| {
+                // The WebView IPC JSON is already parsed by Tauri. Bound the
+                // export payload BEFORE typed deserialization/report building.
+                // This is not a network/body transport pre-parse cap.
+                if matches!(
+                    invoke.message.command(),
+                    "export_report" | "export_preview"
+                ) {
+                    if let Err(reason) =
+                        export_ipc_budget::check_export_invoke_body(invoke.message.payload())
+                    {
+                        invoke.resolver.reject(reason);
+                        return true;
+                    }
+                }
+                generated(invoke)
+            }
+        })
         .setup(|app| {
+            #[cfg(all(windows, feature="official-kaspa-runtime-mainline"))]
+            if let Err(error)=scoped_profile_enrollment::bootstrap(){
+                app_logger::log_error("scoped_profile_enrollment",&error);
+            }
+            crate::settings_commands::register_secure_settings_verifier()?;
+            std::thread::Builder::new()
+                .name("kgw-settings-migration".into())
+                .spawn(|| {
+                    if crate::settings_commands::migrate_legacy_secure_settings().is_err() {
+                        app_logger::log_error("secure_settings", "Secure settings migration incomplete. Check the original Windows account.");
+                    }
+                })?;
             kgw_set_runtime_main_window_icon(app)?;
+            #[cfg(windows)]
+            window_fit::startup(app)?;
+            #[cfg(windows)]
+            if let Err(error)=webview_recovery::start(app.handle()) {
+                app_logger::log_error("webview_recovery",&format!("WebView recovery observer unavailable: {error}"));
+            }
+            #[cfg(not(windows))]
+            if let Some(w)=app.get_webview_window("main"){w.show()?;}
 
             let app_handle = app.handle().clone();
             std::thread::Builder::new()
@@ -1173,10 +1445,42 @@ pub fn run() {
                     }
                 })?;
 
+            #[cfg(windows)]
+            operator_session_startup_v50::schedule_registered_login();
             Ok(())
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                #[cfg(windows)]
+                if window.label()=="main" && operator_session_startup_v50::cancel_on_close(){api.prevent_close();return;}
+                #[cfg(windows)]
+                if window.label()=="main" && !webview_recovery::begin_close(){api.prevent_close();return;}
+                // A GUI-only session has no app-owned workers to stop.
+                // Exit on Tauri's event-loop thread without starting the
+                // background worker-shutdown path.
+                let remote_owned=match crate::remote_commands::begin_remote_gui_close_v1(){
+                    Ok(owned)=>owned,
+                    Err(error)=>{
+                        api.prevent_close();
+                        eprintln!("[KGW_REMOTE_CLOSE_REFUSED] {error}");
+                        #[cfg(windows)]
+                        webview_recovery::cancel_close();
+                        return;
+                    }
+                };
+                if !remote_owned && matches!(
+                    crate::integrated_runtime_commands::kgw_has_owned_parallel_runtime_workers_v1(),
+                    Ok(false)
+                ) {
+                    // Never leave the GUI process alive without a main window.
+                    // No application-owned workers exist: request Tauri's exit
+                    // from the event-loop thread itself, instead of just
+                    // closing the HWND and relying on its implicit shutdown.
+                    api.prevent_close();
+                    kgw_trace_finalize_session_r69f2();
+                    window.app_handle().exit(0);
+                    return;
+                }
                 static KGW_CLOSE_SHUTDOWN_STARTED: std::sync::atomic::AtomicBool =
                     std::sync::atomic::AtomicBool::new(false);
                 api.prevent_close();
@@ -1186,7 +1490,8 @@ pub fn run() {
 
                 let app = window.app_handle().clone();
                 std::thread::spawn(move || {
-                    match crate::integrated_runtime_commands::kgw_shutdown_all_runtime_workers_v1()
+                    match crate::remote_commands::shutdown_remote_for_gui_close_v1()
+                        .and_then(|_|crate::integrated_runtime_commands::kgw_shutdown_all_runtime_workers_v1())
                     {
                         Ok(_) => {
                             kgw_trace_finalize_session_r69f2();
@@ -1196,15 +1501,24 @@ pub fn run() {
                             eprintln!(
                                 "[KGW_GRACEFUL_SHUTDOWN_ALL_FAILED] application exit prevented: {error}"
                             );
+                            crate::remote_commands::cancel_remote_gui_close_v1();
                             KGW_CLOSE_SHUTDOWN_STARTED
                                 .store(false, std::sync::atomic::Ordering::SeqCst);
+                            #[cfg(windows)]
+                            webview_recovery::cancel_close();
                         }
                     }
                 });
             }
         })
-        .run(context)
-        .expect("error while running Kaspa Gateway desktop app");
+        .build(context)
+        .expect("error while building Kaspa Gateway desktop app")
+        .run(|_app,event| {
+            #[cfg(windows)]
+            if let tauri::RunEvent::ExitRequested{code:None,api,..}=event {
+                if webview_recovery::prevent_implicit_exit(){api.prevent_exit();}
+            }
+        });
 }
 
 fn kgw_init_bridge_self_worker_raw_tracing_r23() {
@@ -1288,6 +1602,24 @@ impl KgwOfficialShutdownFailureV1 {
         Self {
             error: error.into(),
             terminality: KgwOwnedRuntimeTerminalityV1::NotProven,
+        }
+    }
+}
+
+// Observation shutdown is separate evidence, not official node/bridge stdout.
+// Always preserve the owner shutdown result and its terminality.
+fn kgw_merge_observer_shutdown_v1(
+    observer: Result<(), String>,
+    owner: Result<String, KgwOfficialShutdownFailureV1>,
+) -> Result<String, KgwOfficialShutdownFailureV1> {
+    match (observer, owner) {
+        (Ok(()), result) => result,
+        (Err(error), Ok(_)) => Err(KgwOfficialShutdownFailureV1::terminal(
+            format!("component=runtime-observer;{error}"),
+        )),
+        (Err(error), Err(mut failure)) => {
+            failure.error = format!("component=runtime-observer;{error} | {}", failure.error);
+            Err(failure)
         }
     }
 }
@@ -2529,6 +2861,7 @@ pub fn try_run_kgw_self_worker_from_args() -> bool {
                 &node_mode,
                 &appdir,
                 &rpc,
+                &args,
                 p2p_listen.as_deref(),
                 utxoindex,
                 archival,
@@ -2650,6 +2983,7 @@ fn kgw_run_node_self_worker(
     node_mode: &str,
     appdir: &str,
     rpc: &str,
+    args: &[String],
     p2p_listen: Option<&str>,
     utxoindex: bool,
     archival: bool,
@@ -2702,10 +3036,32 @@ fn kgw_run_node_self_worker(
         );
     }
 
+    #[cfg(windows)]
+    integrated_runtime_commands::kgw_verify_existing_child_v49(&settings,false)?;
     let runtime = kaspa_gateway_rk_node::KgwRealOwnerRuntime::new();
-    let status = runtime
-        .start_node_owner_session(&settings)
-        .map_err(|error| error.to_string())?;
+    #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+    let (status, provider_monitor) = {
+        match scoped_node_worker_v64::load_for_worker(args, &settings)? {
+            Some(loaded) => {
+                let monitor = std::sync::Arc::new(scoped_node_worker_v64::ProviderMonitor::new(
+                    loaded.config.observation(),
+                ));
+                let status = runtime
+                    .start_node_owner_session_scoped_supervised(&settings, loaded.config)
+                    .map_err(|error| error.to_string())?;
+                (status, Some(monitor))
+            }
+            None => (
+                runtime.start_node_owner_session(&settings).map_err(|error| error.to_string())?,
+                None,
+            ),
+        }
+    };
+    #[cfg(not(all(windows, feature = "official-kaspa-runtime-mainline")))]
+    let status = {
+        let _ = args;
+        runtime.start_node_owner_session(&settings).map_err(|error| error.to_string())?
+    };
 
     if !status.official_core_running {
         return Err(format!(
@@ -2717,6 +3073,8 @@ fn kgw_run_node_self_worker(
     }
 
     let readiness = status.last_message;
+    #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+    if let Some(monitor) = &provider_monitor { monitor.report_if_changed(); }
     kgw_write_startup_control_v1(
         startup_control_path,
         "node",
@@ -2730,7 +3088,7 @@ fn kgw_run_node_self_worker(
         stop_request_path.ok_or_else(|| "stop request path is missing or invalid".to_string())?;
     let stop_outcome_path =
         stop_outcome_path.ok_or_else(|| "stop outcome path is missing or invalid".to_string())?;
-    let _observation = kaspa_gateway_rk_bridge::observation::start_runtime_observer(
+    let observation = kaspa_gateway_rk_bridge::observation::start_runtime_observer(
         kaspa_gateway_rk_bridge::BridgeRuntimeNetwork::parse(network)
             .map_err(|error| error.to_string())?,
         "node",
@@ -2738,6 +3096,8 @@ fn kgw_run_node_self_worker(
     )?;
     let monitor_runtime = runtime.clone();
     let monitor_network = settings.network;
+    #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+    let monitor_provider = provider_monitor.clone();
     Ok(kgw_execute_supervised_stop_request_v1(
         KgwSupervisedStopContextV1 {
             stop_request_path,
@@ -2748,16 +3108,26 @@ fn kgw_run_node_self_worker(
             parent_identity,
         },
         move || {
+            #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+            if let Some(monitor) = &monitor_provider { monitor.report_if_changed(); }
             monitor_runtime
                 .terminal_failure(monitor_network)
                 .map_err(|error| error.to_string())
         },
-        move || match runtime.stop_network(settings.network) {
-            Ok(status) => Ok(status.last_message),
-            Err(error @ kaspa_gateway_rk_node::KgwRealOwnerError::ShutdownFailed(_)) => {
-                Err(KgwOfficialShutdownFailureV1::terminal(error.to_string()))
-            }
-            Err(error) => Err(KgwOfficialShutdownFailureV1::not_proven(error.to_string())),
+        move || {
+            // Join the local RPC observer before closing the owned node.
+            let observer_outcome = observation.stop_and_join();
+            let stopped = runtime.stop_network(settings.network);
+            #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+            if let Some(monitor) = &provider_monitor { monitor.report_if_changed(); }
+            let owner_outcome = match stopped {
+                Ok(status) => Ok(status.last_message),
+                Err(error @ kaspa_gateway_rk_node::KgwRealOwnerError::ShutdownFailed(_)) => {
+                    Err(KgwOfficialShutdownFailureV1::terminal(error.to_string()))
+                }
+                Err(error) => Err(KgwOfficialShutdownFailureV1::not_proven(error.to_string())),
+            };
+            kgw_merge_observer_shutdown_v1(observer_outcome, owner_outcome)
         },
     ))
 }
@@ -2792,7 +3162,7 @@ fn kgw_run_bridge_self_worker(
             .as_deref()
             == Some("1")
     {
-        let cpu_only = matches!(network, "testnet10" | "testnet13");
+        let cpu_only = matches!(network, "testnet10" | "testnet13" | "testnet14");
         if cpu_only {
             // CPU-only bridge networks have no Stratum worker. The compatibility
             // --stratum argument is not an active listener for these networks;
@@ -2819,6 +3189,7 @@ fn kgw_run_bridge_self_worker(
     }
 
     let bridge_cpu_miner_enabled = args.iter().any(|arg| arg == "--internal-cpu-miner");
+    let bridge_miner_backend = kgw_self_worker_arg_value(args, "--internal-miner-backend");
     let bridge_cpu_miner_address = kgw_self_worker_arg_value(args, "--internal-cpu-miner-address");
     let bridge_cpu_miner_threads = kgw_self_worker_arg_value(args, "--internal-cpu-miner-threads")
         .and_then(|value| value.trim().parse::<u16>().ok())
@@ -2837,6 +3208,12 @@ fn kgw_run_bridge_self_worker(
         "inprocess" | "inproc" | "official-inprocess-node" | "inprocess-node"
     );
 
+    let independent_epoch=kgw_self_worker_arg_value(args,"--independent-miner-epoch")
+        .map(|s| s.parse::<u64>().ok().filter(|v|*v>0).ok_or("invalid independent bridge epoch"))
+        .transpose()?;
+    if independent_epoch.is_some() && (network!="testnet10" || is_inprocess || bridge_cpu_miner_enabled || !cfg!(all(windows,feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))) {
+        return Err("Independent control is restricted to explicit external Testnet10 bridge; no legacy miner".into());
+    }
     let mut inprocess_node_runtime: Option<kaspa_gateway_rk_node::KgwRealOwnerRuntime> = None;
     let mut bridge_rpc = rpc.to_string();
 
@@ -2865,6 +3242,8 @@ fn kgw_run_bridge_self_worker(
             );
         }
 
+        #[cfg(windows)]
+        integrated_runtime_commands::kgw_verify_existing_child_v49(&settings,true)?;
         let runtime = kaspa_gateway_rk_node::KgwRealOwnerRuntime::new();
         let status = runtime
             .start_node_owner_session(&settings)
@@ -2903,6 +3282,7 @@ fn kgw_run_bridge_self_worker(
             bridge_mode,
             kaspa_gateway_rk_bridge::BridgeInternalCpuMinerSettings {
                 enabled: bridge_cpu_miner_enabled,
+                backend: bridge_miner_backend,
                 address: bridge_cpu_miner_address,
                 threads: bridge_cpu_miner_threads,
                 throttle_ms: bridge_cpu_miner_throttle_ms,
@@ -2912,9 +3292,27 @@ fn kgw_run_bridge_self_worker(
         )
         .map_err(|error| error.to_string())?;
 
-    let (handles, readiness) =
-        kaspa_gateway_rk_bridge::start_official_bridge_owners_ready_v1(events)
-            .map_err(|error| error.to_string())?;
+    let (handles, readiness) = if let Some(epoch)=independent_epoch {
+        #[cfg(all(windows,feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))]
+        {
+            use kaspa_gateway_rk_bridge::independent_miner_session::{OwnerScope,Network};
+            if events.len()!=1 {return Err("Independent bridge requires exactly one owner event".into());}
+            let mut file=kaspa_gateway_rk_bridge::independent_miner_winpipe::connect_child(parent_identity.pid,epoch,std::time::Duration::from_secs(5)).map_err(|e|format!("authenticated parent control pipe: {e}"))?;
+            let mut reader=std::io::BufReader::new(file.try_clone().map_err(|e|e.to_string())?);
+            let scope=OwnerScope{network:Network::Testnet10,worker_pid:std::process::id(),bridge_epoch:epoch};
+            let hardware=crate::integrated_runtime_commands::kgw_worker_observed_hardware_v3();
+            let (handle,ready,operator,observation)=kaspa_gateway_rk_bridge::start_controlled_testnet10_bridge_owner_v1(events.into_iter().next().ok_or("missing owner event")?,scope,&hardware).map_err(|e|e.to_string())?;
+            if let Err(e)=std::thread::Builder::new().name("kgw-independent-control".into()).spawn(move||{
+                // The protocol owns/disarms the real native mailbox on every exit.
+                let _=kaspa_gateway_rk_bridge::independent_miner_pipe::serve_with_status(operator,&mut reader,&mut file,|seq|kaspa_gateway_rk_bridge::read_native_observation_v1(&observation,seq));
+            }) {let _=handle.join();return Err(format!("control reader start failed: {e}"));}
+            (vec![handle],vec![ready])
+        }
+        #[cfg(not(all(windows,feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner")))]
+        {let _=epoch;return Err("independent bridge not compiled".into());}
+    } else {
+        kaspa_gateway_rk_bridge::start_official_bridge_owners_ready_v1(events).map_err(|error| error.to_string())?
+    };
     let listener_count: usize = readiness
         .iter()
         .map(kaspa_gateway_rk_bridge::BridgeStartupReadiness::listener_count)
@@ -2943,7 +3341,7 @@ fn kgw_run_bridge_self_worker(
         stop_request_path.ok_or_else(|| "stop request path is missing or invalid".to_string())?;
     let stop_outcome_path =
         stop_outcome_path.ok_or_else(|| "stop outcome path is missing or invalid".to_string())?;
-    let _observation = kaspa_gateway_rk_bridge::observation::start_runtime_observer(
+    let observation = kaspa_gateway_rk_bridge::observation::start_runtime_observer(
         bridge_network,
         "bridge",
         &bridge_rpc,
@@ -2988,74 +3386,78 @@ fn kgw_run_bridge_self_worker(
             Ok(None)
         },
         move || {
-            let listener_count = readiness_evidence.len();
-            let handles = shutdown_handles
-                .lock()
-                .map_err(|_| {
-                    KgwOfficialShutdownFailureV1::not_proven("bridge shutdown handle lock failed")
-                })?
-                .take()
-                .ok_or_else(|| {
-                    KgwOfficialShutdownFailureV1::not_proven(
-                        "bridge shutdown handles were already consumed",
-                    )
-                })?;
-            let mut components = handles
-                .into_iter()
-                .enumerate()
-                .map(|(index, handle)| {
-                    let listener_network = shutdown_network.clone();
-                    KgwOwnedShutdownComponentV1 {
-                        name: format!("bridge-listener-{index}"),
-                        shutdown: Box::new(move || match handle.join() {
-                            Ok(()) => Ok(format!("bridge_listener_joined={index}")),
-                            Err(panic) => Err(KgwOfficialShutdownFailureV1::terminal(format!(
-                                "bridge owner join panicked;network={listener_network};panic={}",
-                                kgw_panic_payload_message_v1(panic.as_ref())
-                            ))),
-                        }),
-                    }
-                })
-                .collect::<Vec<_>>();
+            let observer_outcome = observation.stop_and_join();
+            let owner_outcome = (|| {
+                let listener_count = readiness_evidence.len();
+                let handles = shutdown_handles
+                    .lock()
+                    .map_err(|_| {
+                        KgwOfficialShutdownFailureV1::not_proven("bridge shutdown handle lock failed")
+                    })?
+                    .take()
+                    .ok_or_else(|| {
+                        KgwOfficialShutdownFailureV1::not_proven(
+                            "bridge shutdown handles were already consumed",
+                        )
+                    })?;
+                let mut components = handles
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, handle)| {
+                        let listener_network = shutdown_network.clone();
+                        KgwOwnedShutdownComponentV1 {
+                            name: format!("bridge-listener-{index}"),
+                            shutdown: Box::new(move || match handle.join() {
+                                Ok(()) => Ok(format!("bridge_listener_joined={index}")),
+                                Err(panic) => Err(KgwOfficialShutdownFailureV1::terminal(format!(
+                                    "bridge owner join panicked;network={listener_network};panic={}",
+                                    kgw_panic_payload_message_v1(panic.as_ref())
+                                ))),
+                            }),
+                        }
+                    })
+                    .collect::<Vec<_>>();
 
-            if let Some(runtime) = inprocess_node_runtime {
-                let parsed_network = kaspa_gateway_rk_node::KgwNetwork::parse(&shutdown_network);
-                components.push(KgwOwnedShutdownComponentV1 {
-                    name: "owned-node".to_string(),
-                    shutdown: Box::new(move || match parsed_network {
-                        Ok(parsed_network) => match runtime.stop_network(parsed_network) {
-                            Ok(status) => Ok(format!(
-                                "owned_node_stopped_after_bridge=true;{}",
-                                status.last_message
-                            )),
-                            Err(
-                                error @ kaspa_gateway_rk_node::KgwRealOwnerError::ShutdownFailed(_),
-                            ) => Err(KgwOfficialShutdownFailureV1::terminal(error.to_string())),
+                if let Some(runtime) = inprocess_node_runtime {
+                    let parsed_network = kaspa_gateway_rk_node::KgwNetwork::parse(&shutdown_network);
+                    components.push(KgwOwnedShutdownComponentV1 {
+                        name: "owned-node".to_string(),
+                        shutdown: Box::new(move || match parsed_network {
+                            Ok(parsed_network) => match runtime.stop_network(parsed_network) {
+                                Ok(status) => Ok(format!(
+                                    "owned_node_stopped_after_bridge=true;{}",
+                                    status.last_message
+                                )),
+                                Err(
+                                    error @ kaspa_gateway_rk_node::KgwRealOwnerError::ShutdownFailed(_),
+                                ) => Err(KgwOfficialShutdownFailureV1::terminal(error.to_string())),
+                                Err(error) => {
+                                    Err(KgwOfficialShutdownFailureV1::not_proven(error.to_string()))
+                                }
+                            },
                             Err(error) => {
                                 Err(KgwOfficialShutdownFailureV1::not_proven(error.to_string()))
                             }
-                        },
-                        Err(error) => {
-                            Err(KgwOfficialShutdownFailureV1::not_proven(error.to_string()))
-                        }
-                    }),
-                });
-            }
+                        }),
+                    });
+                }
 
-            let evidence = kgw_shutdown_all_owned_components_v1(components)?;
-            let mut summary = format!(
-                "bridge_listeners_joined={listener_count};listener_count={listener_count};node_mode={bridge_node_mode}"
-            );
-            if is_inprocess {
-                summary.push_str(";owned_node_stopped_after_bridge=true");
-            } else {
-                summary.push_str(";independent_node_untouched=true");
-            }
-            if !evidence.is_empty() {
-                summary.push(';');
-                summary.push_str(&evidence.join(" | "));
-            }
-            Ok(summary)
+                let evidence = kgw_shutdown_all_owned_components_v1(components)?;
+                let mut summary = format!(
+                    "bridge_listeners_joined={listener_count};listener_count={listener_count};node_mode={bridge_node_mode}"
+                );
+                if is_inprocess {
+                    summary.push_str(";owned_node_stopped_after_bridge=true");
+                } else {
+                    summary.push_str(";independent_node_untouched=true");
+                }
+                if !evidence.is_empty() {
+                    summary.push(';');
+                    summary.push_str(&evidence.join(" | "));
+                }
+                Ok(summary)
+            })();
+            kgw_merge_observer_shutdown_v1(observer_outcome, owner_outcome)
         },
     ))
 }
@@ -3075,6 +3477,26 @@ mod kgw_graceful_stop_failure_path_tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[test]
+    fn observer_failure_preserves_owner_shutdown_terminality() {
+        let normal = kgw_merge_observer_shutdown_v1(Ok(()), Ok("joined".into())).unwrap();
+        assert_eq!(normal, "joined");
+        let joined = kgw_merge_observer_shutdown_v1(Err("observer panicked".into()), Ok("joined".into())).unwrap_err();
+        assert_eq!(joined.terminality, KgwOwnedRuntimeTerminalityV1::ProvenTerminal);
+        assert!(joined.error.contains("component=runtime-observer;observer panicked"));
+        let not_proven = kgw_merge_observer_shutdown_v1(
+            Err("observer panicked".into()),
+            Err(KgwOfficialShutdownFailureV1::not_proven("owner shutdown uncertain")),
+        ).unwrap_err();
+        assert_eq!(not_proven.terminality, KgwOwnedRuntimeTerminalityV1::NotProven);
+        assert!(not_proven.error.contains("observer panicked"));
+        assert!(not_proven.error.contains("owner shutdown uncertain"));
+        let terminal = kgw_merge_observer_shutdown_v1(
+            Ok(()), Err(KgwOfficialShutdownFailureV1::terminal("owner failed"))
+        ).unwrap_err();
+        assert_eq!(terminal.error, "owner failed");
+    }
 
     fn stop_control_path(suffix: &str) -> std::path::PathBuf {
         static SEQUENCE: AtomicUsize = AtomicUsize::new(1);

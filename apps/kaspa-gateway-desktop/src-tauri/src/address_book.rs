@@ -3,7 +3,7 @@ use kaspa_gateway_core::KaspaAddress;
 use kaspa_gateway_db::{AddressRecord, DatabaseManager, DatabasePaths};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AddressBookIoRequest {
@@ -65,7 +65,6 @@ pub fn address_book_export_csv(
     request: AddressBookIoRequest,
 ) -> Result<AddressBookIoReport, String> {
     let path = safe_output_path(&request.path, "csv")?;
-    ensure_parent(&path)?;
 
     let manager = database_manager()?;
     let repository = manager
@@ -86,7 +85,7 @@ pub fn address_book_export_csv(
         output.push('\n');
     }
 
-    fs::write(&path, output).map_err(|error| error.to_string())?;
+    crate::export_secure_write::write_address_export(&path, output.as_bytes())?;
 
     Ok(AddressBookIoReport {
         path: path.display().to_string(),
@@ -103,7 +102,6 @@ pub fn address_book_export_json(
     request: AddressBookIoRequest,
 ) -> Result<AddressBookIoReport, String> {
     let path = safe_output_path(&request.path, "json")?;
-    ensure_parent(&path)?;
 
     let manager = database_manager()?;
     let repository = manager
@@ -124,7 +122,7 @@ pub fn address_book_export_json(
     let output =
         serde_json::to_string_pretty(&import_records).map_err(|error| error.to_string())?;
 
-    fs::write(&path, output).map_err(|error| error.to_string())?;
+    crate::export_secure_write::write_address_export(&path, output.as_bytes())?;
 
     Ok(AddressBookIoReport {
         path: path.display().to_string(),
@@ -308,25 +306,15 @@ fn safe_output_path(value: &str, extension: &str) -> Result<PathBuf, String> {
 
     let mut path = PathBuf::from(value.trim());
 
-    let needs_extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_ascii_lowercase() != extension)
-        .unwrap_or(true);
-
-    if needs_extension {
-        path.set_extension(extension);
+    crate::export_secure_write::validate_local_export_path(&path)?;
+    match path.extension().and_then(|value| value.to_str()) {
+        Some(value) if value.eq_ignore_ascii_case(extension) => {}
+        None => {
+            path.set_extension(extension);
+        }
+        _ => return Err(format!("Choose a file name ending in .{extension}.")),
     }
-
     Ok(path)
-}
-
-fn ensure_parent(path: &Path) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-
-    Ok(())
 }
 
 fn validate_path_text(value: &str) -> Result<(), String> {
@@ -368,19 +356,7 @@ fn clean_network(value: &str) -> String {
 }
 
 fn csv_cell(value: &str) -> String {
-    let mut value = value.replace('\0', "");
-    value = value.replace('\r', " ");
-    value = value.replace('\n', " ");
-
-    if value.starts_with('=')
-        || value.starts_with('+')
-        || value.starts_with('-')
-        || value.starts_with('@')
-    {
-        value.insert(0, '\'');
-    }
-
-    format!("\"{}\"", value.replace('"', "\"\""))
+    crate::export_commands::csv_cell(value)
 }
 
 fn split_csv_line(line: &str) -> Vec<String> {
@@ -480,6 +456,20 @@ mod tests {
         assert_eq!(row[0], "My, Address");
         assert_eq!(row[1], "kaspa:qwerty12345678901234");
         assert_eq!(row[2], "mainnet");
+    }
+
+    #[test]
+    fn save_as_keeps_the_selected_path_and_only_adds_a_missing_suffix() {
+        let parent = std::env::temp_dir();
+        let chosen = parent.join("My addresses.CSV");
+        assert_eq!(safe_output_path(&chosen.to_string_lossy(), "csv").unwrap(), chosen);
+        let bare = parent.join("My addresses");
+        assert_eq!(
+            safe_output_path(&bare.to_string_lossy(), "json").unwrap(),
+            bare.with_extension("json")
+        );
+        assert!(safe_output_path(&chosen.to_string_lossy(), "json").is_err());
+        assert!(safe_output_path("relative.csv", "csv").is_err());
     }
 
     #[test]

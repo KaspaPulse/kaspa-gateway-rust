@@ -33,7 +33,7 @@ struct BridgeNetworkProfile {
     runtime: &'static str,
 }
 
-const NETWORKS: [BridgeNetworkProfile; 3] = [
+const NETWORKS: [BridgeNetworkProfile; 4] = [
     BridgeNetworkProfile {
         key: "mainnet",
         label: "Mainnet",
@@ -65,13 +65,26 @@ const NETWORKS: [BridgeNetworkProfile; 3] = [
         label: "Testnet 13",
         testnet: true,
         netsuffix: "13",
-        kaspad_port: "16210",
+        kaspad_port: "16310",
         stratum_port: ":5755",
         prom_port: ":2312",
         dashboard_port: "3230",
         enabled_by_default: false,
         experimental: true,
         runtime: "DAGKnight - Experimental",
+    },
+    BridgeNetworkProfile {
+        key: "testnet14",
+        label: "Testnet 14",
+        testnet: true,
+        netsuffix: "14",
+        kaspad_port: "16810",
+        stratum_port: ":35555",
+        prom_port: ":2412",
+        dashboard_port: "3330",
+        enabled_by_default: false,
+        experimental: true,
+        runtime: "PQ",
     },
 ];
 
@@ -91,6 +104,9 @@ fn policy_key_text(net: &str) -> String {
 }
 
 fn policy_message_text(net: &str) -> String {
+    if net == "testnet14" {
+        return "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.".into();
+    }
     let Some(item) = profile(net) else {
         return String::new();
     };
@@ -110,6 +126,10 @@ fn policy_message_text(net: &str) -> String {
         )
     }
 }
+pub(crate) fn bridge_copy(value: &str) -> String {
+    crate::shell_i18n::translate(&format!("bridgeNative.{value}"), value)
+}
+
 fn escape_html_text(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -898,7 +918,7 @@ pub fn bridge_save_inner_tab(net: String, selected: JsValue) -> String {
 fn normalize_bridge_network_text(value: &str) -> String {
     let normalized = value.trim();
     match normalized {
-        "mainnet" | "testnet10" | "testnet13" => normalized.to_owned(),
+        "mainnet" | "testnet10" | "testnet13" | "testnet14" => normalized.to_owned(),
         _ => String::new(),
     }
 }
@@ -1260,15 +1280,24 @@ pub fn bridge_install_delegated_tabs_ui(root: JsValue, active_instance: JsValue)
         )
         .unwrap_or(JsValue::UNDEFINED);
         if present(&inner_tab) {
-            let net = bridge_tab_dataset_text(&inner_tab, "net");
-            let selected = bridge_save_inner_tab(
-                net.clone(),
-                property(&property(&inner_tab, "dataset"), "bridgeInnerTab"),
-            );
+            let net = normalize_bridge_network_text(&bridge_tab_dataset_text(&inner_tab, "net"));
+            if net.is_empty() { return; }
             let panel = query_bridge(
                 &root_for_click,
                 &format!("[data-bridge-network-panel=\"{net}\"]"),
             );
+            // Accessibility providers can retain a stale element from a hidden
+            // network panel. Never persist or apply its selection.
+            if !present(&panel) || property(&panel, "hidden").as_bool() != Some(false) {
+                return;
+            }
+            let clicked_panel = call1(
+                &inner_tab, "closest", &JsValue::from_str("[data-bridge-network-panel]")
+            ).unwrap_or(JsValue::UNDEFINED);
+            if !Object::is(&panel, &clicked_panel) { return; }
+            let raw = bridge_tab_dataset_text(&inner_tab, "bridgeInnerTab");
+            if !matches!(raw.as_str(), "log" | "settings") { return; }
+            let selected = bridge_save_inner_tab(net.clone(), JsValue::from_str(&raw));
             let details = Object::new();
             set(
                 details.as_ref(),
@@ -1299,7 +1328,9 @@ pub fn bridge_install_delegated_tabs_ui(root: JsValue, active_instance: JsValue)
             );
 
             for item in bridge_tab_collection(&panel, "[data-bridge-inner-tab]") {
-                bridge_tab_class_toggle(&item, "active", Object::is(&item, &inner_tab));
+                let active = Object::is(&item, &inner_tab);
+                bridge_tab_class_toggle(&item, "active", active);
+                bridge_tab_set_attribute(&item, "aria-pressed", if active { "true" } else { "false" });
             }
             for item in bridge_tab_collection(&panel, "[data-bridge-inner-panel]") {
                 let active = bridge_tab_dataset_text(&item, "bridgeInnerPanel") == selected;
@@ -1472,7 +1503,9 @@ fn bridge_settings_net_from_element(element: &JsValue) -> String {
         }
     }
     let joined = values.join(" ").to_ascii_lowercase();
-    if joined.contains("testnet13") || joined.contains("tn13") {
+    if joined.contains("testnet14") || joined.contains("tn14") {
+        "testnet14".to_owned()
+    } else if joined.contains("testnet13") || joined.contains("tn13") {
         "testnet13".to_owned()
     } else if joined.contains("testnet10") || joined.contains("tn10") {
         "testnet10".to_owned()
@@ -1611,7 +1644,8 @@ pub fn bridge_install_settings_event_owners_ui(
             if enabled && crate::js_boolean(&property(&profile, "experimental")) {
                 set(&target_async, "checked", &JsValue::FALSE);
                 set(&target_async, "disabled", &JsValue::TRUE);
-                let message = "Testnet 13 is experimental and uses a separate non-production runtime. Enable it only for isolated testing. Continue?";
+                let tn14_prompt=crate::bridge_tab::tn14_confirmation();
+            let message = if net_async == "testnet14" { tn14_prompt.as_str() } else { "Testnet 13 is experimental and uses a separate non-production runtime. Enable it only for isolated testing. Continue?" };
                 match crate::settings_contract::confirm_user_action(JsValue::from_str(message))
                     .await
                 {
@@ -1858,6 +1892,9 @@ pub fn bridge_install_root_action_click_owner_ui(
                     &JsValue::from_str(&net),
                     &button,
                 );
+            }
+            "check-connection" => {
+                let _ = call2(&callbacks_click, "checkConnection", &JsValue::from_str(&net), &button);
             }
             "copy-command" | "copy-path" => {
                 let _ = call2(
@@ -2513,7 +2550,7 @@ pub fn bridge_render_sections_ui(
     source.push_str(&crate::bridge_render::bridge_render_ports(
         profile_value.clone(),
     ));
-    if net != "mainnet" {
+    if net != "mainnet" && net != "testnet14" {
         source.push_str(&crate::bridge_render::bridge_render_cpu_miner(
             profile_value.clone(),
         ));
@@ -2545,7 +2582,7 @@ pub fn bridge_render_sections_ui(
         };
         let testnet_allowed = matches!(name, "nodeMode" | "kaspadAddress" | "appdir" | "testnet")
             || name.starts_with("internalCpuMiner");
-        if net == "mainnet" || testnet_allowed {
+        if net == "mainnet" || testnet_allowed || (net=="testnet14" && name=="stratumPort") {
             cards.insert(
                 name.to_owned(),
                 crate::js_string_owned(&property(&card, "outerHTML")),
@@ -2589,42 +2626,56 @@ pub fn bridge_render_sections_ui(
     let inprocess_html = crate::js_string_owned(&property(&inprocess, "innerHTML"));
 
     let mut groups: Vec<(&str, &str, &str, String)> = Vec::new();
-    groups.push((
-        "general",
-        "connection",
-        "Connection",
-        bridge_take_setting_cards(&mut cards, "nodeMode kaspadAddress appdir testnet"),
-    ));
-    if net == "mainnet" {
+    let mut connection = bridge_take_setting_cards(&mut cards, "nodeMode kaspadAddress appdir testnet");
+    if matches!(net.as_str(), "mainnet" | "testnet10" | "testnet14") {
+        connection.push_str(&format!(r#"<div class="bridge-v7-card span2" id="bridge-{net}-rpcProbeCard"><button type="button" data-bridge-action="check-connection" data-net="{net}" id="bridge-{net}-rpcProbeButton" data-i18n="bridgeNative.Check connection">Check connection</button><p id="bridge-{net}-rpcProbeStatus" role="status" aria-live="polite"></p></div>"#));
+    }
+    if net == "testnet10" {
+        // One persisted reward and one opt-in belong to the bridge session.
+        connection.push_str(&bridge_take_setting_cards(&mut cards, "internalCpuMinerAddress"));
+        connection.push_str(&crate::bridge_independent_miner_ui::markup());
+    }
+    groups.push(("general", "connection", "Connection", connection));
+    if net == "mainnet" || net == "testnet14" {
         groups.push((
             "general",
             "ports",
             "Ports",
             bridge_take_setting_cards(
                 &mut cards,
-                "stratumPort promPort healthCheckPort webDashboardPort",
+                "stratumPort",
             ),
         ));
     }
+    if net == "mainnet" {
+        groups.push(("general", "mining", "Stratum difficulty", bridge_take_setting_cards(&mut cards, "minShareDiff")));
+    } else {
+        let legacy = if matches!(net.as_str(),"testnet10"|"testnet14") {
+            String::new()
+        } else {
+            bridge_take_setting_cards(&mut cards, "internalCpuMiner internalCpuMinerBackend internalCpuMinerAddress internalCpuMinerThreads internalCpuMinerThrottleMs internalCpuMinerTemplatePollMs")
+        };
+        groups.push(("general", "cpu", "CPU mining", crate::bridge_independent_miner_ui::engine_panel(&net, "cpu", &legacy)));
+        groups.push(("general", "gpu", "GPU mining", crate::bridge_independent_miner_ui::engine_panel(&net, "gpu", "")));
+    }
+    // The legacy internal miner remains available with its original controls,
+    // but no longer competes with the independent miner panel in General.
+    if net == "testnet10" {
+        groups.push((
+            "advanced",
+            "legacy-miner",
+            "Legacy internal miner",
+            bridge_take_setting_cards(&mut cards, "internalCpuMiner internalCpuMinerBackend internalCpuMinerThreads internalCpuMinerThrottleMs internalCpuMinerTemplatePollMs"),
+        ));
+    }
     groups.push((
-        "general",
-        "mining",
-        if net == "mainnet" { "Mining" } else { "CPU Mining" },
-        bridge_take_setting_cards(
-            &mut cards,
-            if net == "mainnet" {
-                "minShareDiff blockWaitTime extranonceSize coinbaseTagSuffix"
-            } else {
-                "internalCpuMiner internalCpuMinerAddress internalCpuMinerThreads internalCpuMinerThrottleMs internalCpuMinerTemplatePollMs"
-            },
-        ),
-    ));
-    groups.push((
-        "general",
+        "advanced",
         "monitoring",
         "Monitoring",
-        if net == "mainnet" {
-            bridge_take_setting_cards(&mut cards, "printStats")
+        if net == "testnet14" {
+            r#"<p class="kgw-settings-info" data-bridge-label="tn14Monitor">Local Stratum</p>"#.to_owned()
+        } else if net == "mainnet" {
+            bridge_take_setting_cards(&mut cards, "printStats promPort healthCheckPort webDashboardPort")
         } else {
             "<p class=\"kgw-settings-info\">The embedded rkstratum_cpu_miner uses this network&#39;s node. Live Bridge Monitor shows runtime state and raw logs.</p>".to_owned()
         },
@@ -2647,7 +2698,7 @@ pub fn bridge_render_sections_ui(
             "advanced",
             "difficulty",
             "Difficulty",
-            bridge_take_setting_cards(&mut cards, "varDiff sharesPerMin varDiffStats pow2Clamp"),
+            bridge_take_setting_cards(&mut cards, "varDiff sharesPerMin varDiffStats pow2Clamp blockWaitTime extranonceSize coinbaseTagSuffix"),
         ));
     }
     groups.push((
@@ -2712,7 +2763,7 @@ pub fn bridge_render_network_panel_ui(
     let log_empty = bridge_element_id(net.clone(), "logEmpty".to_owned());
     let log_output = bridge_element_id(net.clone(), "logOutput".to_owned());
     let badge = if experimental {
-        "<span class=\"kgw-experimental-badge\">Experimental - opt-in required</span>"
+        "<span class=\"kgw-experimental-badge\" data-i18n=\"bridgeNative.Experimental - opt-in required\">Experimental - opt-in required</span>"
     } else {
         ""
     };
@@ -2722,42 +2773,24 @@ pub fn bridge_render_network_panel_ui(
     <div class="bridge-v7-network-panel{panel_class}" data-bridge-network-panel="{net}" data-testid="kgw-bridge-panel-{net}"{panel_hidden}>
       <section class="kgw-network-policy{experimental_class}" data-net="{net}" data-testid="kgw-bridge-policy-{net}">
         <div>
-          <strong>{label}</strong>{badge}
-          <span>{policy}</span>
+          <strong>{label}</strong> {badge}
+          <span data-i18n="bridgeNative.{policy}">{policy}</span>
         </div>
         <div class="kgw-network-policy-controls">
           <span id="{policy_status}" class="kgw-network-policy-status">Stopped</span>
           <label>
             <input type="checkbox" data-bridge-network-enabled="{net}" data-testid="kgw-bridge-policy-enabled-{net}" data-net="{net}"{enabled_checked}>
-            Profile enabled
+            <span data-i18n="bridgeNative.Profile enabled">Profile enabled</span>
           </label>
         </div>
       </section>
-      <div class="bridge-v7-inner-tabs">
-        <button type="button" class="bridge-v7-inner-tab{log_tab_class}" data-net="{net}" data-bridge-inner-tab="log" data-testid="kgw-bridge-live-monitor-{net}">Live Bridge Monitor</button>
-        <button type="button" class="bridge-v7-inner-tab{settings_tab_class}" data-net="{net}" data-bridge-inner-tab="settings" data-testid="kgw-bridge-settings-{net}">Settings</button>
-      </div>
-
-      <div class="bridge-v7-inner-panel{settings_panel_class}" data-net="{net}" data-bridge-inner-panel="settings"{settings_hidden}>
-        <div class="kgw-settings-scroll">
-        <section class="bridge-v7-command kgw-effective-preview">
-          <div class="kgw-preview-row">
-            <strong>Effective bridge settings</strong>
-            <button type="button" data-settings-preview-toggle aria-expanded="false" aria-controls="{preview_body}">Expand</button>
-            <button type="button" class="bridge-v7-copy" data-bridge-action="copy-command" data-net="{net}" title="Copy effective settings">Copy settings</button>
-            <button type="button" data-bridge-action="copy-path" data-net="{net}">Copy data directory</button>
-          </div>
-          <p id="{preview_status}" class="kgw-preview-status" role="status" aria-live="polite"></p>
-          <div class="kgw-preview-body" id="{preview_body}" hidden>
-            <p class="kgw-preview-help">The embedded node and bridge libraries consume these settings inside KaspaGateway self-workers.</p>
-            <textarea id="{command_preview}" aria-label="Effective bridge settings preview" readonly spellcheck="false" wrap="soft"></textarea>
-          </div>
-        </section>
-
+      <section class="kgw-v65-native-bridge-controls" role="group" aria-label="Local native bridge controls">
+        <strong data-i18n="bridgeNative.Local bridge">Local bridge</strong>
+        <p data-i18n="bridgeNative.Use Bridge Settings to select an external node or an in-process node.">Use Bridge Settings to select an external node or an in-process node.</p>
         <section class="bridge-v7-toolbar">
           <div class="bridge-v7-buttons">
-            <button type="button" class="good" data-bridge-action="start" data-testid="kgw-bridge-start-{net}" data-net="{net}">Start</button>
-            <button type="button" data-bridge-action="stop" data-testid="kgw-bridge-stop-{net}" data-net="{net}">Stop</button>
+            <button type="button" class="good" data-bridge-action="start" data-testid="kgw-bridge-start-{net}" data-net="{net}" data-i18n="bridgeNative.Start">Start</button>
+            <button type="button" data-bridge-action="stop" data-testid="kgw-bridge-stop-{net}" data-net="{net}" data-i18n="bridgeNative.Stop">Stop</button>
           </div>
 
           <div class="bridge-v7-status">
@@ -2767,30 +2800,56 @@ pub fn bridge_render_network_panel_ui(
           <div id="{live_listeners}" class="bridge-v7-runtime-status" data-testid="kgw-bridge-live-listeners-{net}" role="status" aria-live="polite">LIVE listeners: stopped. See the resolved instance ports below for next Start.</div>
           <div id="{runtime_error}" class="bridge-v7-runtime-error" role="status" aria-live="polite" hidden></div>
         </section>
+      </section>
+      <div class="bridge-v7-inner-tabs">
+        <button type="button" id="kgw-bridge-live-monitor-{net}" aria-controls="kgw-bridge-live-panel-{net}" aria-pressed="{log_pressed}" class="bridge-v7-inner-tab{log_tab_class}" data-net="{net}" data-bridge-inner-tab="log" data-testid="kgw-bridge-live-monitor-{net}" data-bridge-label="monitor">Live Bridge Monitor</button>
+        <button type="button" id="kgw-bridge-settings-{net}" aria-controls="kgw-bridge-settings-panel-{net}" aria-pressed="{settings_pressed}" class="bridge-v7-inner-tab{settings_tab_class}" data-net="{net}" data-bridge-inner-tab="settings" data-testid="kgw-bridge-settings-{net}" data-bridge-label="settings">Settings</button>
+      </div>
+
+      <div id="kgw-bridge-settings-panel-{net}" class="bridge-v7-inner-panel{settings_panel_class}" data-net="{net}" data-bridge-inner-panel="settings"{settings_hidden}>
+        <div class="kgw-settings-scroll">
+        <section class="bridge-v7-command kgw-effective-preview">
+          <div class="kgw-preview-row">
+            <strong data-i18n="bridgeNative.Effective bridge settings">Effective bridge settings</strong>
+            <button type="button" data-settings-preview-toggle aria-expanded="false" aria-controls="{preview_body}">Expand</button>
+            <button type="button" class="bridge-v7-copy" data-bridge-action="copy-command" data-net="{net}" title="Copy effective settings" data-i18n="bridgeNative.Copy settings">Copy settings</button>
+            <button type="button" data-bridge-action="copy-path" data-net="{net}" hidden disabled>Copy data directory</button>
+          </div>
+          <p id="{preview_status}" class="kgw-preview-status" role="status" aria-live="polite"></p>
+          <div class="kgw-preview-body" id="{preview_body}" hidden>
+            <p class="kgw-preview-help" data-i18n="bridgeNative.Validated native library options. Only applicable values and overrides are shown. This is a settings preview, not a shell command.">Validated native library options. Only applicable values and overrides are shown. This is a settings preview, not a shell command.</p>
+            <textarea id="{command_preview}" aria-label="Effective bridge settings preview" readonly spellcheck="false" wrap="soft"></textarea>
+          </div>
+        </section>
+
+
 
         {sections}
         </div>
 
         <div class="settings-bottom-actions bridge-settings-bottom-actions">
         <button type="button" data-bridge-action="save-settings" data-net="{net}">Save Settings</button>
-        <button type="button" data-bridge-action="restore-defaults" data-net="{net}">Restore Defaults</button>
-        <button type="button" data-bridge-action="set-defaults" data-net="{net}">Set as Defaults</button>
-        <p class="kgw-settings-help" data-settings-defaults-context="{net}">Restore uses KaspaGateway defaults. Settings apply on the next Start.</p>
+        <button type="button" data-bridge-action="restore-defaults" data-net="{net}" data-i18n="bridgeNative.Restore Defaults">Restore Defaults</button>
+        <button type="button" data-bridge-action="set-defaults" data-net="{net}" data-i18n="bridgeNative.Set as Defaults">Set as Defaults</button>
+        <p class="kgw-settings-help" data-settings-defaults-context="{net}" data-i18n="bridgeNative.Restore uses KaspaGateway defaults. Settings apply on the next Start.">Restore uses KaspaGateway defaults. Settings apply on the next Start.</p>
         </div>
 
       </div>
 
-      <div class="bridge-v7-inner-panel{log_panel_class}" data-net="{net}" data-bridge-inner-panel="log" data-testid="kgw-bridge-live-panel-{net}"{log_hidden}>
-        <p id="{monitor_state}" class="kgw-monitor-state" role="status">Bridge: Stopped. Node connection: not checked.</p>
+      <div id="kgw-bridge-live-panel-{net}" class="bridge-v7-inner-panel{log_panel_class}" data-net="{net}" data-bridge-inner-panel="log" data-testid="kgw-bridge-live-panel-{net}"{log_hidden}>
+        <div id="bridge-{net}-scopedLive" class="scoped-live"><p class="scoped-log-empty" data-bridge-label="noLogs">Logs are available when a mining session is open.</p></div>
+        <p id="{monitor_state}" class="kgw-monitor-state" role="status">Local bridge: Stopped. Node connection: not checked.</p>
         <div class="bridge-v7-log-toolbar">
           <button type="button" data-bridge-action="monitor-next" data-net="{net}">Configure Node</button>
           <button type="button" data-bridge-action="copy-log" data-testid="kgw-bridge-copy-log-{net}" data-net="{net}">Copy Log</button>
           <button type="button" data-bridge-action="clear-log" data-testid="kgw-bridge-clear-log-{net}" data-net="{net}">Clear Log</button>
         </div>
-        <div id="{log_empty}" class="bridge-v7-log-empty" data-bridge-log-empty="{net}">Bridge is stopped. Choose a node connection in Settings, then start the bridge.</div>
+        <div id="{log_empty}" class="bridge-v7-log-empty" data-bridge-log-empty="{net}">Local bridge stopped. Remote mining may be active; verify its authoritative status in the control center above.</div>
         <pre id="{log_output}" class="bridge-v7-log" data-testid="kgw-bridge-log-output-{net}"></pre>
       </div>
 </div>"#,
+        log_pressed = if log_active { "true" } else { "false" },
+        settings_pressed = if settings_active { "true" } else { "false" },
         panel_class = if panel_active { " active" } else { "" },
         panel_hidden = if panel_active { "" } else { " hidden" },
         experimental_class = if experimental { " is-experimental" } else { "" },
@@ -3361,7 +3420,7 @@ pub fn bridge_sync_inprocess_node_settings_v12d(net: String) -> bool {
     ));
 
     for name in FIELDS {
-        let mainnet_danger = net == "mainnet" && MAINNET_DANGER.contains(name);
+        let mainnet_danger = (net == "mainnet" || net == "testnet14") && MAINNET_DANGER.contains(name);
         let reason = if mainnet_danger {
             "Dangerous development-only kaspad flag is disabled on mainnet.".to_owned()
         } else {
@@ -3395,6 +3454,60 @@ pub fn bridge_sync_mode_controls_ui(net: String, bridge_instances: JsValue) -> b
     let node_mode = bridge_node_mode(net.clone());
     let internal_miner_enabled = bridge_checked(net.clone(), "internalCpuMiner".to_owned());
 
+    // The selected network tab already defines network identity. Only a
+    // bridge that owns an in-process node has a local node data directory.
+    // Keep managed fields mounted for the existing persistence/validation
+    // contract; do not display irrelevant or duplicate inputs.
+    for (name, hidden) in [
+        ("testnet", true),
+        ("appdir", node_mode != "inprocess"),
+        ("kaspadAddress", node_mode == "inprocess"),
+    ] {
+        let field = bridge_by_id(bridge_element_id(net.clone(), name.to_owned()));
+        if present(&field) {
+            if let Some(card) = call1(&field, "closest", &JsValue::from_str(".bridge-v7-card"))
+                && present(&card)
+            {
+                set(&card, "hidden", &JsValue::from_bool(hidden));
+                let style = property(&card, "style");
+                if present(&style) {
+                    set(&style, "display", &JsValue::from_str(if hidden { "none" } else { "" }));
+                }
+            }
+        }
+    }
+    let panel = crate::bridge_instance_settings::bridge_r51_panel(net.clone());
+    let copy_path = query_bridge(&panel, "[data-bridge-action=\"copy-path\"]");
+    if present(&copy_path) {
+        let hidden = node_mode != "inprocess";
+        set(&copy_path, "hidden", &JsValue::from_bool(hidden));
+        set(&copy_path, "disabled", &JsValue::from_bool(hidden));
+        let style = property(&copy_path, "style");
+        if present(&style) {
+            set(&style, "display", &JsValue::from_str(if hidden { "none" } else { "" }));
+        }
+    }
+
+    // Only an explicit external endpoint can be checked. Never poll it.
+    let probe_card = bridge_by_id(format!("bridge-{net}-rpcProbeCard"));
+    let probe_button = bridge_by_id(format!("bridge-{net}-rpcProbeButton"));
+    if present(&probe_button) {
+        let endpoint = bridge_value(net.clone(), "kaspadAddress".to_owned());
+        let visible = node_mode == "external" && !config_mode;
+        let data = property(&probe_button, "dataset");
+        let busy = property(&data, "rpcProbeBusy").as_string().as_deref() == Some("true");
+        if !visible || property(&data, "rpcProbeEndpoint").as_string().as_deref().is_some_and(|old| old != endpoint) {
+            set(&data, "rpcProbeEndpoint", &JsValue::from_str(""));
+            let status = bridge_by_id(format!("bridge-{net}-rpcProbeStatus"));
+            set(&status, "textContent", &JsValue::from_str(""));
+        }
+        set(&probe_card, "hidden", &JsValue::from_bool(!visible));
+        set(&property(&probe_card, "style"), "display", &JsValue::from_str(if visible { "" } else { "none" }));
+        set(&probe_button, "disabled", &JsValue::from_bool(!visible || busy || endpoint.is_empty()));
+        let lang = property(&property(&document(), "documentElement"), "lang").as_string().unwrap_or_default();
+        set(&probe_button, "textContent", &JsValue::from_str(if lang.to_ascii_lowercase().starts_with("ar") { "اختبار الاتصال" } else { "Check connection" }));
+    }
+
     const EXPLICIT_BRIDGE_FIELDS: &[&str] = &[
         "testnet",
         "nodeMode",
@@ -3416,6 +3529,7 @@ pub fn bridge_sync_mode_controls_ui(net: String, bridge_instances: JsValue) -> b
         "minShareDiff",
         "promPort",
         "internalCpuMiner",
+        "internalCpuMinerBackend",
         "internalCpuMinerAddress",
         "internalCpuMinerThreads",
         "internalCpuMinerThrottleMs",
@@ -3465,6 +3579,7 @@ pub fn bridge_sync_mode_controls_ui(net: String, bridge_instances: JsValue) -> b
     );
 
     for name in [
+        "internalCpuMinerBackend",
         "internalCpuMinerAddress",
         "internalCpuMinerThreads",
         "internalCpuMinerThrottleMs",
@@ -3537,7 +3652,14 @@ pub fn bridge_sync_dependencies(net: String, bridge_instances: JsValue) -> bool 
 
         let managed = bridge_managed_message(&name);
         let forbidden = bridge_dependency_forbidden(&net, &name);
-        let active = settings_bridge_field_enabled(name.clone(), values.clone(), options.clone())
+        // One persisted reward-address field is shared by the two manual
+        // Testnet10 modes. Editing a draft address is not runtime admission.
+        // Leave the underlying settings validation and explicit opt-in intact.
+        let shared_reward_draft = net == "testnet10"
+            && name == "internalCpuMinerAddress"
+            && !bridge_has_config(net.clone());
+        let active = (shared_reward_draft
+            || settings_bridge_field_enabled(name.clone(), values.clone(), options.clone()))
             && !forbidden;
         let disabled = !active && !matches!(name.as_str(), "appdir" | "inprocessAppdirMirror");
 
@@ -3807,6 +3929,112 @@ fn bridge_preview_result_json(result: &JsValue) -> String {
         .unwrap_or_else(|| "{}".to_owned())
 }
 
+/// Read-only presentation of the validated library settings. The serialized
+/// reply remains internal because instance diagnostics use its structured data.
+/// Do not reconstruct a runnable shell command or accept preview text as input.
+pub(crate) fn bridge_preview_native_options(result: &JsValue) -> Result<String, JsValue> {
+    fn scalar(value: &JsValue) -> Option<String> {
+        if let Some(s) = value.as_string() {
+            if !s.trim().is_empty() && !s.chars().any(char::is_control) {
+                return Some(s);
+            }
+        } else if let Some(v) = value.as_bool() {
+            return Some(v.to_string());
+        } else if let Some(v) = value.as_f64() {
+            if v.is_finite() { return Some(v.to_string()); }
+        }
+        None
+    }
+    fn optional_line(lines: &mut Vec<String>, object: &JsValue, field: &str, label: &str) {
+        if let Some(value) = scalar(&property(object, field)) {
+            lines.push(format!("{label}: {value}"));
+        }
+    }
+    fn required(object: &JsValue, field: &str) -> Result<String, JsValue> {
+        scalar(&property(object, field)).ok_or_else(|| {
+            JsValue::from_str(&format!("Validated bridge field missing: {field}"))
+        })
+    }
+    if required(result, "runtimeRole")? != "bridge" {
+        return Err(JsValue::from_str("Expected validated bridge settings"));
+    }
+    let network = required(result, "network")?;
+    let kind = required(result, "bridgeKind")?;
+    let mode = match kind.as_str() {
+        "official-external-node" => "external",
+        "official-inprocess-node" => "inprocess",
+        _ => return Err(JsValue::from_str("Unknown validated bridge mode")),
+    };
+    let settings = property(result, "effectiveBridgeSettings");
+    let global = property(&settings, "global");
+    let instances = property(&settings, "instances");
+    if !present(&global) || !Array::is_array(&instances) {
+        return Err(JsValue::from_str("Validated bridge configuration unavailable"));
+    }
+    let mut lines = vec![
+        format!("Network: {network}"),
+        format!("--node-mode: {mode}"),
+    ];
+    if let Some(p) = profile(&network).filter(|p| p.testnet) { lines.push(format!("--testnet --netsuffix={}",p.netsuffix)); }
+    optional_line(&mut lines, result, "configFile", "--config");
+    lines.push(format!("--kaspad-address: {}", required(&global, "kaspaRpcEndpoint")?));
+    if mode == "inprocess" { optional_line(&mut lines, result, "appDir", "--appdir"); }
+    // Native option names; omit defaults, using the pinned upstream
+    // app_config.rs defaults rather than the example multi-instance YAML.
+    for (field, flag, default) in [
+        ("blockWaitTimeMs", "--block-wait-time", "1000"),
+        ("printStats", "--print-stats", "true"),
+        ("logToFile", "--log-to-file", "true"),
+        ("varDiff", "--var-diff", "true"),
+        ("sharesPerMin", "--shares-per-min", "20"),
+        ("varDiffStats", "--var-diff-stats", "false"),
+        ("extranonceSize", "--extranonce-size", "0"),
+        ("pow2Clamp", "--pow2-clamp", "false"),
+    ] {
+        let value = required(&global, field)?;
+        if value != default { lines.push(format!("{flag}: {value}")); }
+    }
+    for (field, flag) in [
+        ("healthCheckListen", "--health-check-port"),
+        ("webDashboardListen", "--web-dashboard-port"),
+        ("coinbaseTagSuffix", "--coinbase-tag-suffix"),
+    ] { optional_line(&mut lines, &global, field, flag); }
+    if property(&global, "approximateGeoLookup").as_bool() == Some(true) {
+        lines.push("Additional library option: approximateGeoLookup".to_owned());
+    }
+    let instances = Array::from(&instances);
+    if instances.length() == 0 {
+        lines.push("Stratum: no configured listeners (RPC-only configuration)".to_owned());
+    }
+    for instance in instances.iter() {
+        lines.push(String::new());
+        lines.push(format!("Instance: {}", required(&instance, "instanceId")?));
+        lines.push(format!("  stratum_port: {}", required(&instance, "stratumListen")?));
+        lines.push(format!("  min_share_diff: {}", required(&instance, "minShareDiff")?));
+        for (field, label) in [
+            ("prometheusListen", "  prom_port"),
+            ("logToFile", "  log_to_file"),
+            ("blockWaitTimeMs", "  block_wait_time"),
+            ("extranonceSize", "  extranonce_size"),
+            ("varDiff", "  var_diff"),
+            ("sharesPerMin", "  shares_per_min"),
+            ("varDiffStats", "  var_diff_stats"),
+            ("pow2Clamp", "  pow2_clamp"),
+        ] { optional_line(&mut lines, &instance, field, label); }
+    }
+    if mode == "inprocess" {
+        let args = property(result, "nodeArguments");
+        if Array::is_array(&args) {
+            lines.push(String::new());
+            lines.push("Kaspad options:".to_owned());
+            for arg in Array::from(&args).iter() {
+                if let Some(value) = scalar(&arg) { lines.push(value); }
+            }
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
 async fn finish_bridge_preview_update(
     net: String,
     sequence: u64,
@@ -3826,8 +4054,16 @@ async fn finish_bridge_preview_update(
 
     match result {
         Ok(result) => {
+            let display = match bridge_preview_native_options(&result) {
+                Ok(text) => text,
+                Err(error) => {
+                    set(&preview, "value", &JsValue::from_str(""));
+                    bridge_preview_message_inner(&net, &crate::bridge_runtime_core::bridge_normalize_runtime_error(error), true);
+                    return;
+                }
+            };
             let serialized = bridge_preview_result_json(&result);
-            set(&preview, "value", &JsValue::from_str(&serialized));
+            set(&preview, "value", &JsValue::from_str(&display));
             let dataset = property(&preview, "dataset");
             set(
                 &dataset,
@@ -3862,7 +4098,7 @@ async fn finish_bridge_preview_update(
             }
             bridge_preview_message_inner(
                 &net,
-                "Validated by the same settings resolver used by Start. Embedded libraries; no external executable.",
+                "Validated native options. Embedded library.",
                 false,
             );
         }
@@ -4301,7 +4537,7 @@ pub fn bridge_build_apply_payload_ui(
         set(
             payload.as_ref(),
             "experimentalNetworkOptIn",
-            &JsValue::from_bool(net == "testnet13" && bridge_network_enabled(net)),
+            &JsValue::from_bool(matches!(net.as_str(), "testnet13" | "testnet14") && bridge_network_enabled(net)),
         );
         return Ok(payload.into());
     }
@@ -4384,6 +4620,9 @@ pub fn bridge_small_owner_trace_r44d(
     phase: JsValue,
     details: JsValue,
 ) -> bool {
+    if !crate::ui_trace_enabled() {
+        return false;
+    }
     let Some(invoke) = trace_invoke_function() else {
         return false;
     };
@@ -4470,6 +4709,9 @@ pub fn bridge_runtime_transition_active_r300(net: String) -> bool {
 }
 
 fn bridge_runtime_owner_trace_r298(net: &str, action: &str, phase: &str, details: JsValue) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let Some(invoke) = trace_invoke_function() else {
         return;
     };
@@ -5226,6 +5468,8 @@ mod tests {
         assert_eq!(NETWORKS[2].stratum_port, ":5755");
         assert!(!NETWORKS[2].enabled_by_default);
         assert!(NETWORKS[2].experimental);
+        assert_eq!(NETWORKS[3].kaspad_port,"16810");
+        assert!(NETWORKS[3].experimental && !NETWORKS[3].enabled_by_default);
     }
     #[test]
     fn r51_keys_follow_canonical_network_order() {
@@ -5233,6 +5477,7 @@ mod tests {
         assert_eq!(keys.next(), Some("mainnet"));
         assert_eq!(keys.next(), Some("testnet10"));
         assert_eq!(keys.next(), Some("testnet13"));
+        assert_eq!(keys.next(), Some("testnet14"));
         assert_eq!(keys.next(), None);
     }
 

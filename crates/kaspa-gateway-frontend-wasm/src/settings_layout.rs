@@ -522,9 +522,11 @@ fn normalize_name_text(id: &str, bridge_instance_field: &str) -> String {
         "node-mainnet-",
         "node-testnet10-",
         "node-testnet13-",
+        "node-testnet14-",
         "bridge-mainnet-",
         "bridge-testnet10-",
         "bridge-testnet13-",
+        "bridge-testnet14-",
     ] {
         if let Some(stripped) = name.strip_prefix(prefix) {
             name = stripped.to_owned();
@@ -1075,8 +1077,8 @@ fn render_settings_tabs_from(scope: &str, net: &str, groups: &[SettingsGroup]) -
         let entries = groups.iter().filter(|group| group.section == *section).collect::<Vec<_>>();
         let key = format!("{scope}-{net}-{section}");
         let nav = entries.iter().enumerate().map(|(index, group)| format!(
-            "<button type=\"button\" role=\"tab\" id=\"{key}-{}-tab\" data-settings-tab=\"{}\" aria-controls=\"{key}-{}-panel\" aria-selected=\"{}\" tabindex=\"{}\">{}</button>",
-            group.name, group.name, group.name, index == 0, if index == 0 { "0" } else { "-1" }, escape_html(&group.label)
+            "<button type=\"button\" {} role=\"tab\" id=\"{key}-{}-tab\" data-settings-tab=\"{}\" aria-controls=\"{key}-{}-panel\" aria-selected=\"{}\" tabindex=\"{}\">{}</button>",
+            if scope=="node" && matches!(group.name.as_str(),"networking"|"logging"|"performance"|"storage") {format!("data-i18n=\"nodeV66.{}\"",group.name)} else {String::new()}, group.name, group.name, group.name, index == 0, if index == 0 { "0" } else { "-1" }, escape_html(&group.label)
         )).collect::<String>();
         let body = entries.iter().enumerate().map(|(index, group)| format!(
             "<section role=\"tabpanel\" id=\"{key}-{}-panel\" aria-labelledby=\"{key}-{}-tab\" data-settings-panel=\"{}\"{}>{}</section>",
@@ -1218,6 +1220,25 @@ fn reveal_settings_field(field: &JsValue) {
         }
     }
 }
+// Local, already-rendered settings panels support immediate activation.
+fn internal_tab_next(index: usize, count: usize, key: &str, rtl: bool) -> Option<usize> {
+    if count == 0 || index >= count {
+        return None;
+    }
+    match key {
+        "Home" => Some(0),
+        "End" => Some(count - 1),
+        "ArrowRight" | "ArrowLeft" => {
+            if (key == "ArrowRight") != rtl {
+                Some((index + 1) % count)
+            } else {
+                Some(if index == 0 { count - 1 } else { index - 1 })
+            }
+        }
+        _ => None,
+    }
+}
+
 fn install_settings_layout(root: &JsValue) -> Result<(), JsValue> {
     decorate_settings_fields(root)?;
     if !is_present(root) || !dataset_text(root, "settingsLayoutInstalled").is_empty() {
@@ -1254,24 +1275,34 @@ fn install_settings_layout(root: &JsValue) -> Result<(), JsValue> {
         let target = event_target(&event);
         let tab = closest(&target, "[data-settings-tab]");
         let key = raw_string(&property(&event, "key"));
-        if !is_present(&tab) || !matches!(key.as_str(), "ArrowLeft" | "ArrowRight" | "Home" | "End")
+        if !is_present(&tab)
+            || !matches!(key.as_str(), "ArrowLeft" | "ArrowRight" | "Home" | "End")
+            || ["defaultPrevented", "altKey", "ctrlKey", "metaKey", "shiftKey", "isComposing"]
+                .iter()
+                .any(|name| boolean(&property(&event, name)))
+            || is_present(&closest(&tab, "[hidden]"))
         {
             return;
         }
         let parent = property(&tab, "parentElement");
-        let tabs = query_all(&parent, "[data-settings-tab]");
-        if tabs.is_empty() {
+        if !matches(&parent, ".kgw-settings-subtabs[role=tablist]") {
             return;
         }
-        let index = tabs
-            .iter()
-            .position(|candidate| object_is(candidate, &tab))
-            .unwrap_or(0);
-        let next = match key.as_str() {
-            "Home" => 0,
-            "End" => tabs.len() - 1,
-            "ArrowRight" => (index + 1) % tabs.len(),
-            _ => (index + tabs.len() - 1) % tabs.len(),
+        let tabs: Vec<_> = query_all(&parent, ":scope > [data-settings-tab]")
+            .into_iter()
+            .filter(|candidate| {
+                !boolean(&property(candidate, "disabled"))
+                    && !boolean(&property(candidate, "hidden"))
+                    && get_attr(candidate, "aria-disabled") != "true"
+            })
+            .collect();
+        let Some(index) = tabs.iter().position(|candidate| object_is(candidate, &tab)) else {
+            return;
+        };
+        let style = optional_call1(&window(), "getComputedStyle", &parent);
+        let rtl = raw_string(&property(&style, "direction")) == "rtl";
+        let Some(next) = internal_tab_next(index, tabs.len(), &key, rtl) else {
+            return;
         };
         optional_call0(&event, "preventDefault");
         select_internal_tab(&tabs[next]);
@@ -1454,6 +1485,7 @@ fn install_global_settings_layout(root: &JsValue) -> Result<(), JsValue> {
     Ok(())
 }
 
+#[cfg(test)]
 const SETTINGS_I18N_R80: &[(&str, &str)] = &[
     ("API Settings", "settings.api.settings"),
     ("Language", "settings.language"),
@@ -1491,232 +1523,118 @@ fn normalized_binding_text(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn schedule_settings_language_reapply() {
-    if property(&window(), "kgwApplyLanguageR73")
-        .dyn_ref::<Function>()
-        .is_none()
+fn settings_observer_live() -> bool {
+    dataset_text(
+        &property(&document(), "documentElement"),
+        "kgwDynamicI18nObserverR102",
+    ) == "installed"
+}
+
+fn apply_settings_i18n_bindings(root: &JsValue) {
+    // R83 includes all R80 aliases. The shell observer sees every data-i18n
+    // write and translates any later insertions, including lazy settings panes.
+    let selector = ":is(button,label,span,h1,h2,h3,h4,p,small,option,legend):not([data-i18n])";
+    let mut changed = false;
+    for element in query_all(root, selector) {
+        if is_present(&closest(&element, "[data-kgw-no-i18n='true']")) {
+            continue;
+        }
+        let label = normalized_binding_text(&text_content(&element));
+        if let Some((_, key)) = SETTINGS_I18N_R83
+            .iter()
+            .find(|(source, _)| *source == label)
+            && set_dataset(&element, "i18n", key).is_ok()
+        {
+            changed = true;
+        }
+    }
+    // The silent reapply API returns a promise. No additional timer is needed
+    // in webviews without MutationObserver, and no reapply if nothing changed.
+    if changed
+        && !settings_observer_live()
+        && let Ok(reapply) = function(&window(), "kgwReapplyLanguageSilentlyR89")
+    {
+        let _ = reapply.call1(&window(), &JsValue::from_str("binding-refresh"));
+    }
+}
+
+fn bind_mounted_settings() {
+    let root = query(&document(), "#settings");
+    if !is_present(&root)
+        || (settings_observer_live() && dataset_text(&root, "kgwSettingsBoundR83") == "1")
     {
         return;
     }
-    let callback = Closure::<dyn FnMut()>::new(move || {
-        let reapply = property(&window(), "kgwReapplyLanguageSilentlyR89");
-        if let Ok(reapply) = reapply.dyn_into::<Function>() {
-            let _ = reapply.call1(&window(), &JsValue::from_str("binding-refresh"));
-        }
-    });
-    if let Ok(timeout) = function(&window(), "setTimeout") {
-        let _ = timeout.call2(
-            &window(),
-            callback.as_ref().unchecked_ref(),
-            &JsValue::from_f64(0.0),
-        );
-    }
-    callback.forget();
-}
-
-fn apply_settings_i18n_bindings(
-    root: &JsValue,
-    selector: &str,
-    bindings: &'static [(&'static str, &'static str)],
-) {
-    for element in query_all(root, selector) {
-        let data = dataset(&element);
-        if !is_present(&data) || !dataset_text(&element, "i18n").is_empty() {
-            continue;
-        }
-        let text = normalized_binding_text(&raw_string(&property(&element, "textContent")));
-        if let Some((_, key)) = bindings.iter().find(|(source, _)| *source == text) {
-            let _ = set_property(&data, "i18n", &JsValue::from_str(key));
-        }
-    }
-    schedule_settings_language_reapply();
-}
-
-fn schedule_settings_i18n_apply(
-    selector: &'static str,
-    bindings: &'static [(&'static str, &'static str)],
-    delay_ms: f64,
-) {
-    let callback = Closure::<dyn FnMut()>::new(move || {
-        apply_settings_i18n_bindings(&document(), selector, bindings);
-    });
-    if let Ok(timeout) = function(&window(), "setTimeout") {
-        let _ = timeout.call2(
-            &window(),
-            callback.as_ref().unchecked_ref(),
-            &JsValue::from_f64(delay_ms),
-        );
-    }
-    callback.forget();
-}
-
-fn install_settings_i18n_owner(
-    flag: &'static str,
-    selector: &'static str,
-    bindings: &'static [(&'static str, &'static str)],
-    click_delays: &'static [f64],
-    publish_apply: bool,
-) -> Result<(), JsValue> {
-    let win = window();
-    if boolean(&property(&win, flag)) {
-        return Ok(());
-    }
-    set_property(&win, flag, &JsValue::TRUE)?;
-
-    let click = Closure::<dyn FnMut(JsValue)>::new(move |event| {
-        let target = property(&event, "target");
-        let settings_tab = closest(&target, "[data-tab='settings']");
-        if !is_present(&settings_tab) {
-            return;
-        }
-        for delay in click_delays {
-            schedule_settings_i18n_apply(selector, bindings, *delay);
-        }
-    });
-    function(&document(), "addEventListener")?.call3(
-        &document(),
-        &JsValue::from_str("click"),
-        click.as_ref().unchecked_ref(),
-        &JsValue::TRUE,
-    )?;
-    click.forget();
-
-    let language = Closure::<dyn FnMut(JsValue)>::new(move |_event| {
-        schedule_settings_i18n_apply(selector, bindings, 0.0);
-    });
-    function(&win, "addEventListener")?.call2(
-        &win,
-        &JsValue::from_str("kgw:language-applied"),
-        language.as_ref().unchecked_ref(),
-    )?;
-    language.forget();
-
-    if publish_apply {
-        let apply = Closure::<dyn FnMut(JsValue)>::new(move |root| {
-            let root = if is_present(&root) { root } else { document() };
-            apply_settings_i18n_bindings(&root, selector, bindings);
-        });
-        set_property(
-            &win,
-            "kgwApplySettingsGeneralI18nR83",
-            apply.as_ref().unchecked_ref(),
-        )?;
-        apply.forget();
-    }
-
-    if raw_string(&property(&document(), "readyState")) == "loading" {
-        let loaded = Closure::<dyn FnMut(JsValue)>::new(move |_event| {
-            apply_settings_i18n_bindings(&document(), selector, bindings);
-        });
-        let options = Object::new();
-        let _ = set_property(options.as_ref(), "once", &JsValue::TRUE);
-        function(&document(), "addEventListener")?.call3(
-            &document(),
-            &JsValue::from_str("DOMContentLoaded"),
-            loaded.as_ref().unchecked_ref(),
-            options.as_ref(),
-        )?;
-        loaded.forget();
-    } else {
-        schedule_settings_i18n_apply(selector, bindings, 0.0);
-    }
-    Ok(())
+    apply_settings_i18n_bindings(&root);
+    let _ = set_dataset(&root, "kgwSettingsBoundR83", "1");
 }
 
 #[wasm_bindgen(js_name = settingsLayoutInstallSettingsI18nBindings)]
 pub fn install_settings_i18n_bindings() -> Result<(), JsValue> {
-    install_settings_i18n_owner(
-        "kgwSettingsSemanticI18nBindingR80V3",
-        "button, label, span, h1, h2, h3, h4, p, small, option",
-        SETTINGS_I18N_R80,
-        &[60.0, 300.0],
-        false,
-    )?;
-    install_settings_i18n_owner(
-        "kgwSettingsGeneralComprehensiveI18nBindingR83",
-        "button, label, span, h1, h2, h3, h4, p, small, option, legend",
-        SETTINGS_I18N_R83,
-        &[60.0, 300.0, 900.0],
-        true,
-    )
-}
-
-fn set_style_value(target: &JsValue, name: &str, value: &str) {
-    let style = property(target, "style");
-    if is_present(&style) {
-        let _ = set_property(&style, name, &JsValue::from_str(value));
+    const OWNER: &str = "kgwSettingsGeneralComprehensiveI18nBindingR83";
+    let win = window();
+    if boolean(&property(&win, OWNER)) {
+        return Ok(());
     }
+    let apply = Closure::<dyn FnMut(JsValue)>::new(move |root| {
+        let scope = if !is_present(&root) || root == document() {
+            query(&document(), "#settings")
+        } else {
+            root
+        };
+        if is_present(&scope) {
+            apply_settings_i18n_bindings(&scope);
+        }
+    });
+    set_property(
+        &win,
+        "kgwApplySettingsGeneralI18nR83",
+        apply.as_ref().unchecked_ref(),
+    )?;
+    apply.forget();
+
+    // A completed mount covers clicks and programmatic opens. The root marker
+    // allows a replacement panel to bind once without polling the entire page.
+    let mounted = Closure::<dyn FnMut(JsValue)>::new(move |event| {
+        if raw_string(&property(&property(&event, "detail"), "tabId")) == "settings" {
+            bind_mounted_settings();
+        }
+    });
+    call2(
+        &win,
+        "addEventListener",
+        &JsValue::from_str("kgw:tab-opened"),
+        mounted.as_ref(),
+    )?;
+    mounted.forget();
+
+    if raw_string(&property(&document(), "readyState")) == "loading" {
+        let options = Object::new();
+        set_property(options.as_ref(), "once", &JsValue::TRUE)?;
+        let loaded = Closure::once_into_js(bind_mounted_settings);
+        function(&document(), "addEventListener")?.call3(
+            &document(),
+            &JsValue::from_str("DOMContentLoaded"),
+            &loaded,
+            options.as_ref(),
+        )?;
+    } else {
+        bind_mounted_settings();
+    }
+    set_property(&win, "kgwSettingsSemanticI18nBindingR80V3", &JsValue::TRUE)?;
+    set_property(&win, OWNER, &JsValue::TRUE)
 }
 
+// The layout is now a packaged stylesheet in index.html. Keep the public
+// owner API for existing callers, without injecting inline CSS or timers.
 #[wasm_bindgen(js_name = settingsLayoutInstallManageAddressesClean)]
 pub fn install_manage_addresses_clean_layout() -> Result<(), JsValue> {
     let win = window();
-    if boolean(&property(
-        &win,
-        "__kgwSettingsManageAddressesCleanLayoutInstalled",
-    )) {
-        return Ok(());
-    }
     set_property(
         &win,
         "__kgwSettingsManageAddressesCleanLayoutInstalled",
         &JsValue::TRUE,
     )?;
-
-    let doc = document();
-    let old_style = call1(
-        &doc,
-        "getElementById",
-        &JsValue::from_str("kgw-settings-manage-addresses-clean-layout-style"),
-    )
-    .unwrap_or(JsValue::UNDEFINED);
-    if is_present(&old_style) {
-        optional_call0(&old_style, "remove");
-    }
-
-    let style = create_element("style")?;
-    set_property(
-        &style,
-        "id",
-        &JsValue::from_str("kgw-settings-manage-addresses-clean-layout-style"),
-    )?;
-    let css = r#".manage-addresses-panel{display:flex!important;flex-direction:column!important;gap:12px!important;width:100%!important;min-width:0!important}.manage-addresses-panel .address-form-row{display:grid!important;grid-template-columns:auto minmax(170px,.75fr) auto minmax(520px,1.85fr)!important;gap:10px!important;align-items:center!important;width:100%!important}.manage-addresses-panel .address-form-row label{white-space:nowrap!important;margin:0!important}#settingsAddressName{width:100%!important;min-width:170px!important;max-width:340px!important}#settingsAddressValue{width:100%!important;min-width:520px!important;font-size:14px!important;direction:ltr!important}.manage-addresses-panel .address-action-row{display:flex!important;flex-wrap:wrap!important;align-items:center!important;gap:10px!important;width:100%!important}#settingsAddressLastUpdated{margin-left:8px!important;white-space:nowrap!important}.manage-addresses-panel .address-table-shell,.manage-addresses-panel .settings-table-shell{width:100%!important;min-width:0!important;overflow-x:hidden!important;overflow-y:auto!important;flex:1 1 auto!important}.manage-addresses-panel table[aria-label="Managed addresses"],.manage-addresses-panel .python-table{table-layout:fixed!important;width:100%!important;min-width:0!important}.manage-addresses-panel th,.manage-addresses-panel td{vertical-align:middle!important;overflow:hidden!important;text-overflow:ellipsis!important}.manage-addresses-panel table[aria-label="Managed addresses"] th:nth-child(1),.manage-addresses-panel table[aria-label="Managed addresses"] td:nth-child(1){width:11%!important}.manage-addresses-panel table[aria-label="Managed addresses"] th:nth-child(2),.manage-addresses-panel table[aria-label="Managed addresses"] td:nth-child(2){width:45%!important}.manage-addresses-panel table[aria-label="Managed addresses"] th:nth-child(3),.manage-addresses-panel table[aria-label="Managed addresses"] td:nth-child(3){width:12%!important}.manage-addresses-panel table[aria-label="Managed addresses"] th:nth-child(4),.manage-addresses-panel table[aria-label="Managed addresses"] td:nth-child(4){width:14%!important;text-align:right!important;white-space:nowrap!important}.manage-addresses-panel table[aria-label="Managed addresses"] th:nth-child(5),.manage-addresses-panel table[aria-label="Managed addresses"] td:nth-child(5){width:18%!important;text-align:right!important;white-space:nowrap!important}#settingsAddressRows td:nth-child(2){direction:ltr!important;font-family:Consolas,"Courier New",monospace!important;font-size:13px!important;white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important;line-height:1.25!important}#settingsAddressRows td:nth-child(1),#settingsAddressRows td:nth-child(3){white-space:nowrap!important}.manage-addresses-panel .address-export-row{display:flex!important;justify-content:flex-end!important;gap:10px!important;width:100%!important}"#;
-    set_property(&style, "textContent", &JsValue::from_str(css))?;
-    append(&property(&doc, "head"), &style)?;
-
-    let callback = Closure::<dyn FnMut()>::new(move || {
-        let doc = document();
-        let rows = call1(
-            &doc,
-            "getElementById",
-            &JsValue::from_str("settingsAddressRows"),
-        )
-        .unwrap_or(JsValue::UNDEFINED);
-        if !is_present(&rows) {
-            return;
-        }
-        let table = closest(&rows, "table");
-        if is_present(&table) {
-            set_style_value(&table, "width", "100%");
-            set_style_value(&table, "tableLayout", "fixed");
-            set_style_value(&table, "minWidth", "0");
-        }
-        let address_shell = closest(&rows, ".address-table-shell");
-        let shell = if is_present(&address_shell) {
-            address_shell
-        } else {
-            closest(&rows, ".settings-table-shell")
-        };
-        if is_present(&shell) {
-            set_style_value(&shell, "overflowX", "hidden");
-        }
-    });
-    function(&win, "setTimeout")?.call2(
-        &win,
-        callback.as_ref().unchecked_ref(),
-        &JsValue::from_f64(80.0),
-    )?;
-    callback.forget();
     Ok(())
 }
 
@@ -1823,10 +1741,35 @@ mod tests {
         assert_eq!(setting_kind_from("anything", "", "INPUT", true), "preview");
     }
     #[test]
+    fn internal_tabs_follow_visual_direction_and_wrap() {
+        for rtl in [false, true] {
+            let forward = if rtl { "ArrowLeft" } else { "ArrowRight" };
+            let backward = if rtl { "ArrowRight" } else { "ArrowLeft" };
+            assert_eq!(internal_tab_next(0, 3, forward, rtl), Some(1));
+            assert_eq!(internal_tab_next(2, 3, forward, rtl), Some(0));
+            assert_eq!(internal_tab_next(0, 3, backward, rtl), Some(2));
+            assert_eq!(internal_tab_next(1, 3, "Home", rtl), Some(0));
+            assert_eq!(internal_tab_next(1, 3, "End", rtl), Some(2));
+            assert_eq!(internal_tab_next(0, 1, forward, rtl), Some(0));
+            assert_eq!(internal_tab_next(0, 0, forward, rtl), None);
+            assert_eq!(internal_tab_next(3, 3, forward, rtl), None);
+            assert_eq!(internal_tab_next(0, 3, "ArrowUp", rtl), None);
+            assert_eq!(internal_tab_next(0, 3, "Enter", rtl), None);
+        }
+    }
+
+    #[test]
     fn settings_i18n_binding_contract_is_owned_by_rust() {
         assert_eq!(
             normalized_binding_text("  Displayed   Tabs \n"),
             "Displayed Tabs"
+        );
+        // The single binding pass may replace both legacy passes only if
+        // the comprehensive table remains a strict superset.
+        assert!(
+            SETTINGS_I18N_R80
+                .iter()
+                .all(|pair| SETTINGS_I18N_R83.contains(pair))
         );
         assert!(SETTINGS_I18N_R80.contains(&("API Settings", "settings.api.settings")));
         assert!(SETTINGS_I18N_R83.contains(&("General", "settings.general")));

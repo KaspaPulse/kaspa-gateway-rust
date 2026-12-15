@@ -2396,3 +2396,114 @@ header select,
     font-size: 11px !important;
   }
 }
+
+/* OP612R251 — restore owner's approved Explorer controls.
+ * 960–1370px is a normal desktop app viewport, not a narrow mobile device.
+ * Keep (1) Address | Balance | Fetch | Force Fetch | Explorer | Cancel
+ * and (2) From | To | Direction | Type | Search | Filter | Reset.
+ * OP609 incorrectly moved actions and search to separate visual rows.
+ * Other tabs, data fetching, KCV and bridge/node logic are untouched.
+ */
+@media (min-width: 960px) and (max-width: 1370px) {
+  #explorer.explorer-python-root .explorer-py-shell {
+    grid-template-rows: 34px 60px 52px minmax(0, 1fr) 44px !important;
+    gap: 6px !important;
+  }
+  #explorer.explorer-python-root .explorer-py-load-card,
+  #explorer.explorer-python-root .explorer-py-filter-card {
+    min-height: 0 !important;
+    height: 100% !important;
+    overflow: hidden !important;
+  }
+  #explorer.explorer-python-root .kgw-r4-load-row {
+    display: grid !important;
+    grid-template-areas: none !important;
+    grid-template-columns: minmax(0, 1fr) minmax(138px, 172px) max-content !important;
+    grid-template-rows: minmax(32px, 1fr) !important;
+    gap: 8px !important;
+    height: 100% !important;
+    min-height: 0 !important;
+    align-items: center !important;
+    overflow: visible !important;
+  }
+  #explorer.explorer-python-root #explorerAddress.kgw-r7-address-select {
+    grid-area: auto !important;
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  #explorer.explorer-python-root .kgw-r4-balance-box {
+    grid-area: auto !important;
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    justify-self: stretch !important;
+    align-items: flex-end !important;
+    text-align: right !important;
+  }
+  #explorer.explorer-python-root #explorerBalanceValue.kgw-r4-balance-value,
+  #explorer.explorer-python-root #explorerBalanceUsdValue.kgw-r4-fiat-value {
+    text-align: right !important;
+  }
+  #explorer.explorer-python-root .kgw-r4-actions {
+    grid-area: auto !important;
+    grid-column: 3 !important;
+    grid-row: 1 !important;
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    gap: 4px !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    justify-self: end !important;
+    width: max-content !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 32px !important;
+    overflow: visible !important;
+  }
+  #explorer.explorer-python-root .kgw-r4-actions > button {
+    flex: 0 0 auto !important;
+    padding: 0 7px !important;
+    min-height: 32px !important;
+    font-size: 11px !important;
+  }
+  #explorer.explorer-python-root .explorer-py-filter-card {
+    padding: 6px 8px !important;
+  }
+  #explorer.explorer-python-root .explorer-py-filter-grid {
+    display: grid !important;
+    grid-template-columns:
+      max-content minmax(106px, 128px)
+      max-content minmax(106px, 128px)
+      minmax(78px, 94px) minmax(78px, 94px)
+      minmax(110px, 1fr) max-content max-content !important;
+    grid-template-rows: 30px !important;
+    gap: 6px !important;
+    align-items: center !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    height: 30px !important;
+    overflow: visible !important;
+  }
+  #explorer.explorer-python-root .explorer-py-filter-grid > :nth-child(1) { grid-column: 1 !important; grid-row: 1 !important; }
+  #explorer.explorer-python-root .explorer-py-filter-grid > :nth-child(2) { grid-column: 2 !important; grid-row: 1 !important; }
+  #explorer.explorer-python-root .explorer-py-filter-grid > :nth-child(3) { grid-column: 3 !important; grid-row: 1 !important; }
+  #explorer.explorer-python-root .explorer-py-filter-grid > :nth-child(4) { grid-column: 4 !important; grid-row: 1 !important; }
+  #explorer.explorer-python-root .explorer-py-filter-grid > :nth-child(5) { grid-column: 5 !important; grid-row: 1 !important; }
+  #explorer.explorer-python-root .explorer-py-filter-grid > :nth-child(6) { grid-column: 6 !important; grid-row: 1 !important; }
+  #explorer.explorer-python-root .explorer-py-filter-grid > :nth-child(7) { grid-column: 7 !important; grid-row: 1 !important; }
+  #explorer.explorer-python-root .explorer-py-filter-grid > :nth-child(8) { grid-column: 8 !important; grid-row: 1 !important; }
+  #explorer.explorer-python-root .explorer-py-filter-grid > :nth-child(9) { grid-column: 9 !important; grid-row: 1 !important; }
+  #explorer.explorer-python-root .explorer-table-zone {
+    overflow-x: auto !important;
+    overscroll-behavior: contain !important;
+  }
+  #explorer.explorer-python-root #explorerTransactionsTable {
+    min-width: 1020px !important;
+  }
+}

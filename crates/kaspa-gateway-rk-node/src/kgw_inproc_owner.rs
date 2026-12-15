@@ -95,7 +95,7 @@ impl KgwInprocStartRequest {
 
     pub fn validate(&self) -> Result<(), KgwInprocError> {
         match self.normalized_network().as_str() {
-            "mainnet" | "testnet" | "testnet10" | "testnet13" => {}
+            "mainnet" | "testnet" | "testnet10" | "testnet13" | "testnet14" => {}
             _ => return Err(KgwInprocError::UnsupportedNetwork),
         }
 

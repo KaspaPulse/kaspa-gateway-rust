@@ -110,6 +110,9 @@ fn invoke_api() -> Option<Function> {
 }
 
 fn trace_change(id: &str, key: &str, checked: bool) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let Some(invoke) = invoke_api() else {
         return;
     };

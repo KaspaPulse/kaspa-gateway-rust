@@ -1,7 +1,8 @@
 use kaspa_gateway_config::default_user_data_dir;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
+use crate::integrated_runtime_commands::kgw_diagnostic_sensitive_v1;
 use std::path::PathBuf;
 
 use tracing_subscriber::prelude::*;
@@ -109,6 +110,16 @@ pub fn app_log_file() -> Result<PathBuf, String> {
     Ok(app_log_dir()?.join("KaspaGateway.log"))
 }
 
+pub(crate) fn diagnostic_text(value: &str) -> String {
+    if kgw_diagnostic_sensitive_v1(value) {
+        return "[redacted]".into();
+    }
+    value
+        .chars()
+        .map(|ch| if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') { ' ' } else { ch })
+        .collect()
+}
+
 pub fn write_log_line(level: &str, target: &str, message: &str) -> Result<(), String> {
     let path = app_log_file()?;
 
@@ -146,7 +157,7 @@ fn kgw_should_drop_noisy_info_log(target: &str, message: &str) -> bool {
 
     let key = format!(
         "{target}:{}",
-        message
+        diagnostic_text(message)
             .split_whitespace()
             .take(4)
             .collect::<Vec<_>>()
@@ -329,7 +340,14 @@ fn kgw_pretty_log_message(target: &str, message: &str) -> String {
 fn kgw_python_style_log_line(level: &str, target: &str, message: &str) -> String {
     let timestamp = kgw_python_log_timestamp(kgw_epoch_ms_now());
     let worker = kgw_log_worker(target, message);
-    let pretty = kgw_pretty_log_message(target, message);
+    let level = diagnostic_text(level);
+    let target = diagnostic_text(target);
+    let pretty = if level == "[redacted]" || target == "[redacted]" {
+        "[redacted]".to_owned()
+    } else {
+        // Check the original input before extracting any progress counters.
+        kgw_pretty_log_message(&target, &diagnostic_text(message))
+    };
 
     format!("{timestamp} - {level} - [{worker}] - {target} - {pretty}")
 }
@@ -366,26 +384,44 @@ pub fn kgw_log_read(max_lines: Option<usize>) -> Result<Vec<String>, String> {
         write_log_line("INFO", "app_logger", "Log file initialized.")?;
     }
 
-    let mut text = String::new();
-
-    OpenOptions::new()
-        .read(true)
-        .open(path)
-        .map_err(|error| error.to_string())?
-        .read_to_string(&mut text)
-        .map_err(|error| error.to_string())?;
-
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
     let limit = max_lines.unwrap_or(2_000).clamp(100, 50_000);
-    let lines = text
-        .lines()
-        .rev()
-        .take(limit)
-        .map(str::to_string)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>();
+    safe_log_tail(file, limit).map_err(|error| error.to_string())
+}
 
+// Older versions could write multi-line messages, including PEM blocks.
+// Read complete timestamped records and redact before exposing them to IPC.
+// A bounded suffix avoids loading a long-running node's entire log into RAM.
+fn safe_log_tail(mut file: impl Read + Seek, limit: usize) -> std::io::Result<Vec<String>> {
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+    let start = file.seek(SeekFrom::End(0))?.saturating_sub(MAX_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = Vec::new();
+    let mut end = text.len();
+    for offset in text.rmatch_indices('\n').map(|(i, _)| i + 1).chain((start == 0).then_some(0)) {
+        let record = &text[offset..end];
+        let is_header = record.as_bytes().get(19..22) == Some(b" - ")
+            && record.as_bytes()[4] == b'-'
+            && record.as_bytes()[7] == b'-'
+            && record.as_bytes()[10] == b' '
+            && record.as_bytes()[13] == b':'
+            && record.as_bytes()[16] == b':';
+        if !is_header && offset != 0 {
+            continue;
+        }
+        let record = record.trim_end_matches(['\n', '\r']);
+        if !record.is_empty() {
+            lines.push(diagnostic_text(record));
+        }
+        if lines.len() >= limit {
+            break;
+        }
+        end = offset;
+    }
+    lines.reverse();
     Ok(lines)
 }
 
@@ -395,4 +431,58 @@ pub fn kgw_log_clear() -> Result<(), String> {
 
     fs::write(&path, "").map_err(|error| error.to_string())?;
     write_log_line("INFO", "app_logger", "Log cleared.")
+}
+
+#[cfg(test)]
+mod logging_tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_credentials_do_not_reach_app_logs_or_start_traces() {
+        for message in [
+            "Authorization: Bearer demo-value",
+            r#"{"pwd":"demo-value"}"#,
+            r#"{"seed":"demo-value"}"#,
+            "authorization: Basic demo-value",
+            "X-API-Key: demo-value",
+            r#"{"apiKey":"demo-value","next":1}"#,
+            r#"{"client_secret":"demo-value"}"#,
+            "rpc --password demo-value progress=1",
+            "https://user:demo-value@node.example/resource",
+            "https://node.example/log?opaque=demo-value",
+            "kgw.dpapi.v1:demo-value",
+            "-----BEGIN PRIVATE KEY-----\ndemo-value\n-----END PRIVATE KEY-----",
+            "seed phrase: demo-value demo-value",
+        ] {
+            let app = kgw_python_style_log_line("WARN", "settings", message);
+            assert!(!app.contains("demo-value"), "{app}");
+            let trace = crate::integrated_runtime_commands::kgw_start_trace_format_v1(
+                "native", "setup", "testnet10", "probe", "failed", Some(message),
+            );
+            assert!(!trace.contains("demo-value"), "{trace}");
+        }
+        let app = kgw_python_style_log_line("INFO", "api_key", "demo-value");
+        assert!(!app.contains("demo-value"));
+    }
+
+    #[test]
+    fn normal_progress_stays_readable_without_injected_records() {
+        let line = kgw_python_style_log_line("INFO", "bridge", "CPU accepted=4\r\nGPU hashes=17");
+        assert!(line.contains("CPU accepted=4  GPU hashes=17"));
+        assert!(!line.contains(['\r', '\n']));
+    }
+
+    #[test]
+    fn historical_multiline_credentials_are_redacted_before_limit_and_ipc() {
+        let log = concat!(
+            "2026-01-02 03:04:05 - INFO - [MainThread] - bridge - prior\n",
+            "2026-01-02 03:04:06 - INFO - [MainThread] - old - -----BEGIN PRIVATE KEY-----\n",
+            "demo-value\n-----END PRIVATE KEY-----\n",
+            "2026-01-02 03:04:07 - INFO - [MainThread] - bridge - done\n",
+        );
+        let tail = safe_log_tail(std::io::Cursor::new(log.as_bytes()), 2).unwrap();
+        assert_eq!(tail.len(), 2);
+        assert_eq!(tail[0], "[redacted]");
+        assert!(tail[1].ends_with("done"));
+    }
 }

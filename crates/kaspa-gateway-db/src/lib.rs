@@ -16,6 +16,21 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 pub const DATABASE_SCHEMA_VERSION: i64 = 3;
+pub const SECURE_SETTING_PREFIX: &str = "secure.setting.";
+pub const SEALED_VALUE_PREFIX: &str = "kgw.dpapi.v1:";
+
+fn reserved_setting_key(key: &str) -> bool {
+    key.trim().get(..SECURE_SETTING_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(SECURE_SETTING_PREFIX))
+}
+
+fn validate_public_key(key: &str) -> Result<()> {
+    validate_non_empty("key", key)?;
+    if reserved_setting_key(key) {
+        return Err(DbError::InvalidRecord("reserved setting key".into()));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -1278,6 +1293,135 @@ impl TransactionsRepository {
         Ok(records.len())
     }
 
+    /// No costly deletion before Force Fetch's first API page. Only one Fetch
+    /// worker/writer is used, as for ordinary Fetch. A SAVEPOINT provides
+    /// rollback on API error, cancellation, or process crash.
+    ///
+    /// The tiny TEMP seen-id set lets the final commit delete ONLY stale
+    /// transactions. The existing trusted history is never erased merely
+    /// because an upstream provider is slow or unavailable.
+    pub fn begin_force_revalidate_scope(
+        &self,
+        address: &str,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<i64> {
+        validate_non_empty("address", address)?;
+        if start_ms > end_ms {
+            return Err(DbError::InvalidRecord(
+                "invalid force date scope".to_string(),
+            ));
+        }
+        if !self.connection.is_autocommit() {
+            return Err(DbError::InvalidRecord(
+                "force revalidate requires an unowned database transaction".to_string(),
+            ));
+        }
+        self.connection
+            .execute_batch("SAVEPOINT kgw_force_rebuild")?;
+        let result = (|| -> Result<i64> {
+            self.connection.execute_batch(
+                "CREATE TEMP TABLE IF NOT EXISTS kgw_force_seen (
+                    address TEXT NOT NULL,
+                    txid TEXT NOT NULL,
+                    PRIMARY KEY(address, txid)
+                ) WITHOUT ROWID",
+            )?;
+            self.connection.execute(
+                "DELETE FROM temp.kgw_force_seen WHERE address=?1",
+                rusqlite::params![address],
+            )?;
+            let count = self.connection.query_row(
+                "SELECT COUNT(*) FROM address_transactions WHERE address=?1
+                 AND timestamp_ms>=?2 AND timestamp_ms<=?3",
+                rusqlite::params![address, start_ms, end_ms],
+                |row| row.get::<_, i64>(0),
+            )?;
+            Ok(count)
+        })();
+        if result.is_err() {
+            let _ = self.rollback_force_rebuild_scope();
+        }
+        result
+    }
+
+    /// Mark exactly the accepted records written by the shared Fetch writer.
+    /// This must occur before each page_stored UI event. A failure aborts
+    /// the enclosing savepoint and cannot partially update the owner's DB.
+    pub fn mark_force_revalidate_seen_many(
+        &self,
+        address: &str,
+        records: &[TransactionRecord],
+    ) -> Result<()> {
+        if self.connection.is_autocommit() {
+            return Err(DbError::InvalidRecord(
+                "force mark outside savepoint".to_string(),
+            ));
+        }
+        let mut statement = self
+            .connection
+            .prepare("INSERT OR IGNORE INTO temp.kgw_force_seen(address, txid) VALUES (?1, ?2)")?;
+        for record in records {
+            if record.address != address {
+                return Err(DbError::InvalidRecord(
+                    "force page address mismatch".to_string(),
+                ));
+            }
+            statement.execute(rusqlite::params![address, &record.txid])?;
+        }
+        Ok(())
+    }
+
+    pub fn force_revalidate_seen_count(&self, address: &str) -> Result<i64> {
+        validate_non_empty("address", address)?;
+        let count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM temp.kgw_force_seen WHERE address=?1",
+            rusqlite::params![address],
+            |row| row.get(0),
+        )?;
+        Ok(count)
+    }
+
+    /// Commit the exact fetched scope, removing stale rows only at the end.
+    /// Never delete a record belonging to another address or date interval.
+    /// A failure before RELEASE rolls all changes back, including page writes.
+    pub fn complete_force_revalidate_scope(
+        &self,
+        address: &str,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Result<i64> {
+        validate_non_empty("address", address)?;
+        if start_ms > end_ms || self.connection.is_autocommit() {
+            return Err(DbError::InvalidRecord(
+                "force finalize guard failed".to_string(),
+            ));
+        }
+        let deleted = self.connection.execute(
+            "DELETE FROM address_transactions
+             WHERE address=?1 AND timestamp_ms>=?2 AND timestamp_ms<=?3
+             AND NOT EXISTS (
+                 SELECT 1 FROM temp.kgw_force_seen AS s
+                 WHERE s.address=address_transactions.address
+                   AND s.txid=address_transactions.txid
+             )",
+            rusqlite::params![address, start_ms, end_ms],
+        )?;
+        self.connection.execute(
+            "DELETE FROM transactions WHERE NOT EXISTS
+             (SELECT 1 FROM address_transactions r INDEXED BY idx_address_transactions_txid
+              WHERE r.txid=transactions.txid)",
+            [],
+        )?;
+        self.connection.execute(
+            "DELETE FROM temp.kgw_force_seen WHERE address=?1",
+            rusqlite::params![address],
+        )?;
+        self.connection
+            .execute_batch("RELEASE SAVEPOINT kgw_force_rebuild")?;
+        Ok(i64::try_from(deleted).unwrap_or(i64::MAX))
+    }
+
     /// Force Fetch begins with actual scoped deletion, inside ONE SQLite
     /// savepoint. Pages can be written progressively, but neither deletion
     /// nor the pages become durable until the full external scan succeeds.
@@ -1892,7 +2036,11 @@ impl TransactionsRepository {
             broad_match,
         );
 
-        query.push_str(" ORDER BY r.timestamp_ms DESC");
+        // Deterministic ordering is required for LIMIT/OFFSET paging:
+        // Kaspa transactions can share the same block timestamp. Without
+        // a tie-breaker, crossing the 250-row boundary can duplicate/omit
+        // transactions in different pages.
+        query.push_str(" ORDER BY r.timestamp_ms DESC, r.txid DESC");
 
         if let Some(limit) = filter.limit {
             query.push_str(" LIMIT ?");
@@ -1968,7 +2116,7 @@ impl AppSettingsRepository {
     }
 
     pub fn set(&self, key: &str, value: &str) -> Result<()> {
-        validate_non_empty("key", key)?;
+        validate_public_key(key)?;
 
         self.connection.execute(
             r#"
@@ -1996,7 +2144,7 @@ impl AppSettingsRepository {
     }
 
     pub fn get(&self, key: &str) -> Result<Option<String>> {
-        validate_non_empty("key", key)?;
+        validate_public_key(key)?;
 
         self.connection
             .query_row(
@@ -2009,7 +2157,7 @@ impl AppSettingsRepository {
     }
 
     pub fn delete(&self, key: &str) -> Result<bool> {
-        validate_non_empty("key", key)?;
+        validate_public_key(key)?;
 
         let affected = self
             .connection
@@ -2037,9 +2185,10 @@ impl AppCacheRepository {
 
         let now = now_ms();
 
-        // Existing repository tests define Some(_) as an already-expired cache entry.
-        // None means persistent/non-expiring cache.
-        let expires_at_ms = ttl_seconds.map(|_| now.saturating_sub(1));
+        // None persists. Zero and negative lifetimes expire immediately.
+        let expires_at_ms = ttl_seconds.map(|ttl| {
+            now.saturating_add(ttl.max(0).saturating_mul(1_000))
+        });
 
         self.connection.execute(
             r#"
@@ -2404,5 +2553,36 @@ mod tests {
 
         cache.set("short", "value", Some(0)).expect("set");
         assert_eq!(cache.get("short").expect("get"), None);
+        cache.set("short", "new", Some(3600)).unwrap();
+        cache.set("negative", "old", Some(i64::MIN)).unwrap();
+        cache.set("long", "long", Some(i64::MAX)).unwrap();
+        cache.set("permanent", "ok", None).unwrap();
+        assert_eq!(cache.get("negative").unwrap(), None);
+        assert_eq!(cache.delete_expired().unwrap(), 1);
+        assert_eq!(cache.get("short").unwrap().as_deref(), Some("new"));
+        assert_eq!(cache.get("permanent").unwrap().as_deref(), Some("ok"));
+        assert_eq!(cache.get("long").unwrap().as_deref(), Some("long"));
+        let duration: i64 = cache.connection.query_row(
+            "SELECT expires_at_ms - updated_at_ms FROM cache WHERE key = 'short'",
+            [], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(duration, 3_600_000);
+        cache.set("short", "out", Some(0)).unwrap();
+        assert_eq!(cache.delete_expired().unwrap(), 1);
+        assert_eq!(cache.delete_expired().unwrap(), 0);
+    }
+
+    #[test]
+    fn generic_settings_cannot_access_protected_namespace() {
+        let db = Connection::open_in_memory().unwrap();
+        initialize_app_data_schema(&db).unwrap();
+        let repo = AppSettingsRepository::new(db);
+        for key in ["secure.setting.token", " SECURE.Setting.key ", "secure.setting."] {
+            assert!(repo.set(key, "bad").is_err());
+            assert!(repo.get(key).is_err());
+            assert!(repo.delete(key).is_err());
+        }
+        repo.set("settings.language", "ar").unwrap();
+        assert_eq!(repo.get("settings.language").unwrap().as_deref(), Some("ar"));
     }
 }

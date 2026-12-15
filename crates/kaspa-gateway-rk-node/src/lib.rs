@@ -1,6 +1,10 @@
 pub mod kgw_inproc_node_only;
 pub mod kgw_inproc_owner;
 pub mod kgw_persistent_remote;
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+pub mod kgw_scoped_desktop;
+#[cfg(all(feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))]
+mod kgw_scoped_miner_ui;
 pub mod kgw_real_owner_runtime;
 pub mod kgw_service_controller;
 pub mod official_kaspa_runtime;
@@ -19,6 +23,12 @@ pub use official_kaspa_runtime::{
     build_official_kaspa_runtime_plan_v1, official_kaspa_runtime_summary_v1,
     official_node_mainline_dependency_marker_v1, official_node_tn13_dependency_marker_v1,
     runtime_service_events_from_settings_v1,
+};
+
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+pub use kgw_real_owner_runtime::{
+    PeerGrant, ScopedRpcServerConfig, ScopedRpcObservation, ScopedRpcListenerStatus,
+    ScopedRpcListenerPhase, ScopedRpcListenerFailure, validate_scoped_supervised_node_settings,
 };
 
 pub const KGW_RUNTIME_OWNER_CRATE: &str = "kaspa-gateway-rk-node";

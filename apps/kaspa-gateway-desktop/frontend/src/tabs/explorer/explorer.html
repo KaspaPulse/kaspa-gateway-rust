@@ -38,17 +38,17 @@
       <legend class="kgw-r5-hidden-legend" aria-label="Filter" data-i18n-aria-label="actions.filter"></legend>
 
       <div class="explorer-py-filter-grid">
-        <label for="explorerFromDate" data-i18n="explorerCompact.from">From:</label>
+        <label id="explorerFromDateLabel" for="explorerFromDate" data-i18n="explorerCompact.from">From:</label>
         <div class="explorer-date-combo">
           <input id="explorerFromDate" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD" / data-i18n-placeholder="ui.explorer.yyyy.mm.dd">
-          <button id="explorerFromDatePicker" type="button" class="explorer-mini-button" title="Open calendar" data-i18n-title="ui.explorer.open.calendar">▣</button>
+          <button id="explorerFromDatePicker" type="button" class="explorer-mini-button" title="Open calendar" data-i18n-title="ui.explorer.open.calendar" aria-labelledby="explorerFromDateLabel explorerFromDatePickerAction"><span aria-hidden="true">▣</span><span id="explorerFromDatePickerAction" hidden data-i18n="ui.explorer.open.calendar">Open calendar</span></button>
           <input id="explorerFromDateNative" type="date" class="explorer-native-date" tabindex="-1" aria-hidden="true" />
         </div>
 
-        <label for="explorerToDate" data-i18n="explorerCompact.to">To:</label>
+        <label id="explorerToDateLabel" for="explorerToDate" data-i18n="explorerCompact.to">To:</label>
         <div class="explorer-date-combo">
           <input id="explorerToDate" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD" / data-i18n-placeholder="ui.explorer.yyyy.mm.dd">
-          <button id="explorerToDatePicker" type="button" class="explorer-mini-button" title="Open calendar" data-i18n-title="ui.explorer.open.calendar">▣</button>
+          <button id="explorerToDatePicker" type="button" class="explorer-mini-button" title="Open calendar" data-i18n-title="ui.explorer.open.calendar" aria-labelledby="explorerToDateLabel explorerToDatePickerAction"><span aria-hidden="true">▣</span><span id="explorerToDatePickerAction" hidden data-i18n="ui.explorer.open.calendar">Open calendar</span></button>
           <input id="explorerToDateNative" type="date" class="explorer-native-date" tabindex="-1" aria-hidden="true" />
         </div>
 
@@ -105,8 +105,8 @@
         <label for="explorerTableFontSize" data-i18n="explorerCompact.fontSize">Font Size:</label>
         <div class="explorer-font-spinbox">
           <input id="explorerTableFontSize" type="text" inputmode="numeric" value="11" autocomplete="off" spellcheck="false" />
-          <button id="explorerTableFontDecrease" type="button" class="explorer-mini-button" title="Decrease font size" data-i18n-title="ui.explorer.decrease.font.size">−</button>
-          <button id="explorerTableFontIncrease" type="button" class="explorer-mini-button" title="Increase font size" data-i18n-title="ui.explorer.increase.font.size">+</button>
+          <button id="explorerTableFontDecrease" type="button" class="explorer-mini-button" title="Decrease font size" data-i18n-title="ui.explorer.decrease.font.size" aria-label="Decrease font size" data-i18n-aria-label="ui.explorer.decrease.font.size">−</button>
+          <button id="explorerTableFontIncrease" type="button" class="explorer-mini-button" title="Increase font size" data-i18n-title="ui.explorer.increase.font.size" aria-label="Increase font size" data-i18n-aria-label="ui.explorer.increase.font.size">+</button>
         </div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-use js_sys::{Date, Function, Object, Promise, Reflect};
+use js_sys::{Function, Object, Promise, Reflect};
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 use wasm_bindgen_futures::spawn_local;
 
@@ -143,6 +143,9 @@ fn invoke_api() -> Option<Function> {
 }
 
 fn trace(action: &str, phase: &str, details: &JsValue) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let Some(invoke) = invoke_api() else {
         return;
     };
@@ -374,8 +377,8 @@ fn bind_navigation() {
                 ),
             ]);
             trace("settings-navigation", "r48b3-settings-tab-click", &details);
+            // Switching tabs is navigation, not a persisted settings edit.
             crate::settings_state::activate_outer(selected);
-            mark_dirty();
         }) as Box<dyn FnMut(JsValue)>);
         if let Some(add) = function(&button, "addEventListener") {
             let _ = add.call2(
@@ -412,8 +415,8 @@ fn bind_navigation() {
                 "r48b3-settings-inner-tab-click",
                 &details,
             );
+            // Switching subtabs is navigation, not a persisted settings edit.
             crate::settings_state::activate_inner(selected);
-            mark_dirty();
         }) as Box<dyn FnMut(JsValue)>);
         if let Some(add) = function(&button, "addEventListener") {
             let _ = add.call2(
@@ -426,9 +429,53 @@ fn bind_navigation() {
     }
 }
 
+// Settings saved by the global Save Settings action. Editor fields for
+// addresses and API profiles persist independently and must never set dirty.
+pub(crate) fn persisted_settings_input_id(id: &str) -> bool {
+    matches!(
+        id,
+        "kgwRemoteEndpoint"
+            | "settingsApiTimeout"
+            | "settingsRetryAttempts"
+            | "settingsBackoffFactor"
+            | "settingsMaxWorkers"
+            | "settingsMaxPages"
+            | "settingsPageDelay"
+            | "settingsPriceCacheHours"
+            | "settingsNetworkCacheHours"
+            | "settingsEnableAutoRefresh"
+            | "settingsRefreshInterval"
+            | "settingsLoggingLevel"
+            | "settingsDatabasePath"
+            | "settingsExportPath"
+            | "settingsLogPath"
+            | "settingsBackupPath"
+            | "settingsLangSelectAll"
+            | "settingsCurrencySelectAll"
+            | "settingsTabSelectAll"
+    )
+}
+
+fn persisted_settings_control(node: &JsValue) -> bool {
+    let id = text(&property(node, "id"));
+    if persisted_settings_input_id(&id) {
+        return true;
+    }
+    let data = dataset(node);
+    ["settingsLanguage", "settingsCurrency", "settingsVisibleTab"]
+        .into_iter()
+        .any(|attr| !text(&property(&data, attr)).is_empty())
+}
+
 fn bind_inputs() {
     for node in qa("input, select") {
         let data = dataset(&node);
+        if text(&property(&data, "settingsNavigation")) == "true"
+            || !persisted_settings_control(&node)
+        {
+            // Address/API editor and navigation fields persist independently.
+            continue;
+        }
         if text(&property(&data, "changeBound")) == "true" {
             continue;
         }
@@ -440,17 +487,13 @@ fn bind_inputs() {
         ] {
             let node_for_event = node.clone();
             let callback = Closure::wrap(Box::new(move |event: JsValue| {
-                let value = if text(&property(&node_for_event, "type")) == "checkbox" {
-                    crate::js_boolean(&property(&node_for_event, "checked")).to_string()
-                } else {
-                    text(&property(&node_for_event, "value"))
-                };
+                // Do not send editable values, endpoints, paths or secrets to traces.
                 let details = details_pairs(&[
                     ("trusted", event_trusted(&event).to_string()),
                     ("targetId", text(&property(&node_for_event, "id"))),
                     ("targetName", text(&property(&node_for_event, "name"))),
                     ("targetTag", text(&property(&node_for_event, "tagName"))),
-                    ("value", value),
+                    ("inputType", text(&property(&node_for_event, "type"))),
                 ]);
                 trace("settings-choice", phase, &details);
                 crate::settings_state::state_combine_url();
@@ -479,20 +522,12 @@ fn bind_endpoint_rows() {
         let click = Closure::wrap(Box::new(move |event: JsValue| {
             let details = details_pairs(&[
                 ("trusted", event_trusted(&event).to_string()),
-                (
-                    "apiKey",
-                    text(&property(&dataset(&row_for_click), "apiKey")),
-                ),
-                (
-                    "text",
-                    text(&property(&row_for_click, "textContent"))
-                        .trim()
-                        .to_owned(),
-                ),
+                ("kind", "endpoint-selection".to_owned()),
             ]);
+            // Selecting a row is navigation. Never log endpoint values or
+            // create an unrelated pending global settings save.
             trace("settings-endpoint", "r48b3-endpoint-row-click", &details);
             crate::settings_profiles::select_endpoint(row_for_click.clone());
-            mark_dirty();
         }) as Box<dyn FnMut(JsValue)>);
         if let Some(add) = function(&row, "addEventListener") {
             let _ = add.call2(
@@ -530,7 +565,9 @@ fn bind_field_actions() {
             if is_present(&target) {
                 set_property(&target, "value", &JsValue::from_str(""));
             }
-            mark_dirty();
+            if persisted_settings_input_id(&target_id) {
+                mark_dirty();
+            }
         }) as Box<dyn FnMut(JsValue)>);
         if let Some(add) = function(&button, "addEventListener") {
             let _ = add.call2(
@@ -590,8 +627,18 @@ fn bind_save_reset() {
                 ("targetId", "settingsResetDefaults".to_owned()),
             ]);
             trace("settings-action", "r48b3-reset-defaults-click", &details);
+            let confirmed = function(&window(), "confirm")
+                .and_then(|call| call.call1(&window(), &JsValue::from_str(
+                    "Reset Settings fields to their defaults? Review and press Save Settings to keep the changes."
+                )).ok())
+                .map(|answer| crate::js_boolean(&answer))
+                .unwrap_or(false);
+            if !confirmed {
+                return;
+            }
             spawn_local(async move {
                 crate::settings_persistence::reset_defaults(Object::new().into()).await;
+                set_save_enabled(true);
             });
         }) as Box<dyn FnMut(JsValue)>);
         if let Some(add) = function(&reset, "addEventListener") {
@@ -644,19 +691,6 @@ fn bind_save_reset() {
     }
 }
 
-fn locale_time() -> String {
-    let date = Date::new_0();
-    let options = Object::new();
-    set_property(options.as_ref(), "hour12", &JsValue::FALSE);
-    function(date.as_ref(), "toLocaleTimeString")
-        .and_then(|call| {
-            call.call2(date.as_ref(), &JsValue::from_str("en-US"), options.as_ref())
-                .ok()
-        })
-        .map(|value| text(&value))
-        .unwrap_or_default()
-}
-
 fn bind_placeholder_actions() {
     for id in PLACEHOLDER_ACTIONS {
         let button = q(&format!("#{}", css_escape(id)));
@@ -690,17 +724,9 @@ fn bind_placeholder_actions() {
                     }
                 }
             }
-            if id == "settingsAddressRefresh" {
-                let updated = q("#settingsAddressLastUpdated");
-                if is_present(&updated) {
-                    set_property(
-                        &updated,
-                        "textContent",
-                        &JsValue::from_str(&format!("Last Updated: {}", locale_time())),
-                    );
-                }
-            }
-            mark_dirty();
+            // Actual address refresh owns the status and completion timestamp.
+            // Maintenance and address actions persist independently; do not
+            // create a fictitious unsaved-settings state on button presses.
             let details = Object::new();
             set_property(details.as_ref(), "id", &JsValue::from_str(id));
             logger("log", "settings action", Some(details.as_ref()));
@@ -776,6 +802,36 @@ pub fn init_tab() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_save_only_tracks_persisted_settings_inputs() {
+        for id in [
+            "settingsApiTimeout",
+            "settingsDatabasePath",
+            "settingsEnableAutoRefresh",
+            "settingsLoggingLevel",
+            "kgwRemoteEndpoint",
+            "settingsLangSelectAll",
+        ] {
+            assert!(persisted_settings_input_id(id), "{id} should be persisted");
+        }
+        for id in [
+            "settingsAddressName",
+            "settingsAddressValue",
+            "settingsApiProfile",
+            "settingsApiKey",
+            "settingsApiDescription",
+            "settingsApiBase",
+            "settingsApiPath",
+            "settingsApiPreview",
+            "",
+        ] {
+            assert!(
+                !persisted_settings_input_id(id),
+                "{id} is an independent editor or derived value"
+            );
+        }
+    }
 
     #[test]
     fn numeric_fields_preserve_existing_contract() {

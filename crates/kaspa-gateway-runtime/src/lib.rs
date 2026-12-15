@@ -1,3 +1,6 @@
+pub mod startup_policy;
+pub mod startup_profile;
+pub mod startup_reconciler;
 use kaspa_gateway_api::{ApiClientConfig, KaspaApiClient};
 use kaspa_gateway_config::{
     GatewayConfig, default_config_path, default_user_data_dir, load_or_create_config,

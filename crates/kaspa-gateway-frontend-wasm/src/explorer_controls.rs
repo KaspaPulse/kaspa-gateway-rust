@@ -363,8 +363,11 @@ fn set_control_locked(control: &JsValue, locked: bool) {
         if let Ok(object) = data.dyn_into::<Object>() {
             let _ = Reflect::delete_property(&object, &JsValue::from_str("kgwPrevDisabled"));
         }
-    } else if can_disable {
-        set(control, "disabled", &JsValue::FALSE);
+    } else {
+        // No busy-lock marker: preserve the intrinsic disabled state.
+        // Pagination boundaries, validation gates and feature-specific disabling
+        // must not be cleared by an idle-state refresh.
+        return;
     }
     remove_attr(control, "aria-disabled");
     class_remove(control, "disabled");
@@ -1034,58 +1037,42 @@ fn unique_nodes(nodes: Vec<JsValue>) -> Vec<JsValue> {
     output
 }
 
-fn address_controls() -> Vec<JsValue> {
-    unique_nodes(query_all(
-        &filter_scope(),
-        "select,input,#explorerAddressSelect,#explorerSavedAddressSelect,#savedAddressSelect,[data-role='address-select']",
-    ))
-    .into_iter()
-    .filter(is_address_control)
-    .collect()
-}
 
-fn contains_kaspa_address_text(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    let mut offset = 0usize;
-    while let Some(found) = lower[offset..].find("kaspa:") {
-        let start = offset + found + "kaspa:".len();
-        let count = lower[start..]
-            .chars()
-            .take_while(|ch| ch.is_ascii_alphanumeric())
-            .count();
-        if count >= 20 {
-            return true;
-        }
-        offset = start;
-        if offset >= lower.len() {
-            break;
-        }
-    }
-    false
-}
-
+// Only the active address input authorizes Fetch, Force Fetch and Explorer.
+ // Saved datalist entries and table text never authorize requests on their own.
 fn has_selected_address() -> bool {
-    for node in address_controls() {
-        let value = crate::js_string_owned(&property(&node, "value"));
-        if value.contains("kaspa:") {
-            return true;
-        }
-        if crate::js_string_owned(&property(&node, "tagName")).eq_ignore_ascii_case("SELECT") {
-            let index = crate::js_number(&property(&node, "selectedIndex"));
-            if index.is_finite() && index >= 0.0 {
-                let options = property(&node, "options");
-                let selected =
-                    Reflect::get(&options, &JsValue::from_f64(index)).unwrap_or(JsValue::UNDEFINED);
-                if crate::js_string_owned(&property(&selected, "textContent")).contains("kaspa:") {
-                    return true;
-                }
+    let input = query(&filter_scope(), "#explorerAddress");
+    manual_kaspa_address_text(&crate::js_string_owned(&property(&input, "value")))
+}
+
+fn refresh_address_action_availability(selected: bool) {
+    let scope = filter_scope();
+    let (_, _, cancel) = action_buttons();
+    let cancel_active = present(&cancel) && !crate::js_boolean(&property(&cancel, "disabled"));
+    let busy = FILTER_BUSY.with(Cell::get) || cancel_active;
+    for id in ["#explorerFetch", "#explorerForceFetch", "#explorerOpenExplorer"] {
+        let button = query(&scope, id);
+        if !present(&button) { continue; }
+        let data = property(&button, "dataset");
+        let owned = crate::js_string_owned(&property(&data, "kgwAddressGateOwned")) == "true";
+        if !selected {
+            if !crate::js_boolean(&property(&button, "disabled")) {
+                set(&button, "disabled", &JsValue::TRUE);
+                set(&data, "kgwAddressGateOwned", &JsValue::from_str("true"));
+            }
+            if filter_attr(&button, "aria-disabled") != "true" {
+                set_attr(&button, "aria-disabled", "true");
+            }
+        } else if owned && !busy && property(&data, "kgwPrevDisabled").is_undefined() {
+            if crate::js_boolean(&property(&button, "disabled")) {
+                set(&button, "disabled", &JsValue::FALSE);
+            }
+            remove_attr(&button, "aria-disabled");
+            if let Ok(object) = data.dyn_into::<Object>() {
+                let _ = Reflect::delete_property(&object, &JsValue::from_str("kgwAddressGateOwned"));
             }
         }
     }
-    contains_kaspa_address_text(&crate::js_string_owned(&property(
-        &filter_scope(),
-        "textContent",
-    )))
 }
 
 fn is_action_button(node: &JsValue) -> bool {
@@ -1195,12 +1182,13 @@ fn action_buttons() -> (JsValue, JsValue, JsValue) {
 
 fn set_filter_availability(enabled: bool, reason: &str) {
     for node in filter_controls() {
-        set(&node, "disabled", &JsValue::from_bool(!enabled));
-        set_attr(
-            &node,
-            "aria-disabled",
-            if enabled { "false" } else { "true" },
-        );
+        if crate::js_boolean(&property(&node, "disabled")) == enabled {
+            set(&node, "disabled", &JsValue::from_bool(!enabled));
+        }
+        let desired_aria = if enabled { "false" } else { "true" };
+        if filter_attr(&node, "aria-disabled") != desired_aria {
+            set_attr(&node, "aria-disabled", desired_aria);
+        }
         set(
             &property(&node, "dataset"),
             "kgwExplorerFilterLifecycle",
@@ -1238,11 +1226,12 @@ fn set_filter_availability(enabled: bool, reason: &str) {
 }
 
 fn refresh_filter_availability(reason: &str) {
+    let selected = has_selected_address();
+    refresh_address_action_availability(selected);
     if FILTER_BUSY.with(Cell::get) {
         set_filter_availability(false, &format!("busy:{reason}"));
         return;
     }
-    let selected = has_selected_address();
     set_filter_availability(
         selected,
         &format!(
@@ -1292,6 +1281,11 @@ fn stop_filter_busy_timers() {
 }
 
 fn end_filter_busy(reason: &str) {
+    // A click, timer, early page result, or Cancel request is not a completed
+    // fetch. The engine owner alone may release the busy interaction policy.
+    if crate::js_boolean(&property(&window(), "__kgwExplorerTransactionEngineBusy")) {
+        return;
+    }
     FILTER_BUSY.with(|state| state.set(false));
     stop_filter_busy_timers();
     refresh_filter_availability(&format!("fetch-{reason}"));
@@ -1316,8 +1310,13 @@ fn begin_filter_busy(reason: &str) {
             end_filter_busy("buttons-idle");
             return;
         }
-        if elapsed > 90_000.0 && fetch_buttons_idle() {
-            end_filter_busy("watchdog");
+        // A long fetch may exceed minutes: never unlock on elapsed time.
+        // Once the owner has actually settled, this poll only repairs a
+        // missed completion signal, and never declares completion itself.
+        if !crate::js_boolean(&property(&window(), "__kgwExplorerTransactionEngineBusy"))
+            && elapsed > 2000.0 && fetch_buttons_idle() && cancel_looks_idle()
+        {
+            end_filter_busy("owner-settled");
         }
     }) as Box<dyn FnMut()>);
     let timer = call2(
@@ -1458,12 +1457,15 @@ fn install_filter_busy_owner_impl() -> bool {
         "kgw:explorer-fetch-complete",
         "kgw:explorer-fetch-failed",
         "kgw:explorer-fetch-cancelled",
+        "kgw:explorer-fetch-owner-settled",
         "kgw:transactions-loaded",
         "kgw:tab-opened",
         "kgw:tab-opened-after-mount",
     ] {
         let callback = Closure::wrap(Box::new(move |_event: JsValue| {
-            let end = event_name.contains("fetch") || event_name.contains("transactions");
+            let end = event_name.contains("fetch")
+                || event_name.contains("transactions")
+                || event_name.contains("owner-settled");
             schedule_filter_action(event_name.to_owned(), 150.0, end);
         }) as Box<dyn FnMut(JsValue)>);
         let _ = call2(

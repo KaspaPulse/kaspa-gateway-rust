@@ -637,7 +637,7 @@ pub fn bridge_install_all_visible_instance_container_owners_r11(
     callbacks: JsValue,
 ) -> Result<u32, JsValue> {
     let mut installed = 0_u32;
-    for net in ["mainnet", "testnet10", "testnet13"] {
+    for net in ["mainnet", "testnet10", "testnet13", "testnet14"] {
         let container_id =
             bridge_frontend_helpers::bridge_element_id(net.to_owned(), "instances".to_owned());
         let container = bridge_frontend_helpers::bridge_by_id(container_id);

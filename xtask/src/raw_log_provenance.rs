@@ -227,12 +227,12 @@ fn evaluate(s: &Sources) -> Result<Vec<Check>, String> {
     );
 
     let spawn_order = Regex::new(
-        r"kgw_worker_replace_raw_log_buffer_v1\(&role, &network\)\?;\s*let mut child = match command\.spawn\(\)",
+        r#"kgw_worker_replace_raw_log_buffer_v1\(&role, &network\)\?;\s*// Recheck immediately before launching the owned worker; no cached UI data\.\s*#\[cfg\(windows\)\]\s*crate::memory_pressure::admit_now\(memory_workload\)\.map_err\(\|e\|format!\("start_blocked=true;start_allowed=false;block_reason=memory-pressure;message=\{e\}"\)\)\?;\s*let mut child = match command\.spawn\(\)"#,
     )
     .unwrap();
     check(
         &mut checks,
-        "raw buffer is registered immediately before spawn",
+        "raw buffer registration and final memory admission precede spawn",
         spawn_order.is_match(&s.integrated),
     );
     let test_capture = Regex::new(
@@ -269,6 +269,27 @@ fn evaluate(s: &Sources) -> Result<Vec<Check>, String> {
             !emitter.is_match(&function_body(&s.lib, name)?),
         );
     }
+    check(
+        &mut checks,
+        "observer shutdown failures use typed evidence in both workers",
+        ["kgw_run_node_self_worker", "kgw_run_bridge_self_worker"]
+            .iter()
+            .all(|name| {
+                function_body(&s.lib, name).is_ok_and(|body| {
+                    body.contains("observation.stop_and_join()")
+                        && body.contains(
+                            "kgw_merge_observer_shutdown_v1(observer_outcome, owner_outcome)",
+                        )
+                })
+            }),
+    );
+    check(
+        &mut checks,
+        "bridge terminal errors remain consumed by owner join",
+        function_body(&s.bridge_owner, "join").is_ok_and(|body| {
+            body.contains("terminal.take()") && body.contains("return Err(Box::new(error))")
+        }),
+    );
     let bridge_writer = function_body(&s.lib, "kgw_init_bridge_self_worker_raw_tracing_r23")?;
     check(
         &mut checks,
@@ -430,6 +451,29 @@ function after() { return 1; }
             .map(|check| check.name.as_str())
             .collect();
         assert!(failed.is_empty(), "failed provenance checks: {failed:?}");
-        assert_eq!(checks.len(), 27);
+        assert_eq!(checks.len(), 29);
+    }
+
+    #[test]
+    fn removing_final_memory_admission_or_reintroducing_worker_log_fails_closed() {
+        let mut sources = load_sources(&repo_root()).unwrap();
+        sources.integrated = sources.integrated.replace(
+            "crate::memory_pressure::admit_now(memory_workload)",
+            "crate::memory_pressure::bypass(memory_workload)",
+        );
+        let checks = evaluate(&sources).unwrap();
+        assert!(
+            checks
+                .iter()
+                .any(|c| !c.ok && c.name.contains("final memory admission"))
+        );
+        let mut sources = load_sources(&repo_root()).unwrap();
+        sources.bridge_owner = sources.bridge_owner.replace("if let Ok(mut state)=thread_terminal_error.lock()", "eprintln!(\"untyped owner message\"); if let Ok(mut state)=thread_terminal_error.lock()");
+        let checks = evaluate(&sources).unwrap();
+        assert!(
+            checks
+                .iter()
+                .any(|c| !c.ok && c.name == "no KGW Bridge owner log emitter")
+        );
     }
 }

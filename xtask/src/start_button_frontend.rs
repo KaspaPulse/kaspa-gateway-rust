@@ -1,6 +1,6 @@
-use std::fs;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 const NODE_RENDER_FIXTURE: &str = r##########"
 function cardInput(net, name, label, value = "", placeholder = "", span2 = false) {
@@ -347,9 +347,7 @@ const rustNodeSettingsOwnerPath = path.join(
   "node_settings_owner.rs",
 );
 const rustNodeSettingsOwnerSource = fs.readFileSync(rustNodeSettingsOwnerPath, "utf8");
-const renderFixturePath = process.env.KGW_NODE_RENDER_FIXTURE;
-if (!renderFixturePath) throw new Error("KGW_NODE_RENDER_FIXTURE is required");
-const renderFixture = fs.readFileSync(renderFixturePath, "utf8");
+const renderFixture = KGW_NODE_RENDER_FIXTURE;
 
 function fail(message) {
   console.error("KGW start button frontend tests FAILED");
@@ -2529,22 +2527,32 @@ async function copyLogFrontendTests() {
 "########;
 
 pub fn run(root: &Path) -> Result<String, String> {
-    let temp = tempfile::Builder::new()
-        .prefix(".kgw-start-button-frontend-")
-        .tempdir()
-        .map_err(|error| format!("failed to create start-button tempdir: {error}"))?;
-    let bridge = temp.path().join("bridge.cjs");
-    let render_fixture = temp.path().join("node-render-fixture.js");
-    fs::write(&bridge, NODE_BRIDGE.as_bytes())
-        .map_err(|error| format!("failed to write start-button Node bridge: {error}"))?;
-    fs::write(&render_fixture, NODE_RENDER_FIXTURE.as_bytes())
-        .map_err(|error| format!("failed to write Node render fixture: {error}"))?;
-    let output = Command::new("node")
-        .arg(&bridge)
-        .env("KGW_NODE_RENDER_FIXTURE", &render_fixture)
+    // Deliver the Rust-owned fixture over stdin. This avoids translating
+    // temporary Linux paths into a Windows Node process or inheriting an
+    // environment variable across the WSL boundary.
+    let fixture = serde_json::to_string(NODE_RENDER_FIXTURE)
+        .map_err(|error| format!("failed to encode render fixture: {error}"))?;
+    let bridge = format!(
+        "const KGW_NODE_RENDER_FIXTURE = {fixture};\n{}",
+        NODE_BRIDGE.trim_start_matches("#!/usr/bin/env node\n")
+    );
+    let mut child = Command::new("node")
+        .args(["--input-type=commonjs", "-"])
         .current_dir(root)
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| format!("failed to launch start-button Node bridge: {error}"))?;
+    let written = child
+        .stdin
+        .take()
+        .ok_or("start-button stdin unavailable")?
+        .write_all(bridge.as_bytes());
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("failed to collect start-button Node bridge: {error}"))?;
+    written.map_err(|error| format!("failed to write start-button Node bridge: {error}"))?;
     if !output.status.success() {
         return Err(format!(
             "start-button frontend bridge failed with {}\nstdout={}\nstderr={}",

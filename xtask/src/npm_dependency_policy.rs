@@ -89,7 +89,17 @@ fn run(root: &Path, workspace: &str, ci_log: &Path) -> Result<String, GateError>
 
     let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
     let audit = Command::new(npm)
-        .args(["audit", "--json", "--audit-level=low"])
+        .args([
+            "audit",
+            "--json",
+            "--audit-level=low",
+            "--package-lock-only",
+            "--ignore-scripts",
+            "--include=prod",
+            "--include=dev",
+            "--include=optional",
+            "--include=peer",
+        ])
         .current_dir(&workspace_dir)
         .output()
         .map_err(|error| GateError::failure(format!("npm audit execution failed: {error}")))?;
@@ -112,6 +122,7 @@ fn run(root: &Path, workspace: &str, ci_log: &Path) -> Result<String, GateError>
 
     let audit_json: Value = serde_json::from_slice(&audit.stdout)
         .map_err(|error| GateError::failure(format!("invalid npm audit JSON: {error}")))?;
+    verify_audit_exit(&audit_json, status).map_err(GateError::failure)?;
     let lock = read_json(&workspace_dir.join("package-lock.json"))
         .map_err(|error| GateError::failure(format!("invalid package-lock.json: {error}")))?;
 
@@ -176,6 +187,69 @@ fn read_json(path: &Path) -> Result<Value, String> {
 fn count(map: &Map<String, Value>, key: &str) -> i64 {
     map.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
+// npm audit v2 is a security input, not a best-effort metrics source. Reject
+// malformed reports and reconcile each severity with its actual finding nodes.
+fn validate_audit_report(audit: &Value) -> Result<bool, String> {
+    if audit.get("auditReportVersion").and_then(Value::as_u64) != Some(2)
+        || audit.get("error").is_some()
+    {
+        return Err(
+            "npm audit report version is invalid or reports an operational error.".to_owned(),
+        );
+    }
+    let findings = audit
+        .get("vulnerabilities")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "npm audit JSON is missing a valid vulnerabilities object.".to_owned())?;
+    let counts = audit
+        .pointer("/metadata/vulnerabilities")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "npm audit JSON is missing metadata.vulnerabilities.".to_owned())?;
+    let severities = ["info", "low", "moderate", "high", "critical"];
+    let mut actual = [0u64; 5];
+    for (name, finding) in findings {
+        let severity = finding
+            .get("severity")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("npm audit finding {name} has no valid severity."))?;
+        let index = severities
+            .iter()
+            .position(|value| *value == severity)
+            .ok_or_else(|| format!("npm audit finding {name} has unknown severity."))?;
+        if !finding.get("via").is_some_and(Value::is_array) {
+            return Err(format!(
+                "npm audit finding {name} has invalid via evidence."
+            ));
+        }
+        actual[index] += 1;
+    }
+    for (index, severity) in severities.iter().enumerate() {
+        if counts.get(*severity).and_then(Value::as_u64) != Some(actual[index]) {
+            return Err(format!(
+                "npm audit {severity} count is missing, malformed, or inconsistent with findings."
+            ));
+        }
+    }
+    if counts.get("total").and_then(Value::as_u64) != Some(actual.iter().sum::<u64>()) {
+        return Err(
+            "npm audit total is missing, malformed, or inconsistent with findings.".to_owned(),
+        );
+    }
+    // --audit-level=low permits informational findings to exit 0; the policy
+    // still independently rejects any unapproved finding.
+    Ok(actual[1..].iter().any(|&count| count != 0))
+}
+
+fn verify_audit_exit(audit: &Value, status: i32) -> Result<(), String> {
+    let expected = if validate_audit_report(audit)? { 1 } else { 0 };
+    if status != expected {
+        return Err(format!(
+            "npm audit exit code {status} disagrees with report (expected {expected})."
+        ));
+    }
+    Ok(())
+}
+
 fn validate_policy_snapshot(
     workspace_policy: &Value,
     audit: &Value,
@@ -184,6 +258,9 @@ fn validate_policy_snapshot(
     now: OffsetDateTime,
 ) -> Vec<String> {
     let mut failures = Vec::new();
+    if let Err(error) = validate_audit_report(audit) {
+        failures.push(error);
+    }
     let allowed = workspace_policy
         .get("allowed_vulnerabilities")
         .and_then(Value::as_array)
@@ -500,6 +577,7 @@ mod tests {
 
     fn base_audit() -> Value {
         json!({
+            "auditReportVersion": 2,
             "vulnerabilities": {
                 "diff": {
                     "severity": "low",
@@ -541,6 +619,69 @@ npm warn deprecated whatwg-encoding@3.1.1: upstream constraint"
 
     fn validate(policy: &Value, audit: &Value, lock: &Value, log: &str, at: &str) -> Vec<String> {
         validate_policy_snapshot(policy, audit, lock, log, now(at))
+    }
+
+    #[test]
+    fn malformed_audit_reports_are_never_clean() {
+        let mut clean = base_audit();
+        clean["vulnerabilities"] = json!({});
+        clean["metadata"]["vulnerabilities"]["low"] = json!(0);
+        clean["metadata"]["vulnerabilities"]["total"] = json!(0);
+        assert_eq!(validate_audit_report(&clean), Ok(false));
+        for bad in [
+            json!({}),
+            json!({"auditReportVersion": 2, "vulnerabilities": {}, "metadata": {"vulnerabilities": {}}}),
+            json!({"auditReportVersion": 2, "error": {"code":"EAUDIT"}}),
+        ] {
+            assert!(validate_audit_report(&bad).is_err());
+        }
+        for field in ["info", "low", "moderate", "high", "critical", "total"] {
+            for value in [json!(-1), json!("0"), json!(null), json!(1.5), json!(1)] {
+                let mut bad = clean.clone();
+                bad["metadata"]["vulnerabilities"][field] = value;
+                assert!(validate_audit_report(&bad).is_err(), "{field}");
+            }
+            let mut bad = clean.clone();
+            bad["metadata"]["vulnerabilities"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            assert!(validate_audit_report(&bad).is_err(), "{field}");
+        }
+        let mut bad = clean.clone();
+        bad["vulnerabilities"] = json!(null);
+        assert!(validate_audit_report(&bad).is_err());
+        let mut bad = clean.clone();
+        bad["error"] = json!({"code":"EAUDIT"});
+        assert!(validate_audit_report(&bad).is_err());
+    }
+
+    #[test]
+    fn severity_nodes_and_metadata_must_match() {
+        let mut bad = base_audit();
+        assert_eq!(validate_audit_report(&bad), Ok(true));
+        bad["metadata"]["vulnerabilities"]["low"] = json!(0);
+        assert!(validate_audit_report(&bad).is_err());
+        let mut bad = base_audit();
+        bad["vulnerabilities"]["diff"]["severity"] = json!("unknown");
+        assert!(validate_audit_report(&bad).is_err());
+        let mut bad = base_audit();
+        bad["vulnerabilities"]["diff"]["via"] = json!(null);
+        assert!(validate_audit_report(&bad).is_err());
+    }
+
+    #[test]
+    fn audit_exit_code_must_agree_with_report() {
+        let audit = base_audit();
+        assert!(verify_audit_exit(&audit, 1).is_ok());
+        assert!(verify_audit_exit(&audit, 0).is_err());
+        assert!(verify_audit_exit(&audit, 2).is_err());
+        let mut clean = audit;
+        clean["vulnerabilities"] = json!({});
+        clean["metadata"]["vulnerabilities"]["low"] = json!(0);
+        clean["metadata"]["vulnerabilities"]["total"] = json!(0);
+        assert!(verify_audit_exit(&clean, 0).is_ok());
+        assert!(verify_audit_exit(&clean, 1).is_err());
     }
 
     #[test]

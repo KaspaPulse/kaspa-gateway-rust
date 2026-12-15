@@ -214,8 +214,10 @@ fn validate_https_url(value: &str) -> Result<(), String> {
         return Err("API profile URL contains unsafe characters.".to_string());
     }
 
-    Ok(())
+    validate_public_api_url(value)
 }
+
+pub(crate) use kaspa_gateway_config::{validate_public_api_endpoint, validate_public_api_url};
 
 fn validate_path_text(name: &str, value: &str) -> Result<(), String> {
     validate_non_empty(name, value)?;
@@ -240,4 +242,46 @@ fn database_manager() -> Result<DatabaseManager, String> {
         .map_err(|error| error.to_string())?;
 
     Ok(manager)
+}
+
+#[cfg(test)]
+mod public_api_url_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_credentials_in_public_profiles_without_echoing_them() {
+        for url in [
+            "https://user:synthetic@example.invalid/v1",
+            "https://synthetic@example.invalid/",
+            "https://@example.invalid/",
+            "https://example.invalid/api?currency=usd&api%5Fkey=synthetic",
+            "https://example.invalid/?%2574oken=synthetic",
+            "https://example.invalid/?X-API-Key=synthetic",
+            "https://example.invalid/?clientSecret=synthetic",
+            "https://example.invalid/?x=Bearer%20synthetic",
+            "https://example.invalid/?headers[Authorization]=synthetic",
+            "https://example.invalid/?safe=1%26token%3Dsynthetic",
+            "https://example.invalid/#access_token=synthetic",
+            "https://example.invalid/#route?PaSsWoRd=synthetic",
+        ] {
+            let error = validate_https_url(url).unwrap_err();
+            assert!(!error.contains("synthetic"));
+        }
+        assert!(validate_https_url("http://example.invalid").is_err());
+    }
+
+    #[test]
+    fn valid_public_paths_and_nonsecret_parameters_are_preserved() {
+        for url in [
+            "https://api.kaspa.org",
+            "https://[::1]:8443/v1/@public?network=tn10&pageToken=2&sort_key=height",
+            "https://example.invalid/public%20api?currency=SAR&keyword=key&offset=20",
+        ] {
+            validate_https_url(url).unwrap();
+        }
+        validate_public_api_endpoint("/addresses/{kaspaAddress}/balance?limit=10").unwrap();
+        assert!(validate_public_api_endpoint("HTTPS://user@example.invalid/").is_err());
+        assert!(validate_public_api_endpoint("/info?ACCESS-token=synthetic").is_err());
+        assert!(validate_public_api_endpoint("/info#password=synthetic").is_err());
+    }
 }

@@ -1,10 +1,28 @@
-use js_sys::{Array, Date, Function, Intl::NumberFormat, JSON, Object, Promise, Reflect};
+use js_sys::{Array, Date, Function, JSON, Object, Promise, Reflect};
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
 const TRACE_MARKER: &str = "KGW_EXPLORER_EXPORT_CLICK_TRACE_OWNER_V3";
+
+// One operation owns the Explorer report path, writer, and completion modal.
+// This covers both DOM clicks and the retained public programmatic API.
+thread_local! {
+    static EXPORT_IN_FLIGHT: Cell<bool> = const { Cell::new(false) };
+}
+struct ExplorerExportGuard;
+impl ExplorerExportGuard {
+    fn acquire() -> Option<Self> {
+        EXPORT_IN_FLIGHT.with(|state| {
+            if state.replace(true) { None } else { Some(Self) }
+        })
+    }
+}
+impl Drop for ExplorerExportGuard {
+    fn drop(&mut self) { EXPORT_IN_FLIGHT.with(|state| state.set(false)); }
+}
 
 fn js_error(message: impl Into<String>) -> JsValue {
     JsValue::from_str(&message.into())
@@ -204,6 +222,9 @@ async fn invoke_command(command: &str, args: &JsValue) -> Result<JsValue, JsValu
 }
 
 async fn trace_export(phase: &str, details: &JsValue) -> bool {
+    if !crate::ui_trace_enabled() {
+        return false;
+    }
     let payload = Object::new();
     let _ = set_property(payload.as_ref(), "marker", &JsValue::from_str(TRACE_MARKER));
     let _ = set_property(
@@ -446,34 +467,30 @@ fn raw_export_string(value: &JsValue) -> String {
     raw_export_clean_text(&js_string(value))
 }
 
-fn raw_export_number_string(value: &JsValue, digits: u32) -> String {
-    let number = number(value);
+// Export interchange values must not depend on Windows locale or UI language.
+// The underlying source is f64; retain the existing maximum decimal precision.
+fn raw_export_decimal(number: f64, digits: u32) -> String {
     if !number.is_finite() {
         return String::new();
     }
-    let locales = Array::new();
-    let options = Object::new();
-    let _ = set_property(
-        options.as_ref(),
-        "minimumFractionDigits",
-        &JsValue::from_f64(0.0),
-    );
-    let _ = set_property(
-        options.as_ref(),
-        "maximumFractionDigits",
-        &JsValue::from_f64(digits as f64),
-    );
-    let formatter = NumberFormat::new(&locales, &options);
-    formatter
-        .format()
-        .call1(&JsValue::UNDEFINED, &JsValue::from_f64(number))
-        .map(|value| js_string(&value))
-        .unwrap_or_default()
+    let precision = digits.min(100) as usize;
+    let mut result = format!("{number:.precision$}");
+    if precision > 0 {
+        result = result.trim_end_matches('0').trim_end_matches('.').to_owned();
+    }
+    if result == "-0" {
+        return "0".to_owned();
+    }
+    result
+}
+
+fn raw_export_number_string(value: &JsValue, digits: u32) -> String {
+    raw_export_decimal(number(value), digits)
 }
 
 fn raw_export_tx_url_text(value: &str) -> String {
     let clean = raw_export_clean_text(value);
-    if clean.len() >= 32 && clean.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if clean.len() == 64 && clean.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         format!("https://explorer.kaspa.org/txs/{clean}")
     } else {
         String::new()
@@ -481,12 +498,26 @@ fn raw_export_tx_url_text(value: &str) -> String {
 }
 
 fn raw_export_address_url_text(value: &str) -> String {
-    let clean = raw_export_clean_text(value);
-    if clean.starts_with("kaspa:") {
-        format!("https://explorer.kaspa.org/addresses/{clean}")
-    } else {
-        String::new()
+    // Explorer supplies comma/pipe-separated parties for multi-output transfers.
+    // Treat each real mainnet address as its own link; never concatenate several
+    // wallet identifiers into one invalid URL (OP608: 67/67 broken CSV cells).
+    let mut links = Vec::<String>::new();
+    for raw in value.split(|ch: char| ch == ',' || ch == '|' || ch.is_whitespace()) {
+        let address = raw.trim();
+        if !(60..=160).contains(&address.len())
+            || !address.starts_with("kaspa:")
+            || !address[6..]
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        {
+            continue;
+        }
+        let url = format!("https://explorer.kaspa.org/addresses/{address}");
+        if !links.contains(&url) {
+            links.push(url);
+        }
     }
+    links.join(" | ")
 }
 
 fn push_raw_export_value(output: &mut Vec<String>, value: &JsValue) {
@@ -508,6 +539,25 @@ fn raw_export_join_addresses(values: &Array) -> String {
         }
     }
     output.join(" | ")
+}
+
+// Addresses from distinct inputs may overlap; flatten only already-validated
+// fixed-host URLs to prevent duplicates and accidental combined destinations.
+fn raw_export_join_address_urls(values: &Array) -> String {
+    let mut urls = Vec::<String>::new();
+    for value in values.iter() {
+        let joined = raw_export_string(&value);
+        for part in joined.split(" | ") {
+            let url = part.trim();
+            if url.starts_with("https://explorer.kaspa.org/addresses/")
+                && !url.contains(char::is_whitespace)
+                && !urls.iter().any(|existing| existing == url)
+            {
+                urls.push(url.to_owned());
+            }
+        }
+    }
+    urls.join(" | ")
 }
 
 fn first_truthy_value(target: &JsValue, names: &[&str], fallback: &str) -> JsValue {
@@ -539,6 +589,33 @@ fn js_or_zero_number(value: &JsValue) -> f64 {
     }
 }
 
+// Explorer day filters and day group keys are UTC. Export data uses the
+// exact same UTC basis, independent of the Windows/browser time zone.
+fn raw_export_utc_timestamp_millis(raw: f64) -> Option<f64> {
+    if !raw.is_finite() || raw <= 0.0 {
+        return None;
+    }
+    let millis = if raw > 10_000_000_000.0 { raw } else { raw * 1_000.0 };
+    millis.is_finite().then_some(millis)
+}
+
+fn raw_export_utc_iso_datetime(iso: &str) -> Option<String> {
+    if !iso.ends_with('Z') || iso.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    let prefix = iso.get(..19)?;
+    Some(prefix.replacen('T', " ", 1))
+}
+
+fn raw_export_utc_datetime(raw: f64) -> Option<String> {
+    let millis = raw_export_utc_timestamp_millis(raw)?;
+    let date = Date::new(&JsValue::from_f64(millis));
+    if date.get_time().is_nan() {
+        return None;
+    }
+    raw_export_utc_iso_datetime(&String::from(date.to_iso_string()))
+}
+
 fn raw_export_normalize_tx(row: &JsValue) -> JsValue {
     let txid = raw_export_string(&first_truthy_value(
         row,
@@ -564,6 +641,15 @@ fn raw_export_normalize_tx(row: &JsValue) -> JsValue {
         row,
         &["timestamp_ms", "timestampMs", "timestamp"],
     ));
+    // Raw source timestamps identify UTC instants. Do not use the device-local
+    // "datetime" string in CSV/HTML/PDF when the UTC timestamp is available.
+    let export_datetime = raw_export_utc_datetime(timestamp_ms).unwrap_or_else(|| {
+        raw_export_string(&first_truthy_value(
+            row,
+            &["datetime", "date_time", "dateTime"],
+            "",
+        ))
+    });
     let amount = js_or_zero_number(&first_nullish_value(
         row,
         &["amount", "amount_kas", "amountKas"],
@@ -583,17 +669,10 @@ fn raw_export_normalize_tx(row: &JsValue) -> JsValue {
     address_urls.push(&JsValue::from_str(&raw_export_address_url_text(
         &counterparty,
     )));
-    let address_url = raw_export_join_addresses(&address_urls);
+    let address_url = raw_export_join_address_urls(&address_urls);
 
     object(&[
-        (
-            "datetime",
-            JsValue::from_str(&raw_export_string(&first_truthy_value(
-                row,
-                &["datetime", "date_time", "dateTime"],
-                "",
-            ))),
-        ),
+        ("datetime", JsValue::from_str(&export_datetime)),
         ("txid", JsValue::from_str(&txid)),
         (
             "direction",
@@ -702,7 +781,10 @@ fn raw_export_datetime_desc(a: &JsValue, b: &JsValue) -> Ordering {
     }
 }
 
-async fn build_raw_export_table(section: &JsValue) -> Result<JsValue, JsValue> {
+async fn build_raw_export_table(
+    section: &JsValue,
+    format: &str,
+) -> Result<JsValue, JsValue> {
     let root = crate::explorer_runtime::explorer_clean2_section(section.clone());
     let state = crate::explorer_state::explorer_state();
     let selected = raw_export_string(&property(&state, "selectedAddress"));
@@ -735,6 +817,38 @@ async fn build_raw_export_table(section: &JsValue) -> Result<JsValue, JsValue> {
         .iter()
         .filter_map(|row| raw_export_day_text(&row))
         .collect::<Vec<_>>();
+    if !summary_days.is_empty() {
+        // The native writer deliberately bounds clientTable to 100,000 rows
+        // (1,200 for PDF). Fail before loading thousands of network-free DB
+        // pages. Never generate a misleading truncated/partial export.
+        let rows_limit = if format.eq_ignore_ascii_case("pdf") {
+            1_200_u64
+        } else {
+            100_000_u64
+        };
+        let mut expected_rows: u64 = 0;
+        for row in visible_rows.iter() {
+            if raw_export_day_text(&row).is_some() {
+                let count = crate::js_number(&property(&row, "count"));
+                if !count.is_finite() || count < 0.0 || count.fract() != 0.0 {
+                    return Err(js_error("Cannot export: daily transaction count is invalid."));
+                }
+                expected_rows = expected_rows.saturating_add(count as u64);
+            }
+        }
+        if expected_rows > rows_limit {
+            let message = if format.eq_ignore_ascii_case("pdf") {
+                format!(
+                    "PDF has a verified 1,200-row safety limit. The selected date range contains {expected_rows} transactions. Select fewer days using From and To, then export. No rows have been deleted."
+                )
+            } else {
+                format!(
+                    "This export contains {expected_rows} transactions, exceeding the 100,000-row safety limit. Select a shorter From/To period and export separate complete ranges. No partial export was saved."
+                )
+            };
+            return Err(js_error(&message));
+        }
+    }
 
     let mut raw_rows = Vec::<JsValue>::new();
     let mut seen_txids = HashSet::<String>::new();
@@ -874,7 +988,7 @@ async fn build_raw_export_table(section: &JsValue) -> Result<JsValue, JsValue> {
 
 #[wasm_bindgen(js_name = explorerBuildRawExportTableV2)]
 pub async fn explorer_build_raw_export_table_v2(section: JsValue) -> Result<JsValue, JsValue> {
-    build_raw_export_table(&section).await
+    build_raw_export_table(&section, "csv").await
 }
 
 fn build_client_table(section: &JsValue) -> Result<JsValue, JsValue> {
@@ -1012,39 +1126,15 @@ fn build_client_table(section: &JsValue) -> Result<JsValue, JsValue> {
     Ok(output.into())
 }
 
-async fn client_table(section: &JsValue) -> Result<JsValue, JsValue> {
+async fn client_table(section: &JsValue, format: &str) -> Result<JsValue, JsValue> {
     let state = crate::explorer_state::explorer_state();
     if Array::is_array(&property(&state, "filteredRows")) {
-        build_raw_export_table(section).await
+        build_raw_export_table(section, format).await
     } else {
         build_client_table(section)
     }
 }
 
-fn kgw_export_t(key: &str) -> String {
-    let candidates = [
-        property(&window(), "kgwT"),
-        property(&window(), "kgwTranslate"),
-        property(&window(), "t"),
-        property(&property(&window(), "__KGW_I18N__"), "t"),
-        property(&property(&window(), "kgwI18n"), "t"),
-        property(&property(&window(), "KGWI18n"), "t"),
-        property(&property(&window(), "i18n"), "t"),
-    ];
-    for candidate in candidates {
-        let Ok(function) = candidate.dyn_into::<Function>() else {
-            continue;
-        };
-        let Ok(value) = function.call1(&JsValue::UNDEFINED, &JsValue::from_str(key)) else {
-            continue;
-        };
-        let text = js_string(&value);
-        if !text.is_empty() && text != key {
-            return text;
-        }
-    }
-    key.to_owned()
-}
 
 fn export_root(section: &JsValue) -> JsValue {
     if is_present(section)
@@ -1058,26 +1148,6 @@ fn export_root(section: &JsValue) -> JsValue {
     }
 }
 
-fn hide_export_result_box(section: &JsValue) {
-    let root = export_root(section);
-    let mut box_node = query(&root, "#explorerExportResult");
-    if !is_present(&box_node) {
-        box_node = call1(
-            &document(),
-            "getElementById",
-            &JsValue::from_str("explorerExportResult"),
-        )
-        .unwrap_or(JsValue::UNDEFINED);
-    }
-    if is_present(&box_node) {
-        let _ = set_property(
-            &property(&box_node, "style"),
-            "display",
-            &JsValue::from_str("none"),
-        );
-        let _ = set_property(&box_node, "textContent", &JsValue::from_str(""));
-    }
-}
 
 fn hide_export_status(section: &JsValue) {
     let root = export_root(section);
@@ -1101,78 +1171,9 @@ fn hide_export_status(section: &JsValue) {
     }
 }
 
-fn dialog_api() -> Result<JsValue, JsValue> {
-    let dialog = property(&property(&window(), "__TAURI__"), "dialog");
-    if !is_present(&dialog)
-        || property(&dialog, "save").dyn_ref::<Function>().is_none()
-        || property(&dialog, "ask").dyn_ref::<Function>().is_none()
-    {
-        return Err(js_error(
-            "Tauri global dialog API is not available. Expected window.__TAURI__.dialog.save/ask.",
-        ));
-    }
-    Ok(dialog)
-}
-
-fn native_dialog_filter(format: &str) -> JsValue {
-    let ext = format.trim_start_matches('.').to_ascii_lowercase();
-    let output = Object::new();
-    let name = if ext.is_empty() {
-        "Export files".to_owned()
-    } else {
-        format!("{} files", ext.to_ascii_uppercase())
-    };
-    let extensions = Array::new();
-    if !ext.is_empty() {
-        extensions.push(&JsValue::from_str(&ext));
-    }
-    let _ = set_property(output.as_ref(), "name", &JsValue::from_str(&name));
-    let _ = set_property(output.as_ref(), "extensions", extensions.as_ref());
-    output.into()
-}
-
-async fn prompt_export_save_path(
-    section: &JsValue,
-    format: &str,
-    default_path: &str,
-) -> Result<Option<String>, JsValue> {
-    let dialog = dialog_api()?;
-    let options = Object::new();
-    let _ = set_property(
-        options.as_ref(),
-        "title",
-        &JsValue::from_str(&kgw_export_t("explorer.export.modal.saveTitle")),
-    );
-    let _ = set_property(
-        options.as_ref(),
-        "defaultPath",
-        &JsValue::from_str(default_path),
-    );
-    let filters = Array::new();
-    filters.push(&native_dialog_filter(format));
-    let _ = set_property(options.as_ref(), "filters", filters.as_ref());
-    let result = function(&dialog, "save")?.call1(&dialog, options.as_ref())?;
-    let selected = JsFuture::from(Promise::resolve(&result)).await?;
-
-    let selected_text = if truthy(&selected) {
-        Some(js_string(&selected))
-    } else {
-        None
-    };
-    let _ = trace_export(
-        "native-save-dialog-result-v8",
-        &object(&[
-            ("format", JsValue::from_str(format)),
-            ("accepted", JsValue::from_bool(selected_text.is_some())),
-            ("hasPath", JsValue::from_bool(selected_text.is_some())),
-        ]),
-    )
-    .await;
-    hide_export_result_box(section);
-    hide_export_status(section);
-    Ok(selected_text)
-}
-
+// OP610: Export files are saved directly to the native private exports
+// directory returned by export_default_path. Never offer a Save As chooser
+// whose arbitrary destinations the backend security boundary will reject.
 async fn copy_export_path_to_clipboard(path: &str) -> bool {
     let clipboard = property(&property(&window(), "navigator"), "clipboard");
     let writer = property(&clipboard, "writeText");
@@ -1274,6 +1275,10 @@ async fn run_backend_export(
     format: &'static str,
     source_button: JsValue,
 ) -> Result<(), JsValue> {
+    let Some(_export_guard) = ExplorerExportGuard::acquire() else {
+        // Ignore overlapping export requests without changing the active modal or status.
+        return Ok(());
+    };
     let _ = trace_export(
         "run-start",
         &object(&[
@@ -1286,7 +1291,7 @@ async fn run_backend_export(
         return Err(JsValue::from_str("Export blocked while Fetch is running."));
     }
     let _ = invoke_api()?;
-    let table = client_table(&section).await?;
+    let table = client_table(&section, format).await?;
     let address = selected_address(&section);
     let rows = property(&table, "rows");
     let row_count = number(&property(&rows, "length"));
@@ -1316,19 +1321,14 @@ async fn run_backend_export(
     )
     .await;
 
-    let Some(selected_path) = prompt_export_save_path(&section, format, &output_path).await? else {
-        hide_export_result_box(&section);
-        hide_export_status(&section);
-        let _ = trace_export(
-            "save-path-cancelled",
-            &object(&[
-                ("format", JsValue::from_str(format)),
-                ("outputPath", JsValue::from_str(&output_path)),
-            ]),
-        )
-        .await;
-        return Ok(());
-    };
+    // Native backend path was generated inside the guarded exports root.
+    // One click exports the file without a misleading folder chooser.
+    let selected_path = output_path;
+    let _ = trace_export(
+        "guarded-default-path-selected-v62",
+        &object(&[("format", JsValue::from_str(format)),
+            ("outputPath", JsValue::from_str(&selected_path))]),
+    ).await;
 
     let request = Object::new();
     let _ = set_property(
@@ -1427,6 +1427,48 @@ async fn run_backend_export(
     .await;
     let _ = open_exported_file_after_prompt(&final_path, format).await?;
     Ok(())
+}
+
+/// KCV uses the same guarded native export writers as Explorer. The source
+/// is a bounded *loaded* result, not a new indexer query or historical proof.
+/// One click writes to the guarded native exports directory with no Save As
+/// or post-save modal. The owner can open files from that directory.
+pub(crate) async fn save_kcv_client_table(
+    format: &'static str,
+    table: JsValue,
+    expected_query: &str,
+) -> Result<Option<String>, JsValue> {
+    if !matches!(format, "csv" | "html" | "pdf") {
+        return Err(js_error("KCV_EXPORT_FORMAT_NOT_ALLOWED"));
+    }
+    let _ = invoke_api()?;
+    let args = object(&[
+        ("reportType", JsValue::from_str("Covenants")),
+        ("format", JsValue::from_str(format)),
+    ]);
+    let proposed = invoke_command("export_default_path", &args).await?;
+    let proposed = js_string(&proposed);
+    let current_value = truthy_string(&property(
+        &query(&document(), "#kcvLookupValue"), "value"
+    ));
+    if current_value.trim() != expected_query {
+        return Err(js_error("KCV_EXPORT_SEARCH_CHANGED_DURING_DIALOG"));
+    }
+    let path = proposed;
+    let request = object(&[
+        ("reportType", JsValue::from_str("Covenants")),
+        ("format", JsValue::from_str(format)),
+        ("outputPath", JsValue::from_str(&path)),
+        ("timeRange", JsValue::from_str("all")),
+        ("limit", JsValue::from_f64(10_000.0)),
+        ("locale", JsValue::from_str(&current_locale())),
+        ("clientTable", table),
+    ]);
+    let args = object(&[("request", request)]);
+    let result = invoke_command("export_report", &args).await?;
+    let native_path = property(&result, "output_path");
+    let path = if truthy(&native_path) { js_string(&native_path) } else { path };
+    Ok(Some(path))
 }
 
 fn nearest_explorer_section(node: &JsValue) -> JsValue {
@@ -1581,6 +1623,10 @@ fn install_click_owner_now() {
         if !is_present(&button) {
             return;
         }
+        // Cancel propagation during synchronous dispatch, not after a future is polled.
+        let _ = call0(&event, "preventDefault");
+        let _ = call0(&event, "stopPropagation");
+        let _ = call0(&event, "stopImmediatePropagation");
         spawn_local(handle_export_button_click(event));
     }) as Box<dyn FnMut(JsValue)>);
     let _ = call3(
@@ -1735,6 +1781,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn explorer_export_single_flight_rejects_overlap_and_releases() {
+        let first = ExplorerExportGuard::acquire().expect("first export");
+        assert!(ExplorerExportGuard::acquire().is_none());
+        assert!(ExplorerExportGuard::acquire().is_none());
+        drop(first);
+        let next = ExplorerExportGuard::acquire().expect("next export");
+        assert!(ExplorerExportGuard::acquire().is_none());
+        drop(next);
+        assert!(ExplorerExportGuard::acquire().is_some());
+    }
+
+    #[test]
     fn kaspa_address_contract_matches_legacy_shape() {
         assert!(is_kaspa_address_text("kaspa:qabc"));
         assert!(is_kaspa_address_text(" KASPATEST10:qabc "));
@@ -1770,30 +1828,75 @@ mod tests {
     #[test]
     fn raw_export_text_and_urls_match_legacy_contract() {
         assert_eq!(raw_export_clean_text("  abc  "), "abc");
-        let txid = "ABCDEF0123456789abcdef0123456789";
+        let txid = "ABCDEF0123456789abcdef0123456789".repeat(2);
         assert_eq!(
-            raw_export_tx_url_text(txid),
+            raw_export_tx_url_text(&txid),
             format!("https://explorer.kaspa.org/txs/{txid}")
         );
+        assert_eq!(raw_export_tx_url_text("ABCDEF0123456789abcdef0123456789"), "");
         assert_eq!(raw_export_tx_url_text("abcd"), "");
         assert_eq!(raw_export_tx_url_text(&"g".repeat(32)), "");
+        let address = "kaspa:qq2avyvncscg5dtsk8u4uwjhlr3799dhaqj8k9y6q5y9hpwfxjy6u00pep7vg";
         assert_eq!(
-            raw_export_address_url_text(" kaspa:qabc "),
-            "https://explorer.kaspa.org/addresses/kaspa:qabc"
+            raw_export_address_url_text(&format!(" {address} ")),
+            format!("https://explorer.kaspa.org/addresses/{address}")
         );
+        assert_eq!(raw_export_address_url_text("kaspa:qabc"), "");
         assert_eq!(raw_export_address_url_text("KASPA:qabc"), "");
     }
 
     #[test]
-    fn raw_export_url_cleaning_keeps_internal_text_unchanged() {
+    fn raw_export_separates_multiple_mainnet_address_urls_without_injection() {
+        let first = "kaspa:qq2avyvncscg5dtsk8u4uwjhlr3799dhaqj8k9y6q5y9hpwfxjy6u00pep7vg";
+        let second = "kaspa:qrk9decfnl4rayeegp6gd3tc6605zavclkpud5jp78axat5namppwt050d57j";
         assert_eq!(
-            raw_export_address_url_text("kaspa:q1 | kaspa:q2"),
-            "https://explorer.kaspa.org/addresses/kaspa:q1 | kaspa:q2"
+            raw_export_address_url_text(&format!("{first}, {second} | {first}")),
+            format!(
+                "https://explorer.kaspa.org/addresses/{first} | https://explorer.kaspa.org/addresses/{second}"
+            )
+        );
+        assert_eq!(raw_export_address_url_text("kaspa:q1 | kaspa:q2"), "");
+        assert_eq!(raw_export_address_url_text("kaspa:evil/../foo"), "");
+        assert_eq!(raw_export_address_url_text("https://evil.test/addresses/kaspa:qbad"), "");
+        assert_eq!(
+            raw_export_tx_url_text(&format!("{} ", "0123456789abcdef0123456789abcdef".repeat(2))),
+            format!("https://explorer.kaspa.org/txs/{}", "0123456789abcdef0123456789abcdef".repeat(2))
+        );
+    }
+
+    #[test]
+    fn raw_export_decimal_is_locale_independent_and_preserves_fixture_precision() {
+        assert_eq!(raw_export_decimal(100.0, 8), "100");
+        assert_eq!(raw_export_decimal(8705.5223098, 8), "8705.5223098");
+        assert_eq!(raw_export_decimal(-8705.5223098, 8), "-8705.5223098");
+        assert_eq!(raw_export_decimal(229.834, 2), "229.83");
+        assert_eq!(raw_export_decimal(2.646, 2), "2.65");
+        assert_eq!(raw_export_decimal(-0.000000001, 8), "0");
+        assert_eq!(raw_export_decimal(100.0, 0), "100");
+        assert_eq!(raw_export_decimal(f64::NAN, 8), "");
+        assert_eq!(raw_export_decimal(f64::INFINITY, 8), "");
+    }
+
+    #[test]
+    fn raw_export_utc_formatter_preserves_utc_day_at_riyadh_midnight() {
+        assert_eq!(
+            raw_export_utc_iso_datetime("2026-11-07T21:23:00.000Z"),
+            Some("2026-11-07 21:23:00".to_owned())
         );
         assert_eq!(
-            raw_export_tx_url_text("0123456789abcdef0123456789abcdef "),
-            "https://explorer.kaspa.org/txs/0123456789abcdef0123456789abcdef"
+            raw_export_utc_iso_datetime("2026-11-07T23:59:59.999Z"),
+            Some("2026-11-07 23:59:59".to_owned())
         );
+        assert_eq!(raw_export_utc_iso_datetime("not-an-iso-date"), None);
+        assert_eq!(raw_export_utc_iso_datetime("2026-11-08T00:23:00+03:00"), None);
+    }
+
+    #[test]
+    fn raw_export_utc_timestamp_units_and_invalids() {
+        assert_eq!(raw_export_utc_timestamp_millis(1_794_086_580_000.0), Some(1_794_086_580_000.0));
+        assert_eq!(raw_export_utc_timestamp_millis(1_794_086_580.0), Some(1_794_086_580_000.0));
+        assert_eq!(raw_export_utc_timestamp_millis(f64::NAN), None);
+        assert_eq!(raw_export_utc_timestamp_millis(0.0), None);
     }
 
     #[test]

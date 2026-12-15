@@ -3,7 +3,6 @@ use kaspa_gateway_core::KaspaAddress;
 use kaspa_gateway_db::{DatabaseManager, DatabasePaths, TransactionRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,10 +40,10 @@ struct ExportTable {
 
 #[tauri::command]
 pub fn export_data(request: ExportRequest) -> Result<ExportResult, String> {
-    validate_output_path(&request.output_path)?;
-
     let target = normalize_target(&request.target);
     let format = normalize_format(&request.format);
+    let output_path = ensure_extension(PathBuf::from(&request.output_path), &format);
+    crate::export_commands::validate_output_path(&output_path.to_string_lossy())?;
     let limit = request.limit.unwrap_or(10_000).clamp(1, 100_000);
 
     let table = match target.as_str() {
@@ -54,12 +53,6 @@ pub fn export_data(request: ExportRequest) -> Result<ExportResult, String> {
         "settings" => export_settings()?,
         _ => export_summary(limit)?,
     };
-
-    let output_path = ensure_extension(PathBuf::from(&request.output_path), &format);
-
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
 
     match format.as_str() {
         "csv" => write_csv(&output_path, &table)?,
@@ -288,6 +281,14 @@ fn transaction_to_row(record: TransactionRecord) -> Vec<String> {
     ]
 }
 
+fn write_data_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let root = default_user_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("exports");
+    crate::export_secure_write::write_new_data_export(path, &root, bytes)
+        .map_err(crate::export_secure_write::export_error)
+}
+
 fn write_csv(path: &Path, table: &ExportTable) -> Result<(), String> {
     let mut output = String::new();
 
@@ -311,7 +312,7 @@ fn write_csv(path: &Path, table: &ExportTable) -> Result<(), String> {
         output.push('\n');
     }
 
-    fs::write(path, output).map_err(|error| error.to_string())
+    write_data_export(path, output.as_bytes())
 }
 
 fn write_json(path: &Path, table: &ExportTable) -> Result<(), String> {
@@ -339,7 +340,7 @@ fn write_json(path: &Path, table: &ExportTable) -> Result<(), String> {
     });
 
     let output = serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?;
-    fs::write(path, output).map_err(|error| error.to_string())
+    write_data_export(path, output.as_bytes())
 }
 
 fn write_html(path: &Path, table: &ExportTable) -> Result<(), String> {
@@ -384,7 +385,7 @@ caption{font-size:20px;font-weight:bold;margin-bottom:12px}
 
     output.push_str("</tbody></table></body></html>");
 
-    fs::write(path, output).map_err(|error| error.to_string())
+    write_data_export(path, output.as_bytes())
 }
 
 fn write_text(path: &Path, table: &ExportTable) -> Result<(), String> {
@@ -402,7 +403,7 @@ fn write_text(path: &Path, table: &ExportTable) -> Result<(), String> {
         output.push('\n');
     }
 
-    fs::write(path, output).map_err(|error| error.to_string())
+    write_data_export(path, output.as_bytes())
 }
 
 fn write_pdf(path: &Path, table: &ExportTable) -> Result<(), String> {
@@ -422,7 +423,7 @@ fn write_pdf(path: &Path, table: &ExportTable) -> Result<(), String> {
     let stream = build_pdf_content_stream(&lines);
     let pdf = build_minimal_pdf(&stream);
 
-    fs::write(path, pdf).map_err(|error| error.to_string())
+    write_data_export(path, &pdf)
 }
 
 fn build_pdf_content_stream(lines: &[String]) -> String {
@@ -504,6 +505,7 @@ fn ensure_extension(mut path: PathBuf, format: &str) -> PathBuf {
 fn validate_filename(filename: &str) -> Result<(), String> {
     if filename.trim().is_empty()
         || filename.contains('\0')
+        || filename.contains(':')
         || filename.contains('/')
         || filename.contains('\\')
         || filename.contains('"')
@@ -521,37 +523,8 @@ fn validate_filename(filename: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_output_path(path: &str) -> Result<(), String> {
-    if path.trim().is_empty()
-        || path.contains('\0')
-        || path.contains('"')
-        || path.contains('\n')
-        || path.contains('\r')
-        || path.contains("&&")
-        || path.contains("||")
-        || path.contains('|')
-        || path.contains(';')
-    {
-        return Err("Output path contains unsafe characters.".to_string());
-    }
-
-    Ok(())
-}
-
 fn csv_cell(value: &str) -> String {
-    let mut value = value.replace('\0', "");
-    value = value.replace('\r', " ");
-    value = value.replace('\n', " ");
-
-    if value.starts_with('=')
-        || value.starts_with('+')
-        || value.starts_with('-')
-        || value.starts_with('@')
-    {
-        value.insert(0, '\'');
-    }
-
-    format!("\"{}\"", value.replace('"', "\"\""))
+    crate::export_commands::csv_cell(value)
 }
 
 fn html_escape(value: &str) -> String {

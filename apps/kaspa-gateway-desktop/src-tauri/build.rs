@@ -3,6 +3,8 @@ fn main() {
     // explicit Cargo input so generated JS/WASM additions invalidate stale
     // embedded asset maps instead of reusing an executable built before them.
     println!("cargo:rerun-if-changed=../frontend");
+    // QA7 release identity must invalidate a previously compiled executable.
+    println!("cargo:rerun-if-env-changed=KGW_RELEASE_BUILD");
 
     let mut attributes = tauri_build::Attributes::new();
 

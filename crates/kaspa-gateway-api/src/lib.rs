@@ -451,6 +451,9 @@ pub fn build_api_url(base_url: &Url, path: &str) -> Result<Url> {
         ));
     }
 
+    kaspa_gateway_config::validate_public_api_endpoint(path)
+        .map_err(ApiError::InvalidUrl)?;
+
     let normalized = if path.starts_with('/') {
         path.to_string()
     } else {
@@ -518,6 +521,8 @@ fn validate_base_url(url: &Url) -> Result<()> {
         ));
     }
 
+    kaspa_gateway_config::validate_public_api_url(url.as_str())
+        .map_err(ApiError::InvalidConfig)?;
     Ok(())
 }
 
@@ -645,28 +650,16 @@ pub fn sanitize_url_for_logging(url: &str) -> String {
         return "[Failed to sanitize URL]".to_string();
     };
 
-    let sensitive_keys = [
-        "key",
-        "apikey",
-        "api_key",
-        "token",
-        "secret",
-        "auth",
-        "password",
-        "signature",
-        "private",
-        "pin",
-    ];
+    let _ = parsed.set_password(None);
+    let _ = parsed.set_username("");
+    parsed.set_fragment(None);
 
     let query_pairs = parsed
         .query_pairs()
         .map(|(key, value)| {
-            let lower = key.to_ascii_lowercase();
-            let is_sensitive = sensitive_keys
-                .iter()
-                .any(|sensitive| lower.contains(sensitive));
-
-            if is_sensitive {
+            // A credential may be nested inside an otherwise innocent parameter.
+            // Preserve names for troubleshooting, but never log query values.
+            if !value.is_empty() {
                 (key.to_string(), "***REDACTED***".to_string())
             } else {
                 (key.to_string(), value.to_string())
@@ -748,6 +741,24 @@ mod tests {
         let prices = parse_coingecko_prices(&raw).expect("prices");
         assert_eq!(prices.get("usd"), Some(&0.12));
         assert_eq!(prices.get("sar"), Some(&0.45));
+    }
+
+    #[test]
+    fn public_requests_do_not_accept_url_credentials() {
+        let base = Url::parse("https://node.invalid/").unwrap();
+        assert!(build_api_url(&base, "/block?api_key=secret").is_err());
+        assert!(build_api_url(&base, "/block/1?currency=SAR").is_ok());
+        assert!(ApiClientConfig::new("https://user:secret@example.invalid").is_err());
+    }
+
+    #[test]
+    fn log_url_removes_userinfo_fragment_and_nested_parameters() {
+        let text = sanitize_url_for_logging(
+            "https://user:secret@node.invalid/path?next=token%3Dsecret#secret",
+        );
+        assert!(!text.contains("secret"));
+        assert!(!text.contains("user"));
+        assert!(text.contains("node.invalid/path"));
     }
 
     #[test]

@@ -243,7 +243,7 @@ async fn fetch_price_metric() -> LiveMetric {
                 )
             } else {
                 ok_metric_at(
-                    format!("{usd:.4} USD"),
+                    format!("{usd} USD"),
                     &snapshot.source,
                     snapshot.fetched_at_ms,
                 )

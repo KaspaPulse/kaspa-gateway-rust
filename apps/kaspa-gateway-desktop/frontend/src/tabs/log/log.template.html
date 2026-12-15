@@ -13,29 +13,46 @@
         </select>
       </label>
 
-      <input id="logSearch" class="log-search" type="text" placeholder="Search log text..." / data-i18n-placeholder="ui.log.search.log.text">
-<label class="log-font-size-group" for="logFontSize">
+      <label class="log-search-wrap">
+        <input id="logSearch" class="log-search" type="search" placeholder="Search log text..."
+          aria-label="Search log text" data-i18n-placeholder="ui.log.search.log.text" data-i18n-aria-label="ui.log.search.log.text" />
+      </label>
+
+      <label class="log-font-size-group" for="logFontSize">
         <span data-i18n="ui.log.font.size">Font Size:</span>
         <select id="logFontSize" class="log-font-size-select" aria-label="Log font size" data-i18n-aria-label="ui.log.log.font.size">
-          <option value="9" selected>9</option>
           <option value="10">10</option>
           <option value="11">11</option>
           <option value="12">12</option>
           <option value="13">13</option>
-          <option value="14">14</option>
+          <option value="14" selected>14</option>
           <option value="16">16</option>
+          <option value="18">18</option>
+          <option value="20">20</option>
         </select>
       </label>
-
-      <button type="button" id="logClear" class="log-btn" data-i18n="actions.clear.log">Clear Log</button>
-      <button type="button" id="logCopy" class="log-btn" data-i18n="ui.log.copy.log">Copy Log</button><span id="logCopyStatus" class="log-copy-status" role="status" aria-live="polite" hidden></span>
 
       <label class="auto-scroll-label">
         <input id="logAutoScroll" type="checkbox" checked />
         <span data-i18n="logs.auto.scroll">Auto-Scroll</span>
       </label>
+      <div class="log-actions">
+        <button type="button" id="logCopy" class="log-btn" data-i18n="ui.log.copy.log">Copy Log</button>
+        <button type="button" id="logClear" class="log-btn" data-i18n="actions.clear.log">Clear Log</button>
+      </div>
     </div>
 
-    <pre id="logOutput" class="log-output" aria-label="Application log output" data-i18n-aria-label="ui.log.application.log.output"></pre>
+    <div class="log-viewport">
+      <pre id="logOutput" class="log-output" tabindex="0" dir="ltr" aria-label="Application log output" data-i18n-aria-label="ui.log.application.log.output"></pre>
+      <span class="log-empty" data-i18n="common.no.data.to.display">No data to display</span>
+    </div>
+
+    <div class="log-meta">
+      <span id="logCopyStatus" class="log-copy-status" role="status" aria-live="polite" hidden></span>
+      <span data-i18n="logs.log">Log</span>
+      <bdi id="logCount" dir="ltr">0 / 0</bdi>
+      <span aria-hidden="true">&#183;</span>
+      <bdi dir="ltr">UTC</bdi>
+    </div>
   </div>
 </section>

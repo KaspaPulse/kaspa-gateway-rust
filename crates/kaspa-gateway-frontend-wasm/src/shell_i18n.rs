@@ -1,6 +1,7 @@
-use js_sys::{Array, Date, Function, Object, Promise, Reflect};
+use js_sys::{Array, Date, Function, Object, Promise, Reflect, Set};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 use wasm_bindgen_futures::{JsFuture, future_to_promise, spawn_local};
 
@@ -8,19 +9,32 @@ const STORAGE_KEY: &str = "kgw.shell.language.v73";
 const LANGUAGES: [&str; 12] = [
     "en", "ar", "de", "es", "fr", "hi", "id", "ja", "ko", "ru", "tr", "zh-CN",
 ];
-const TEXT_SELECTOR: &str =
-    "button,a,label,span,strong,legend,th,td,option,h1,h2,h3,h4,p,small,div";
+const TRANSLATABLE: &str = concat!(
+    "button,a,label,span,strong,legend,th,td,option,h1,h2,h3,h4,p,small,div,",
+    "[title],[placeholder],[aria-label],[data-i18n],[data-i18n-title],",
+    "[data-i18n-placeholder],[data-i18n-aria-label]"
+);
+const ATTRIBUTES: [(&str, &str); 3] = [
+    ("title", "i18nTitle"),
+    ("placeholder", "i18nPlaceholder"),
+    ("aria-label", "i18nAriaLabel"),
+];
+
+#[derive(Clone)]
+struct PreparedLocale {
+    lang: String,
+    dict: JsValue,
+    reverse: Rc<HashMap<String, String>>,
+}
 
 #[derive(Default)]
 struct RuntimeState {
+    previous: Option<PreparedLocale>,
     observer: Option<JsValue>,
-    pending: bool,
-    applying: bool,
+    pending: Option<DirtyNodes>,
     dict: JsValue,
-    fallback: JsValue,
-    selected: JsValue,
     lang: String,
-    reverse: HashMap<String, String>,
+    reverse: Rc<HashMap<String, String>>,
 }
 
 #[derive(Default)]
@@ -106,9 +120,6 @@ fn storage() -> JsValue {
         property(&window(), "localStorage")
     }
 }
-fn storage_get(key: &str) -> String {
-    text(&call1(&storage(), "getItem", &JsValue::from_str(key)))
-}
 fn storage_set(key: &str, value: &str) {
     let _ = call2(
         &storage(),
@@ -168,12 +179,13 @@ fn flattened(source: &JsValue) -> JsValue {
     out
 }
 fn merge_dicts(fallback: &JsValue, selected: &JsValue) -> JsValue {
+    // Both inputs are already flattened string dictionaries. Avoid copying
+    // every key across the WASM boundary again on a language change.
     let out: JsValue = Object::new().into();
-    for (key, value) in object_entries(fallback) {
-        set(&out, &key, &value);
-    }
-    for (key, value) in object_entries(selected) {
-        set(&out, &key, &value);
+    let object = property(&global(), "Object");
+    let _ = call2(&object, "assign", &out, fallback);
+    if fallback != selected {
+        let _ = call2(&object, "assign", &out, selected);
     }
     out
 }
@@ -265,45 +277,52 @@ fn has_attr(element: &JsValue, name: &str) -> bool {
 fn attr(element: &JsValue, name: &str) -> String {
     text(&call1(element, "getAttribute", &JsValue::from_str(name)))
 }
-fn bind_node(element: &JsValue, reverse: &HashMap<String, String>) {
-    if should_skip(element) || !present(&dataset(element)) {
+// Explicit bindings are authoritative. Inferred keys must follow changing
+// captions (e.g. Start -> Stop) without writing a stale state back to a control.
+fn inferred_key<'a>(
+    source: &str,
+    previous: &str,
+    translated: Option<&str>,
+    reverse: &'a HashMap<String, String>,
+) -> Option<&'a str> {
+    if !previous.is_empty() && translated == Some(source) {
+        return None;
+    }
+    reverse.get(&normalized_text(source)).map(String::as_str)
+}
+
+fn bind_missing(
+    element: &JsValue,
+    data: &JsValue,
+    dict: &JsValue,
+    reverse: &HashMap<String, String>,
+    field: &str,
+    attribute: Option<&str>,
+) {
+    let key = property(data, field).as_string().unwrap_or_default();
+    let marker = format!("kgwAuto{field}");
+    if !key.is_empty() && property(data, &marker).as_string().as_deref() != Some(&key) {
         return;
     }
-    let data = dataset(element);
-    if text(&property(&data, "i18n")).is_empty()
-        && let Some(key) = reverse.get(&normalized_text(&text(&property(element, "textContent"))))
-    {
-        set(&data, "i18n", &JsValue::from_str(key));
-    }
-    for (attribute, dataset_key) in [
-        ("title", "i18nTitle"),
-        ("placeholder", "i18nPlaceholder"),
-        ("aria-label", "i18nAriaLabel"),
-    ] {
-        if has_attr(element, attribute)
-            && text(&property(&data, dataset_key)).is_empty()
-            && let Some(key) = reverse.get(&normalized_text(&attr(element, attribute)))
-        {
-            set(&data, dataset_key, &JsValue::from_str(key));
-        }
-    }
-}
-fn bind_missing(root: &JsValue, fallback: &JsValue, selected: &JsValue) {
-    let scope = if func(root, "querySelectorAll").is_some() {
-        root.clone()
+    let source = if let Some(name) = attribute {
+        attr(element, name)
     } else {
-        document()
+        text(&property(element, "textContent"))
     };
-    let reverse = build_reverse(&[fallback.clone(), selected.clone()], 160);
-    for element in query_all(&scope, TEXT_SELECTOR) {
-        bind_node(&element, &reverse);
+    let translation = property(dict, &key).as_string();
+    if let Some(found) = inferred_key(&source, &key, translation.as_deref(), reverse) {
+        if found != key {
+            set(data, &marker, &JsValue::from_str(found));
+            set(data, field, &JsValue::from_str(found));
+        }
+    } else if !key.is_empty() && translation.as_deref() != Some(source.as_str()) {
+        // A live counter, log or user value must not inherit an earlier caption.
+        let object = Object::from(data.clone());
+        let _ = Reflect::delete_property(&object, &JsValue::from_str(field));
+        let _ = Reflect::delete_property(&object, &JsValue::from_str(&marker));
     }
-    set(
-        &dataset(&property(&document(), "documentElement")),
-        "kgwI18nBoundR99",
-        &JsValue::from_str("ready"),
-    );
 }
+
 fn set_text_safely(element: &JsValue, value: &str) {
     if !present(element) {
         return;
@@ -329,6 +348,14 @@ fn set_text_safely(element: &JsValue, value: &str) {
         }
         if is_select && present(&original_value) && property(&select, "value") != original_value {
             set(&select, "value", &original_value);
+        }
+        return;
+    }
+    // Most translated controls are leaves. Keep the more expensive mixed
+    // child handling for labels that actually contain icons or controls.
+    if !present(&property(element, "firstElementChild")) {
+        if text(&property(element, "textContent")) != value {
+            set(element, "textContent", &JsValue::from_str(value));
         }
         return;
     }
@@ -369,32 +396,94 @@ fn set_text_safely(element: &JsValue, value: &str) {
         if suffix {
             output.push(' ');
         }
-        set(&node, "nodeValue", &JsValue::from_str(&output));
+        if output != old {
+            set(&node, "nodeValue", &JsValue::from_str(&output));
+        }
     }
 }
-fn apply_dictionary(dict: &JsValue, lang: &str) {
-    let root = property(&document(), "documentElement");
-    set(&root, "lang", &JsValue::from_str(lang));
-    set(
-        &root,
-        "dir",
-        &JsValue::from_str(if lang == "ar" { "rtl" } else { "ltr" }),
-    );
-    for element in query_all(&document(), "[data-i18n]") {
-        let key = text(&property(&dataset(&element), "i18n"));
-        let value = property(dict, &key);
-        if let Some(value) = value.as_string() {
+fn apply_element(
+    element: &JsValue,
+    dict: &JsValue,
+    reverse: &HashMap<String, String>,
+    infer: bool,
+) {
+    if should_skip(element) {
+        return;
+    }
+    let data = dataset(element);
+    if !present(&data) {
+        return;
+    }
+    if text(&property(element, "id")) == "settingsAddressLastUpdated"
+        && crate::settings_addresses::reapply_status_locale(dict)
+    {
+        return;
+    }
+    // On a real language switch retain inferred keys from the previous locale.
+    // Only fresh DOM changes can invalidate those keys.
+    if (infer || !has_attr(element, "data-i18n"))
+        && truthy(&call1(
+            element,
+            "matches",
+            &JsValue::from_str(
+                "button,a,label,span,strong,legend,th,td,option,h1,h2,h3,h4,p,small,div",
+            ),
+        ))
+    {
+        bind_missing(element, &data, dict, reverse, "i18n", None);
+    }
+    if let Some(key) = property(&data, "i18n").as_string()
+        && let Some(value) = property(dict, &key).as_string()
+    {
+        set_text_safely(element, &value);
+    }
+    for (attribute, field) in ATTRIBUTES {
+        if has_attr(element, attribute) && (infer || !present(&property(&data, field))) {
+            bind_missing(element, &data, dict, reverse, field, Some(attribute));
+        }
+        if let Some(key) = property(&data, field).as_string()
+            && let Some(value) = property(dict, &key).as_string()
+            && attr(element, attribute) != value
+        {
+            let _ = call2(
+                element,
+                "setAttribute",
+                &JsValue::from_str(attribute),
+                &JsValue::from_str(&value),
+            );
+        }
+    }
+}
+
+// Boot discovers explicit and inferred keys. After that, MutationObserver
+// binds new controls, including those inside hidden panels. A language switch
+// only needs the bound controls; never retain DOM references between passes.
+fn refresh_bindings(dict: &JsValue) {
+    let doc = document();
+    for element in query_all(&doc, "[data-i18n],#settingsAddressLastUpdated") {
+        if should_skip(&element) {
+            continue;
+        }
+        if property(&element, "id").as_string().as_deref() == Some("settingsAddressLastUpdated")
+            && crate::settings_addresses::reapply_status_locale(dict)
+        {
+            continue;
+        }
+        if let Some(key) = property(&dataset(&element), "i18n").as_string()
+            && let Some(value) = property(dict, &key).as_string()
+        {
             set_text_safely(&element, &value);
         }
     }
-    for (selector, data_key, attribute) in [
-        ("[data-i18n-title]", "i18nTitle", "title"),
-        ("[data-i18n-placeholder]", "i18nPlaceholder", "placeholder"),
-        ("[data-i18n-aria-label]", "i18nAriaLabel", "aria-label"),
-    ] {
-        for element in query_all(&document(), selector) {
-            let key = text(&property(&dataset(&element), data_key));
-            if let Some(value) = property(dict, &key).as_string() {
+    for (attribute, field) in ATTRIBUTES {
+        for element in query_all(&doc, &format!("[data-i18n-{attribute}]")) {
+            if should_skip(&element) {
+                continue;
+            }
+            if let Some(key) = property(&dataset(&element), field).as_string()
+                && let Some(value) = property(dict, &key).as_string()
+                && attr(&element, attribute) != value
+            {
                 let _ = call2(
                     &element,
                     "setAttribute",
@@ -404,75 +493,149 @@ fn apply_dictionary(dict: &JsValue, lang: &str) {
             }
         }
     }
+}
+
+fn apply_dictionary(dict: &JsValue, lang: &str, bound_only: bool) {
+    let root = property(&document(), "documentElement");
+    set(&root, "lang", &JsValue::from_str(lang));
+    set(
+        &root,
+        "dir",
+        &JsValue::from_str(if lang == "ar" { "rtl" } else { "ltr" }),
+    );
+    if bound_only {
+        refresh_bindings(dict);
+    } else {
+        let reverse = RUNTIME.with(|state| Rc::clone(&state.borrow().reverse));
+        for element in query_all(&document(), TRANSLATABLE) {
+            apply_element(&element, dict, &reverse, false);
+        }
+    }
+    set(
+        &dataset(&root),
+        "kgwI18nBoundR99",
+        &JsValue::from_str("ready"),
+    );
     set(
         &dataset(&root),
         "kgwLanguageApplied",
         &JsValue::from_str(lang),
     );
 }
-fn mark_dynamic(root: &JsValue) {
-    let reverse = RUNTIME.with(|state| state.borrow().reverse.clone());
-    if reverse.is_empty() {
-        return;
-    }
-    let scope = if func(root, "querySelectorAll").is_some() {
-        root.clone()
-    } else {
-        document()
-    };
-    if crate::js_number(&property(&scope, "nodeType")) == 1.0 {
-        bind_node(&scope, &reverse);
-    }
-    for element in query_all(&scope, TEXT_SELECTOR) {
-        bind_node(&element, &reverse);
-    }
-}
+
 fn set_timeout(callback: JsValue, delay: f64) {
     if let Ok(timeout) = property(&window(), "setTimeout").dyn_into::<Function>() {
         let _ = timeout.call2(&window(), &callback, &JsValue::from_f64(delay));
     }
 }
-fn schedule_reapply(reason: String) {
-    let should_run = RUNTIME.with(|state| {
-        let mut state = state.borrow_mut();
-        if state.pending || state.applying || !present(&state.dict) || state.lang.is_empty() {
-            false
-        } else {
-            state.pending = true;
-            true
+// JS sets deduplicate by DOM identity. A text/attribute mutation dirties
+// exactly one element. Only an inserted element can require a subtree walk.
+struct DirtyNodes {
+    elements: Set,
+    subtrees: Set,
+}
+
+impl DirtyNodes {
+    fn new() -> Self {
+        Self {
+            elements: Set::new(&JsValue::UNDEFINED),
+            subtrees: Set::new(&JsValue::UNDEFINED),
         }
-    });
-    if !should_run {
+    }
+
+    fn record(&self, mutation: &JsValue) {
+        let target = property(mutation, "target");
+        match text(&property(mutation, "type")).as_str() {
+            "attributes" => {
+                self.elements.add(&target);
+            }
+            "characterData" => {
+                self.elements.add(&property(&target, "parentElement"));
+            }
+            "childList" => {
+                for child in Array::from(&property(mutation, "addedNodes")).iter() {
+                    match property(&child, "nodeType").as_f64() {
+                        Some(1.0) => {
+                            self.subtrees.add(&child);
+                        }
+                        Some(3.0) => {
+                            self.elements.add(&target);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply(&self, dict: &JsValue, reverse: &HashMap<String, String>) {
+        for root in Array::from(self.subtrees.as_ref()).iter() {
+            if !truthy(&property(&root, "isConnected")) || should_skip(&root) {
+                continue;
+            }
+            let mut parent = property(&root, "parentElement");
+            while present(&parent) && !self.subtrees.has(&parent) {
+                parent = property(&parent, "parentElement");
+            }
+            if present(&parent) {
+                continue;
+            }
+            self.elements.add(&root);
+            if present(&property(&root, "firstElementChild")) {
+                for element in query_all(&root, TRANSLATABLE) {
+                    self.elements.add(&element);
+                }
+            }
+        }
+        for element in Array::from(self.elements.as_ref()).iter() {
+            if truthy(&property(&element, "isConnected")) {
+                apply_element(&element, dict, reverse, true);
+            }
+        }
+    }
+}
+
+fn schedule_reapply(mutations: &JsValue) {
+    if !Array::is_array(mutations) {
         return;
     }
-    let callback = Closure::once_into_js(move || {
-        let snapshot = RUNTIME.with(|state| {
-            let mut state = state.borrow_mut();
-            state.pending = false;
-            if !present(&state.dict) || state.lang.is_empty() {
-                None
-            } else {
-                state.applying = true;
-                Some((state.dict.clone(), state.lang.clone()))
+    let schedule = RUNTIME.with(|state| {
+        let mut state = state.borrow_mut();
+        let first = state.pending.is_none();
+        let batch = state.pending.get_or_insert_with(DirtyNodes::new);
+        for record in Array::from(mutations).iter() {
+            batch.record(&record);
+        }
+        if batch.elements.size() == 0 && batch.subtrees.size() == 0 {
+            state.pending = None;
+            return false;
+        }
+        first
+    });
+    if schedule {
+        let callback = Closure::once_into_js(|| {
+            let (pending, dict, reverse) = RUNTIME.with(|state| {
+                let mut state = state.borrow_mut();
+                (
+                    state.pending.take(),
+                    state.dict.clone(),
+                    Rc::clone(&state.reverse),
+                )
+            });
+            if let Some(batch) = pending {
+                batch.apply(&dict, &reverse);
+                set(
+                    &dataset(&property(&document(), "documentElement")),
+                    "kgwLastDynamicI18nReapplyR102",
+                    &JsValue::from_str("mutation"),
+                );
             }
         });
-        let Some((dict, lang)) = snapshot else {
-            return;
-        };
-        mark_dynamic(&document());
-        apply_dictionary(&dict, &lang);
-        set(
-            &dataset(&property(&document(), "documentElement")),
-            "kgwLastDynamicI18nReapplyR102",
-            &JsValue::from_str(&reason),
-        );
-        let clear = Closure::once_into_js(|| {
-            RUNTIME.with(|state| state.borrow_mut().applying = false);
-        });
-        set_timeout(clear, 0.0);
-    });
-    set_timeout(callback, 32.0);
+        set_timeout(callback, 32.0);
+    }
 }
+
 fn install_observer() {
     let already = RUNTIME.with(|state| state.borrow().observer.is_some());
     if already {
@@ -482,29 +645,7 @@ fn install_observer() {
         return;
     };
     let callback = Closure::wrap(Box::new(move |mutations: JsValue, _observer: JsValue| {
-        let applying = RUNTIME.with(|state| state.borrow().applying);
-        if applying || !Array::is_array(&mutations) {
-            return;
-        }
-        for mutation in Array::from(&mutations).iter() {
-            let kind = text(&property(&mutation, "type"));
-            if kind == "childList" {
-                let added = property(&mutation, "addedNodes");
-                if crate::js_number(&property(&added, "length")) > 0.0 {
-                    schedule_reapply("child-list".to_owned());
-                    return;
-                }
-            } else if kind == "attributes" {
-                let name = text(&property(&mutation, "attributeName"));
-                if matches!(name.as_str(), "title" | "placeholder" | "aria-label") {
-                    schedule_reapply("attribute-change".to_owned());
-                    return;
-                }
-            } else if kind == "characterData" {
-                schedule_reapply("text-change".to_owned());
-                return;
-            }
-        }
+        schedule_reapply(&mutations);
     }) as Box<dyn FnMut(JsValue, JsValue)>);
     let args = Array::new();
     args.push(callback.as_ref().unchecked_ref());
@@ -517,17 +658,32 @@ fn install_observer() {
     set(options.as_ref(), "subtree", &JsValue::TRUE);
     set(options.as_ref(), "attributes", &JsValue::TRUE);
     let filters = Array::new();
-    for name in ["title", "placeholder", "aria-label"] {
+    for name in [
+        "title",
+        "placeholder",
+        "aria-label",
+        "data-i18n",
+        "data-i18n-title",
+        "data-i18n-placeholder",
+        "data-i18n-aria-label",
+    ] {
         filters.push(&JsValue::from_str(name));
     }
     set(options.as_ref(), "attributeFilter", filters.as_ref());
     set(options.as_ref(), "characterData", &JsValue::TRUE);
-    let _ = call2(
-        &observer,
-        "observe",
-        &property(&document(), "documentElement"),
-        options.as_ref(),
-    );
+    let Some(observe) = func(&observer, "observe") else {
+        return;
+    };
+    if observe
+        .call2(
+            &observer,
+            &property(&document(), "documentElement"),
+            options.as_ref(),
+        )
+        .is_err()
+    {
+        return;
+    }
     RUNTIME.with(|state| state.borrow_mut().observer = Some(observer));
     set(
         &dataset(&property(&document(), "documentElement")),
@@ -535,20 +691,90 @@ fn install_observer() {
         &JsValue::from_str("installed"),
     );
 }
-fn update_runtime(dict: JsValue, lang: String, fallback: JsValue, selected: JsValue) {
-    let reverse = build_reverse(&[fallback.clone(), selected.clone()], 180);
+fn prepare_locale(lang: String, fallback: JsValue, selected: JsValue) -> PreparedLocale {
+    if let Some(previous) = RUNTIME.with(|state| {
+        let state = state.borrow();
+        state
+            .previous
+            .as_ref()
+            .filter(|cached| cached.lang == lang)
+            .cloned()
+    }) {
+        return previous;
+    }
+    let dict = merge_dicts(&fallback, &selected);
+    let mut reverse = if fallback == selected {
+        build_reverse(&[fallback], 180)
+    } else {
+        build_reverse(&[fallback, selected], 180)
+    };
+    // Prefer the same explicit aliases as the original action/validation
+    // binders, including their first-match precedence for duplicate sources.
+    for &(source, key) in ACTION_PAIRS
+        .iter()
+        .chain(VALIDATION_PAIRS)
+        .chain(BRIDGE_PAIRS)
+        .rev()
+    {
+        if property(&dict, key).as_string().is_some() {
+            reverse.insert(source.to_owned(), key.to_owned());
+        }
+    }
+    PreparedLocale {
+        lang,
+        dict,
+        reverse: Rc::new(reverse),
+    }
+}
+
+// Resolve edits queued in the observer under their original language. A
+// just-changed Start -> Stop or a live value must not inherit a stale key.
+fn finish_pending_bindings(lang: &str) -> bool {
+    let active = RUNTIME.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.lang == lang || state.lang.is_empty() {
+            return None;
+        }
+        let observer = state.observer.clone()?;
+        Some((
+            observer,
+            state.pending.take(),
+            state.dict.clone(),
+            Rc::clone(&state.reverse),
+        ))
+    });
+    let Some((observer, pending, dict, reverse)) = active else {
+        return false;
+    };
+    let batch = pending.unwrap_or_else(DirtyNodes::new);
+    let records = call0(&observer, "takeRecords");
+    if !Array::is_array(&records) {
+        return false;
+    }
+    for record in Array::from(&records).iter() {
+        batch.record(&record);
+    }
+    batch.apply(&dict, &reverse);
+    true
+}
+
+fn update_runtime(locale: PreparedLocale) {
     RUNTIME.with(|state| {
         let mut state = state.borrow_mut();
-        state.dict = dict;
-        state.lang = lang;
-        state.fallback = fallback;
-        state.selected = selected;
-        state.reverse = reverse;
+        if !state.lang.is_empty() && state.lang != locale.lang {
+            // Cache one previous locale, not a growing set of reverse maps.
+            state.previous = Some(PreparedLocale {
+                dict: state.dict.clone(),
+                lang: state.lang.clone(),
+                reverse: Rc::clone(&state.reverse),
+            });
+        }
+        state.dict = locale.dict;
+        state.lang = locale.lang;
+        state.reverse = locale.reverse;
     });
-    install_observer();
-    mark_dynamic(&document());
 }
-fn translate(key: &str, fallback: &str) -> String {
+pub(crate) fn translate(key: &str, fallback: &str) -> String {
     let dict = property(&window(), "__kgwI18nDictR107");
     let value = property(&dict, key);
     if let Some(value) = value.as_string()
@@ -565,11 +791,7 @@ fn translate(key: &str, fallback: &str) -> String {
 fn current_language() -> String {
     let select = by_id("shellLanguageSelect");
     let selected = text(&property(&select, "value"));
-    if !selected.is_empty() {
-        normalize_language(&selected)
-    } else {
-        normalize_language(&storage_get(STORAGE_KEY))
-    }
+    normalize_language(&crate::shell_display::preferred_language(&selected))
 }
 fn dispatch_language_applied(lang: &str, reason: &str) {
     let Ok(ctor) = property(&global(), "CustomEvent").dyn_into::<Function>() else {
@@ -587,25 +809,51 @@ fn dispatch_language_applied(lang: &str, reason: &str) {
         let _ = call1(&window(), "dispatchEvent", &event);
     }
 }
+fn can_reuse_language(active: &str, requested: &str, observing: bool, dispatch: bool) -> bool {
+    observing && !dispatch && !active.is_empty() && active == requested
+}
+
 async fn set_language_internal(lang: String, reason: String, dispatch: bool) -> String {
     let normalized = normalize_language(&lang);
+    // A deferred boot/reapply must not replace a later explicit choice.
+    if normalized != current_language() {
+        return current_language();
+    }
+    // Late mounts and binding changes are already delivered to the observer.
+    // A manual refresh or an observer-less webview still performs a full pass.
+    if RUNTIME.with(|state| {
+        let state = state.borrow();
+        can_reuse_language(&state.lang, &normalized, state.observer.is_some(), dispatch)
+    }) {
+        set(
+            &dataset(&property(&document(), "documentElement")),
+            "kgwLanguageSilentReapplyReason",
+            &JsValue::from_str(&reason),
+        );
+        return normalized;
+    }
     let selected = load_language(&normalized).await;
     let fallback = if normalized == "en" {
         selected.clone()
     } else {
         load_language("en").await
     };
-    bind_missing(&document(), &fallback, &selected);
-    let dict = merge_dicts(&fallback, &selected);
+    if normalized != current_language() {
+        return current_language();
+    }
+    let bound_only = finish_pending_bindings(&normalized);
+    let locale = prepare_locale(normalized.clone(), fallback, selected);
+    let dict = locale.dict.clone();
     set(&window(), "__kgwI18nDictR107", &dict);
     set(
         &window(),
         "__kgwI18nLangR107",
         &JsValue::from_str(&normalized),
     );
-    update_runtime(dict.clone(), normalized.clone(), fallback, selected);
+    update_runtime(locale);
     storage_set(STORAGE_KEY, &normalized);
-    apply_dictionary(&dict, &normalized);
+    apply_dictionary(&dict, &normalized, bound_only);
+    install_observer();
     let select = by_id("shellLanguageSelect");
     if present(&select) && text(&property(&select, "value")) != normalized {
         set(&select, "value", &JsValue::from_str(&normalized));
@@ -629,7 +877,8 @@ fn install_select_listener() {
     set(&dataset(&select), "kgwI18nR73", &JsValue::from_str("1"));
     let select_for_change = select.clone();
     let callback = Closure::wrap(Box::new(move |_event: JsValue| {
-        let lang = text(&property(&select_for_change, "value"));
+        let requested = text(&property(&select_for_change, "value"));
+        let lang = crate::shell_display::remember_language(&requested);
         spawn_local(async move {
             let _ = set_language_internal(lang, "dropdown".to_owned(), true).await;
         });
@@ -658,7 +907,7 @@ fn publish_translation_api() {
     translate_fn.forget();
 
     let set_language = Closure::wrap(Box::new(move |lang: JsValue, reason: JsValue| -> JsValue {
-        let lang = text(&lang);
+        let lang = crate::shell_display::remember_language(&text(&lang));
         let reason = {
             let value = text(&reason);
             if value.is_empty() {
@@ -740,38 +989,8 @@ fn install_runtime_events() {
     );
     display.forget();
 
-    let tab_opened = Closure::wrap(Box::new(move |_event: JsValue| {
-        let callback = Closure::once_into_js(|| {
-            let lang = current_language();
-            spawn_local(async move {
-                let _ = set_language_internal(lang, "tab-opened".to_owned(), true).await;
-            });
-        });
-        set_timeout(callback, 0.0);
-    }) as Box<dyn FnMut(JsValue)>);
-    let _ = call2(
-        &window(),
-        "addEventListener",
-        &JsValue::from_str("kgw:tab-opened"),
-        tab_opened.as_ref().unchecked_ref(),
-    );
-    tab_opened.forget();
-
-    let click = Closure::wrap(Box::new(move |event: JsValue| {
-        let target = property(&event, "target");
-        if !present(&call1(&target, "closest", &JsValue::from_str("[data-tab]"))) {
-            return;
-        }
-        let callback = Closure::once_into_js(|| {
-            let lang = current_language();
-            spawn_local(async move {
-                let _ = set_language_internal(lang, "tab-click".to_owned(), true).await;
-            });
-        });
-        set_timeout(callback, 50.0);
-    }) as Box<dyn FnMut(JsValue)>);
-    let _ = call3_event(&document(), "click", click.as_ref().unchecked_ref(), true);
-    click.forget();
+    // shell_runtime requests one silent refresh after a mount. Mutations cover
+    // later rendering, including fragments inserted by a programmatic tab open.
 }
 fn call3_event(target: &JsValue, event: &str, callback: &JsValue, capture: bool) -> JsValue {
     func(target, "addEventListener")
@@ -842,23 +1061,27 @@ fn protect_shell_selects() {
     );
 }
 
+fn protect_control(control: &JsValue) {
+    if present(&closest(control, "#kaspa-node,#kaspa-bridge")) {
+        return;
+    }
+    style_set(control, "pointerEvents", "auto");
+    let id = text(&property(control, "id"));
+    if matches!(id.as_str(), "shellLanguageSelect" | "shellCurrencySelect") {
+        set(control, "disabled", &JsValue::FALSE);
+        remove_attr(control, "disabled");
+        style_set(control, "position", "relative");
+        style_set(control, "zIndex", "2147483647");
+        style_set(control, "direction", "ltr");
+        style_set(control, "unicodeBidi", "isolate");
+        style_set(control, "textAlign", "left");
+    }
+    remove_parent_i18n_ownership(control);
+}
+
 fn protect_interactive_controls() {
     for control in query_all(&document(), "select,input,textarea,button") {
-        if present(&closest(&control, "#kaspa-node,#kaspa-bridge")) {
-            continue;
-        }
-        style_set(&control, "pointerEvents", "auto");
-        let id = text(&property(&control, "id"));
-        if matches!(id.as_str(), "shellLanguageSelect" | "shellCurrencySelect") {
-            set(&control, "disabled", &JsValue::FALSE);
-            remove_attr(&control, "disabled");
-            style_set(&control, "position", "relative");
-            style_set(&control, "zIndex", "2147483647");
-            style_set(&control, "direction", "ltr");
-            style_set(&control, "unicodeBidi", "isolate");
-            style_set(&control, "textAlign", "left");
-        }
-        remove_parent_i18n_ownership(&control);
+        protect_control(&control);
     }
     set(
         &dataset(&property(&document(), "documentElement")),
@@ -879,76 +1102,89 @@ fn bind_exact_pairs(
     include_placeholder: bool,
 ) {
     for element in query_all(scope, selector) {
-        if !present(&dataset(&element)) {
+        let data = dataset(&element);
+        if !present(&data) || should_skip(&element) {
             continue;
         }
-        let body = normalized_text(&text(&property(&element, "textContent")));
-        for (source, key) in pairs {
-            let data = dataset(&element);
-            if text(&property(&data, "i18n")).is_empty() && body == *source {
-                set(&data, "i18n", &JsValue::from_str(key));
-            }
-            if has_attr(&element, "title")
-                && text(&property(&data, "i18nTitle")).is_empty()
-                && normalized_text(&attr(&element, "title")) == *source
+        for (attr_name, field) in [
+            (None, "i18n"),
+            (Some("title"), "i18nTitle"),
+            (Some("placeholder"), "i18nPlaceholder"),
+        ] {
+            if present(&property(&data, field))
+                || (!include_placeholder && field == "i18nPlaceholder")
             {
-                set(&data, "i18nTitle", &JsValue::from_str(key));
+                continue;
             }
-            if include_placeholder
-                && has_attr(&element, "placeholder")
-                && text(&property(&data, "i18nPlaceholder")).is_empty()
-                && normalized_text(&attr(&element, "placeholder")) == *source
-            {
-                set(&data, "i18nPlaceholder", &JsValue::from_str(key));
+            let body = if let Some(name) = attr_name {
+                if !has_attr(&element, name) {
+                    continue;
+                }
+                normalized_text(&attr(&element, name))
+            } else {
+                normalized_text(&text(&property(&element, "textContent")))
+            };
+            if let Some((_, key)) = pairs.iter().find(|(source, _)| *source == body) {
+                set(&data, field, &JsValue::from_str(key));
             }
         }
     }
 }
 
+const ACTION_PAIRS: &[(&str, &str)] = &[
+    ("Add", "actions.add"),
+    ("Backup", "actions.backup"),
+    ("Cancel", "actions.cancel"),
+    ("Clear Caches", "actions.clear.caches"),
+    ("Clear caches", "actions.clear.caches"),
+    ("Copy", "actions.copy"),
+    ("Delete", "actions.delete"),
+    ("Fetch", "actions.fetch"),
+    ("Filter", "actions.filter"),
+    ("Refresh", "actions.refresh"),
+    ("Reset", "actions.reset"),
+    ("Restore", "actions.restore"),
+    ("Save As", "actions.save.as"),
+    ("Save as", "actions.save.as"),
+    ("Search", "actions.search"),
+    ("Update", "actions.update"),
+];
+
 fn apply_action_bindings() {
-    const PAIRS: &[(&str, &str)] = &[
-        ("Add", "actions.add"),
-        ("Backup", "actions.backup"),
-        ("Cancel", "actions.cancel"),
-        ("Clear Caches", "actions.clear.caches"),
-        ("Clear caches", "actions.clear.caches"),
-        ("Copy", "actions.copy"),
-        ("Delete", "actions.delete"),
-        ("Fetch", "actions.fetch"),
-        ("Filter", "actions.filter"),
-        ("Refresh", "actions.refresh"),
-        ("Reset", "actions.reset"),
-        ("Restore", "actions.restore"),
-        ("Save As", "actions.save.as"),
-        ("Save as", "actions.save.as"),
-        ("Search", "actions.search"),
-        ("Update", "actions.update"),
-    ];
-    bind_exact_pairs(&document(), "button,a,label,span,option", PAIRS, false);
-    schedule_reapply("binding-refresh".to_owned());
+    bind_exact_pairs(
+        &document(),
+        "button,a,label,span,option",
+        ACTION_PAIRS,
+        false,
+    );
 }
 
+const VALIDATION_PAIRS: &[(&str, &str)] = &[
+    (
+        "Missing advanced libraries (networkx, scikit-learn).",
+        "validation.missing.advanced.libraries.networkx.scikit.learn",
+    ),
+    (
+        "Please select at least one currency.",
+        "validation.please.select.at.least.one.currency",
+    ),
+    (
+        "Please select at least one language.",
+        "validation.please.select.at.least.one.language",
+    ),
+    (
+        "User aborted update due to missing hash file.",
+        "validation.user.aborted.update.due.to.missing.hash.file",
+    ),
+];
+
 fn apply_validation_bindings() {
-    const PAIRS: &[(&str, &str)] = &[
-        (
-            "Missing advanced libraries (networkx, scikit-learn).",
-            "validation.missing.advanced.libraries.networkx.scikit.learn",
-        ),
-        (
-            "Please select at least one currency.",
-            "validation.please.select.at.least.one.currency",
-        ),
-        (
-            "Please select at least one language.",
-            "validation.please.select.at.least.one.language",
-        ),
-        (
-            "User aborted update due to missing hash file.",
-            "validation.user.aborted.update.due.to.missing.hash.file",
-        ),
-    ];
-    bind_exact_pairs(&document(), "label,span,p,small,option,button", PAIRS, true);
-    schedule_reapply("r90-validation-binding".to_owned());
+    bind_exact_pairs(
+        &document(),
+        "label,span,p,small,option,button",
+        VALIDATION_PAIRS,
+        true,
+    );
 }
 
 fn bridge_scope() -> JsValue {
@@ -964,36 +1200,36 @@ fn bridge_scope() -> JsValue {
     document()
 }
 
+const BRIDGE_PAIRS: &[(&str, &str)] = &[
+    ("Bridge 1", "bridge.bridge.1"),
+    ("Bridge 2", "bridge.bridge.2"),
+    (
+        "Bridge files are already up to date.",
+        "bridge.bridge.files.are.already.up.to.date",
+    ),
+    (
+        "Bridge is already running.",
+        "bridge.bridge.is.already.running",
+    ),
+    ("Bridge is not running.", "bridge.bridge.is.not.running"),
+    ("Bridge update complete.", "bridge.bridge.update.complete"),
+    ("Enable Bridge 2", "bridge.enable.bridge.2"),
+    ("Kaspa Bridge", "bridge.kaspa.bridge"),
+    ("Kaspa Bridge", "bridge.tabs.kaspabridge"),
+    (
+        "Please stop Bridge 2 before disabling it.",
+        "bridge.please.stop.bridge.2.before.disabling.it",
+    ),
+    ("tabs.kaspaBridge", "bridge.tabs.kaspabridge"),
+];
+
 fn apply_bridge_bindings() {
-    const PAIRS: &[(&str, &str)] = &[
-        ("Bridge 1", "bridge.bridge.1"),
-        ("Bridge 2", "bridge.bridge.2"),
-        (
-            "Bridge files are already up to date.",
-            "bridge.bridge.files.are.already.up.to.date",
-        ),
-        (
-            "Bridge is already running.",
-            "bridge.bridge.is.already.running",
-        ),
-        ("Bridge is not running.", "bridge.bridge.is.not.running"),
-        ("Bridge update complete.", "bridge.bridge.update.complete"),
-        ("Enable Bridge 2", "bridge.enable.bridge.2"),
-        ("Kaspa Bridge", "bridge.kaspa.bridge"),
-        ("Kaspa Bridge", "bridge.tabs.kaspabridge"),
-        (
-            "Please stop Bridge 2 before disabling it.",
-            "bridge.please.stop.bridge.2.before.disabling.it",
-        ),
-        ("tabs.kaspaBridge", "bridge.tabs.kaspabridge"),
-    ];
     bind_exact_pairs(
         &bridge_scope(),
         "label,span,p,small,option,button,h1,h2,h3,h4",
-        PAIRS,
+        BRIDGE_PAIRS,
         true,
     );
-    schedule_reapply("r92-bridge-binding".to_owned());
 }
 
 fn schedule_owner_action(delay: f64, action: fn()) {
@@ -1143,12 +1379,7 @@ fn publish_aux_compatibility_api() {
 fn install_aux_owner_events() {
     let language = Closure::wrap(Box::new(move |_event: JsValue| {
         warn_repeated_language_apply();
-        for delay in [0.0, 120.0, 500.0] {
-            schedule_owner_action(delay, protect_interactive_controls);
-        }
-        schedule_owner_action(0.0, apply_action_bindings);
-        schedule_owner_action(0.0, apply_validation_bindings);
-        schedule_owner_action(0.0, apply_bridge_bindings);
+        protect_shell_selects();
     }) as Box<dyn FnMut(JsValue)>);
     let _ = call2(
         &window(),
@@ -1159,8 +1390,7 @@ fn install_aux_owner_events() {
     language.forget();
 
     let display = Closure::wrap(Box::new(move |_event: JsValue| {
-        schedule_owner_action(0.0, protect_interactive_controls);
-        schedule_owner_action(120.0, protect_interactive_controls);
+        schedule_owner_action(0.0, protect_shell_selects);
     }) as Box<dyn FnMut(JsValue)>);
     let _ = call2(
         &window(),
@@ -1172,12 +1402,9 @@ fn install_aux_owner_events() {
 
     let pointer = Closure::wrap(Box::new(move |event: JsValue| {
         let target = property(&event, "target");
-        if present(&closest(
-            &target,
-            "#shellLanguageSelect,#shellCurrencySelect,select,input,textarea,button",
-        )) {
-            protect_interactive_controls();
-            protect_shell_selects();
+        let control = closest(&target, "select,input,textarea,button");
+        if present(&control) {
+            protect_control(&control);
         }
     }) as Box<dyn FnMut(JsValue)>);
     let _ = call3_event(
@@ -1194,39 +1421,15 @@ fn install_aux_owner_events() {
         if id == "shellLanguageSelect" {
             AUX_OWNER_STATE.with(|state| state.borrow_mut().last_language_applied_at = Date::now());
         }
-        schedule_owner_action(0.0, protect_interactive_controls);
-        schedule_owner_action(120.0, protect_interactive_controls);
+        if matches!(id.as_str(), "shellLanguageSelect" | "shellCurrencySelect") {
+            schedule_owner_action(0.0, protect_shell_selects);
+        }
     }) as Box<dyn FnMut(JsValue)>);
     let _ = call3_event(&document(), "change", change.as_ref().unchecked_ref(), true);
     change.forget();
-
-    let click = Closure::wrap(Box::new(move |event: JsValue| {
-        let target = property(&event, "target");
-        if present(&closest(&target, "[data-tab]")) {
-            for delay in [80.0, 350.0, 900.0] {
-                schedule_owner_action(delay, apply_action_bindings);
-            }
-            for delay in [80.0, 350.0] {
-                schedule_owner_action(delay, apply_validation_bindings);
-            }
-        }
-        if present(&closest(
-            &target,
-            "[data-tab='kaspa-bridge'],[data-tab='bridge'],[data-tab-panel='kaspa-bridge']",
-        )) {
-            schedule_owner_action(80.0, apply_bridge_bindings);
-            schedule_owner_action(350.0, apply_bridge_bindings);
-        }
-        schedule_owner_action(0.0, protect_interactive_controls);
-    }) as Box<dyn FnMut(JsValue)>);
-    let _ = call3_event(&document(), "click", click.as_ref().unchecked_ref(), true);
-    click.forget();
 }
 
 fn boot_aux_owners() {
-    apply_action_bindings();
-    apply_validation_bindings();
-    apply_bridge_bindings();
     protect_interactive_controls();
     protect_shell_selects();
 }
@@ -1291,6 +1494,40 @@ pub fn install() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silent_mount_reuses_only_a_live_matching_locale() {
+        assert!(can_reuse_language("ar", "ar", true, false));
+        assert!(can_reuse_language("en", "en", true, false));
+        assert!(!can_reuse_language("ar", "en", true, false));
+        assert!(!can_reuse_language("", "", true, false));
+        assert!(!can_reuse_language("en", "en", false, false));
+        assert!(!can_reuse_language("ar", "ar", true, true));
+    }
+
+    #[test]
+    fn dynamic_labels_rebind_without_replacing_live_values() {
+        let start = "\u{062a}\u{0634}\u{063a}\u{064a}\u{0644}";
+        let stop = "\u{0625}\u{064a}\u{0642}\u{0627}\u{0641}";
+        let reverse = HashMap::from([
+            ("Start".to_owned(), "start".to_owned()),
+            ("Stop".to_owned(), "stop".to_owned()),
+            (stop.to_owned(), "stop".to_owned()),
+        ]);
+        assert_eq!(inferred_key(start, "start", Some(start), &reverse), None);
+        assert_eq!(
+            inferred_key(" Stop ", "start", Some(start), &reverse),
+            Some("stop")
+        );
+        assert_eq!(
+            inferred_key(stop, "start", Some("Start"), &reverse),
+            Some("stop")
+        );
+        assert_eq!(
+            inferred_key("32 MH/s", "start", Some(start), &reverse),
+            None
+        );
+    }
 
     #[test]
     fn supported_language_contract_is_stable() {

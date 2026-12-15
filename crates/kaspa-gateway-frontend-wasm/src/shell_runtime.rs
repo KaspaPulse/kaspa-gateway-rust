@@ -337,6 +337,9 @@ fn should_bypass_display_filter(tab: &str, options: &JsValue) -> bool {
     !saved.is_empty() && saved == requested && !truthy(&property(options, "persist"))
 }
 fn trace_tab(tab: &str, phase: &str, details: &JsValue) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let Some(f) = tauri_invoke() else {
         return;
     };
@@ -370,9 +373,10 @@ fn trace_tab(tab: &str, phase: &str, details: &JsValue) {
         args.as_ref(),
     ) {
         let promise = Promise::resolve(&result);
-        let ignore = Closure::wrap(Box::new(move |_e: JsValue| {}) as Box<dyn FnMut(JsValue)>);
-        let _ = promise.catch(&ignore);
-        ignore.forget();
+        // Consume both outcomes without leaking a one-off catch closure per tab.
+        spawn_local(async move {
+            let _ = JsFuture::from(promise).await;
+        });
     }
 }
 fn strict_style(node: &JsValue, name: &str, value: &str) {
@@ -507,6 +511,7 @@ fn normalize_panels(selected: &str) {
 fn activate(tab_id_value: &str) -> Result<String, JsValue> {
     let selected = tab_id(&tab_by_id(tab_id_value)?);
     normalize_panels(&selected);
+    super::log_tab::sync_log_poll();
     for tab in tabs() {
         let id = tab_id(&tab);
         let active = id == selected;
@@ -760,6 +765,20 @@ async fn open_tab_internal(tab_id_value: String, options: JsValue) -> Result<boo
     };
     close_calendar("open-tab-before-init");
     let tab = tab_by_id(&resolved)?;
+    // QA8: an explicit click must not leave the old Settings panel visible while
+    // a lazily imported Node/Bridge module initializes. Mount and select first;
+    // background/boot restores keep their generation guard and prior behavior.
+    if let Some(generation) = explicit {
+        if !generation_current(generation) {
+            return Ok(false);
+        }
+        ensure_css(&tab);
+        mount_tab(&tab)?;
+        if !generation_current(generation) {
+            return Ok(false);
+        }
+        activate(&tab_id(&tab))?;
+    }
     init_tab(&tab).await?;
     if boot_restore_generation.is_some_and(|g| !restore_token_current(g)) {
         return Ok(false);
@@ -1113,7 +1132,7 @@ mod tests {
         assert_eq!(g.record("settings"), 1);
         assert!(!g.restore_token_current(0));
         assert!(g.current(1));
-        assert_eq!(g.record("analysis"), 2);
+        assert_eq!(g.record("top-addresses"), 2);
         assert!(!g.current(1));
         assert!(g.current(2));
     }

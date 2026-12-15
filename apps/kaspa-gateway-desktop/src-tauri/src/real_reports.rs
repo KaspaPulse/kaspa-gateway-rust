@@ -2,7 +2,6 @@ use kaspa_gateway_config::default_user_data_dir;
 use kaspa_gateway_core::KaspaAddress;
 use kaspa_gateway_db::{DatabaseManager, DatabasePaths, TransactionRecord};
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,8 +54,8 @@ pub fn default_real_report_path(filename: String) -> Result<String, String> {
 
 #[tauri::command]
 pub fn export_real_report(request: RealReportRequest) -> Result<RealReportResult, String> {
-    validate_output_path(&request.output_path)?;
-
+    let output_path = ensure_extension(PathBuf::from(&request.output_path), &request.format);
+    crate::export_commands::validate_output_path(&output_path.to_string_lossy())?;
     let limit = request.limit.clamp(1, 50_000);
 
     let table = match request.target {
@@ -66,12 +65,6 @@ pub fn export_real_report(request: RealReportRequest) -> Result<RealReportResult
         }
         RealReportTarget::FullSummary => full_summary_report(limit)?,
     };
-
-    let output_path = ensure_extension(PathBuf::from(&request.output_path), &request.format);
-
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
 
     match request.format {
         RealReportFormat::Csv => write_csv(&output_path, &table)?,
@@ -313,7 +306,7 @@ fn write_csv(path: &Path, table: &ReportTable) -> Result<(), String> {
         output.push('\n');
     }
 
-    fs::write(path, output).map_err(|error| error.to_string())
+    crate::export_commands::secure_export_write(path, output.as_bytes())
 }
 
 fn write_html(path: &Path, table: &ReportTable) -> Result<(), String> {
@@ -358,7 +351,7 @@ caption{font-size:20px;font-weight:bold;margin-bottom:12px}
 
     output.push_str("</tbody></table></body></html>");
 
-    fs::write(path, output).map_err(|error| error.to_string())
+    crate::export_commands::secure_export_write(path, output.as_bytes())
 }
 
 fn write_pdf(path: &Path, table: &ReportTable) -> Result<(), String> {
@@ -366,7 +359,7 @@ fn write_pdf(path: &Path, table: &ReportTable) -> Result<(), String> {
     let content_stream = build_pdf_content_stream(&text_lines);
 
     let pdf = build_minimal_pdf(&content_stream);
-    fs::write(path, pdf).map_err(|error| error.to_string())
+    crate::export_commands::secure_export_write(path, &pdf)
 }
 
 fn pdf_text_lines(table: &ReportTable) -> Vec<String> {
@@ -465,6 +458,7 @@ fn ensure_extension(mut path: PathBuf, format: &RealReportFormat) -> PathBuf {
 fn validate_filename(filename: &str) -> Result<(), String> {
     if filename.trim().is_empty()
         || filename.contains('\0')
+        || filename.contains(':')
         || filename.contains('/')
         || filename.contains('\\')
         || filename.contains('"')
@@ -482,37 +476,8 @@ fn validate_filename(filename: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_output_path(path: &str) -> Result<(), String> {
-    if path.trim().is_empty()
-        || path.contains('\0')
-        || path.contains('"')
-        || path.contains('\n')
-        || path.contains('\r')
-        || path.contains("&&")
-        || path.contains("||")
-        || path.contains('|')
-        || path.contains(';')
-    {
-        return Err("Output path contains unsafe characters.".to_string());
-    }
-
-    Ok(())
-}
-
 fn csv_cell(value: &str) -> String {
-    let mut value = value.replace('\0', "");
-    value = value.replace('\r', " ");
-    value = value.replace('\n', " ");
-
-    if value.starts_with('=')
-        || value.starts_with('+')
-        || value.starts_with('-')
-        || value.starts_with('@')
-    {
-        value.insert(0, '\'');
-    }
-
-    format!("\"{}\"", value.replace('"', "\"\""))
+    crate::export_commands::csv_cell(value)
 }
 
 fn html_escape(value: &str) -> String {

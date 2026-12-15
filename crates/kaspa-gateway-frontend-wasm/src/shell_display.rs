@@ -5,6 +5,8 @@ use wasm_bindgen_futures::spawn_local;
 
 const STORAGE_KEY: &str = "kgw.shell.display.preferences.v71";
 const CANONICAL_SETTINGS_KEY: &str = "kgw-settings-python-exact-state";
+const LANGUAGE_SELECTION_KEY: &str = "kgw.shell.language.v73";
+const CURRENCY_SELECTION_KEY: &str = "kgw.shell.currency.v1";
 const DISPLAY_OWNER_MARKER: &str = "KGW_SHELL_DISPLAY_AND_ACTIVE_TAB_OWNER_R59C";
 
 const LANGUAGES: [(&str, &str); 12] = [
@@ -40,11 +42,10 @@ const CURRENCIES: [(&str, &str); 17] = [
     ("BRL", "BRL"),
     ("HKD", "HKD"),
 ];
-const TAB_OPTIONS: [(&str, &str); 6] = [
+const TAB_OPTIONS: [(&str, &str); 5] = [
     ("explorer", "Explorer"),
     ("kaspa-node", "Kaspa Node"),
     ("kaspa-bridge", "Kaspa Bridge"),
-    ("analysis", "Analysis"),
     ("top-addresses", "Top Addresses"),
     ("log", "Log"),
 ];
@@ -325,6 +326,84 @@ fn dispatch_change(select: &JsValue) {
         let _ = call1(select, "dispatchEvent", &event);
     }
 }
+// Persist the selection independently of the allowlist. Rebuilding options
+// must restore the saved choice rather than the default HTML option.
+fn selection_key(id: &str) -> Option<&'static str> {
+    match id {
+        "shellLanguageSelect" => Some(LANGUAGE_SELECTION_KEY),
+        "shellCurrencySelect" => Some(CURRENCY_SELECTION_KEY),
+        _ => None,
+    }
+}
+
+fn preferred_selection(saved: &str, current: &str, allowed: &[String]) -> String {
+    if allowed.iter().any(|v| v == saved) {
+        saved.to_owned()
+    } else if allowed.iter().any(|v| v == current) {
+        current.to_owned()
+    } else {
+        allowed.first().cloned().unwrap_or_default()
+    }
+}
+
+pub(crate) fn preferred_language(current: &str) -> String {
+    let allowed = values(&property(&read_preferences(), "languages"));
+    preferred_selection(&storage_get(LANGUAGE_SELECTION_KEY), current, &allowed)
+}
+
+pub(crate) fn remember_language(requested: &str) -> String {
+    let allowed = values(&property(&read_preferences(), "languages"));
+    let saved = storage_get(LANGUAGE_SELECTION_KEY);
+    let chosen = preferred_selection(requested, &saved, &allowed);
+    if !chosen.is_empty() {
+        storage_set(LANGUAGE_SELECTION_KEY, &chosen);
+        let select = by_id("shellLanguageSelect");
+        if present(&select) && option_values(&select).contains(&chosen) {
+            set(&select, "value", &JsValue::from_str(&chosen));
+        }
+    }
+    chosen
+}
+
+fn apply_shell_selection(select: &JsValue, previous: &str, allowed: &[String]) {
+    let id = text(&property(select, "id"));
+    let key = selection_key(&id);
+    let saved = key.map(storage_get).unwrap_or_default();
+    let chosen = preferred_selection(&saved, previous, allowed);
+    if chosen.is_empty() {
+        return;
+    }
+    if let Some(key) = key {
+        storage_set(key, &chosen);
+    }
+    set(select, "value", &JsValue::from_str(&chosen));
+    if chosen != previous {
+        dispatch_change(select);
+    }
+}
+
+fn bind_currency_selection() {
+    let select = by_id("shellCurrencySelect");
+    if !present(&select) {
+        return;
+    }
+    let listener_select = select.clone();
+    let listener = Closure::wrap(Box::new(move |_event: JsValue| {
+        let requested = text(&property(&listener_select, "value"));
+        let allowed = values(&property(&read_preferences(), "currencies"));
+        if allowed.iter().any(|v| v == &requested) {
+            storage_set(CURRENCY_SELECTION_KEY, &requested);
+        }
+    }) as Box<dyn FnMut(JsValue)>);
+    let _ = call2(
+        &select,
+        "addEventListener",
+        &JsValue::from_str("change"),
+        listener.as_ref().unchecked_ref(),
+    );
+    listener.forget();
+}
+
 fn rebuild_select(id: &str, options: &[(&str, &str)], selected: &[String]) {
     let select = by_id(id);
     if !present(&select) {
@@ -354,12 +433,7 @@ fn rebuild_select(id: &str, options: &[(&str, &str)], selected: &[String]) {
         }
         let _ = call1(&select, "replaceChildren", &fragment);
     }
-    if allowed.iter().any(|v| v == &previous) {
-        set(&select, "value", &JsValue::from_str(&previous));
-    } else if let Some(first) = allowed.first() {
-        set(&select, "value", &JsValue::from_str(first));
-        dispatch_change(&select);
-    }
+    apply_shell_selection(&select, &previous, &desired);
 }
 fn tab_buttons() -> Vec<JsValue> {
     // Display preferences govern main navigation only, never nested Explorer/KCV tabs.
@@ -683,7 +757,14 @@ fn apply_select_visibility(select: &JsValue, allowed: &[String], reason: &str) {
         }
     }
     let current = text(&property(select, "value"));
-    if !first.is_empty() && !allowed_set.contains(current.as_str()) {
+    let id = text(&property(select, "id"));
+    if selection_key(&id).is_some() {
+        let available: Vec<String> = option_values(select)
+            .into_iter()
+            .filter(|v| allowed_set.contains(v.as_str()))
+            .collect();
+        apply_shell_selection(select, &current, &available);
+    } else if !first.is_empty() && !allowed_set.contains(current.as_str()) {
         set(select, "value", &JsValue::from_str(&first));
         dispatch_change(select);
     }
@@ -1013,6 +1094,7 @@ pub fn install() {
     }
     publish_owner();
     publish_preferences_api();
+    bind_currency_selection();
     let direct = function2(|prefs, reason| apply_direct(&prefs, &text(&reason)));
     set(
         &window(),
@@ -1059,6 +1141,33 @@ mod tests {
             DISPLAY_OWNER_MARKER,
             "KGW_SHELL_DISPLAY_AND_ACTIVE_TAB_OWNER_R59C"
         );
+    }
+
+    #[test]
+    fn saved_selection_beats_html_default_on_restart() {
+        let langs = vec!["en".to_owned(), "ar".to_owned()];
+        let currencies = vec!["USD".to_owned(), "SAR".to_owned()];
+        assert_eq!(preferred_selection("ar", "en", &langs), "ar");
+        assert_eq!(preferred_selection("SAR", "USD", &currencies), "SAR");
+    }
+    #[test]
+    fn removed_or_invalid_saved_selection_cannot_be_restored() {
+        let allowed = vec!["en".to_owned(), "de".to_owned()];
+        assert_eq!(preferred_selection("ar", "de", &allowed), "de");
+        assert_eq!(preferred_selection("bogus", "ar", &allowed), "en");
+    }
+    #[test]
+    fn initial_missing_selection_uses_valid_current_or_first() {
+        let allowed = vec!["EUR".to_owned(), "SAR".to_owned()];
+        assert_eq!(preferred_selection("", "SAR", &allowed), "SAR");
+        assert_eq!(preferred_selection("", "", &allowed), "EUR");
+        assert_eq!(preferred_selection("", "USD", &[]), "");
+    }
+    #[test]
+    fn selection_storage_keys_are_stable_and_scoped() {
+        assert_eq!(selection_key("shellLanguageSelect"), Some("kgw.shell.language.v73"));
+        assert_eq!(selection_key("shellCurrencySelect"), Some("kgw.shell.currency.v1"));
+        assert_eq!(selection_key("otherSelect"), None);
     }
 
     #[test]

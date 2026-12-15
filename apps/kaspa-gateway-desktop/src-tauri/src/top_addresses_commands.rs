@@ -318,9 +318,13 @@ pub async fn fetch_top_addresses_rust(
 /* KGW_PHASE14_COMPLETE_TOP_ADDRESSES_WRAPPERS */
 
 #[tauri::command]
-pub fn top_addresses_load_known_names()
+pub async fn top_addresses_load_known_names()
 -> Result<Vec<crate::top_addresses_deep::KnownNameRecord>, String> {
-    crate::top_addresses_deep::top_addresses_load_known_names_impl()
+    tauri::async_runtime::spawn_blocking(
+        crate::top_addresses_deep::top_addresses_load_known_names_impl,
+    )
+    .await
+    .map_err(|error| format!("known names worker join failed: {error}"))?
 }
 
 #[tauri::command]

@@ -235,13 +235,16 @@ fn render_impl(net: &str, role: &str) -> bool {
         return false;
     }
     let text = visible_text(net, role);
-    set(&out, "textContent", &JsValue::from_str(&text));
+    let changed = property(&out, "textContent").as_string().as_deref() != Some(text.as_str());
+    if changed {
+        set(&out, "textContent", &JsValue::from_str(&text));
+    }
 
     let empty = empty_state(net);
-    if present(&empty) {
+    if present(&empty) && property(&empty, "hidden").as_bool() != Some(!text.is_empty()) {
         set(&empty, "hidden", &JsValue::from_bool(!text.is_empty()));
     }
-    if auto_scroll_enabled(net) {
+    if changed && auto_scroll_enabled(net) {
         set(&out, "scrollTop", &property(&out, "scrollHeight"));
     }
     true

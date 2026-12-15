@@ -8,12 +8,20 @@
         <button type="button" class="settings-python-outer-tab" role="tab" aria-selected="false" data-settings-tab="files-logs" data-i18n="kgwSettingsNav.filesLogs">Files &amp; Logs</button>
         <button type="button" class="settings-python-outer-tab" role="tab" aria-selected="false" data-settings-tab="manage-addresses" data-i18n="explorer.manage.addresses">Manage Addresses</button>
         <button type="button" class="settings-python-outer-tab" role="tab" aria-selected="false" data-settings-tab="database-maintenance" data-i18n="common.database.maintenance">Database Maintenance</button>
+        <button type="button" class="settings-python-outer-tab" role="tab" aria-selected="false" data-settings-tab="automatic-startup" data-i18n="rc21Startup.tab">Startup</button>
       </nav>
 
       <div class="settings-python-main">
         <section class="settings-python-panel settings-flat-panel active" data-settings-panel="display-settings">
 
-            <fieldset class="settings-group display-group">
+            
+            <nav class="settings-display-page-nav settings-mini-pages" aria-label="Display settings pages">
+              <label><input type="radio" name="settingsDisplayPage" data-settings-navigation="true" value="languages" checked /> <span data-i18n="settings.displayed.languages">Languages</span></label>
+              <label><input type="radio" name="settingsDisplayPage" data-settings-navigation="true" value="currencies" /> <span data-i18n="settings.displayed.currencies">Currencies</span></label>
+              <label><input type="radio" name="settingsDisplayPage" data-settings-navigation="true" value="tabs" /> <span data-i18n="settings.displayed.tabs">Visible tabs</span></label>
+            </nav>
+
+<fieldset class="settings-group display-group">
               <legend data-i18n="settings.display.settings">Display Settings</legend>
 
               <div class="display-grid">
@@ -70,47 +78,22 @@
                     <label><input type="checkbox" data-settings-visible-tab="explorer" checked /> Explorer</label>
                     <label><input type="checkbox" data-settings-visible-tab="kaspa-node" checked /> Kaspa Node</label>
                     <label><input type="checkbox" data-settings-visible-tab="kaspa-bridge" checked /> Kaspa Bridge</label>
-                    <label><input type="checkbox" data-settings-visible-tab="analysis" checked /> Analysis</label>
-                    <label><input type="checkbox" data-settings-visible-tab="top-addresses" checked /> Top Addresses</label>
+                      <label><input type="checkbox" data-settings-visible-tab="top-addresses" checked /> Top Addresses</label>
                     <label><input type="checkbox" data-settings-visible-tab="log" checked /> Log</label>
                   </div>
                 </fieldset>
               </div>
             </fieldset>
-            <!-- R26 Remote: explicit operator-controlled read-only RPC session. -->
-            <fieldset id="kgwRemoteSettings" class="settings-group" data-testid="kgw-remote-settings" data-kgw-no-i18n="true" data-mode="managed" data-network="mainnet">
-              <legend>Node runtime — Remote connection</legend>
-              <p>Choose the runtime. Remote connects to an existing Kaspa RPC server and never starts a local node or ASIC miner. Selecting Remote does not auto-connect.</p>
-              <div class="kgw-remote-settings-grid">
-                <label for="kgwRemoteMode">Runtime mode</label>
-                <div class="kgw-remote-choice" role="group" aria-label="Node runtime mode">
-                  <button type="button" id="kgwRemoteChooseManaged" data-testid="kgw-remote-choose-managed" aria-pressed="true">Managed local node</button>
-                  <button type="button" id="kgwRemoteChooseRemote" data-testid="kgw-remote-choose-remote" aria-pressed="false">Remote — persistent official gRPC</button>
-                </div>
-                <label for="kgwRemoteNetwork">Remote network</label>
-                <div class="kgw-remote-choice" role="group" aria-label="Remote network">
-                  <button type="button" id="kgwRemoteChooseMainnet" data-testid="kgw-remote-choose-mainnet" aria-pressed="true">Mainnet</button>
-                  <button type="button" id="kgwRemoteChooseTestnet10" data-testid="kgw-remote-choose-testnet10" aria-pressed="false">Testnet10</button>
-                </div>
-                <label for="kgwRemoteEndpoint">Remote RPC address</label>
-                <input id="kgwRemoteEndpoint" data-testid="kgw-remote-endpoint" dir="ltr" type="text"
-                  value="127.0.0.1:16110" inputmode="url" spellcheck="false" autocomplete="off"
-                  placeholder="127.0.0.1:16110" aria-describedby="kgwRemoteHelp" />
-              </div>
-              <p id="kgwRemoteHelp">Use a numeric private IP or Tailnet address and RPC port. The server network is verified by official gRPC before the status becomes Attached. No public listener or firewall rule is created.</p>
-              <div class="kgw-remote-actions">
-                <button type="button" id="kgwRemoteStart" data-testid="kgw-remote-start">Start Remote</button>
-                <button type="button" id="kgwRemoteRefresh" data-testid="kgw-remote-refresh">Refresh status</button>
-                <button type="button" id="kgwRemoteStop" data-testid="kgw-remote-stop">Stop Remote</button>
-              </div>
-              <output id="kgwRemoteStatus" data-testid="kgw-remote-status" role="status" aria-live="polite">Remote not started. Select Remote to begin.</output>
-            </fieldset>
-
         </section>
 
         <section class="settings-python-panel settings-flat-panel" data-settings-panel="api-settings">
 
-            <div class="api-settings-grid">
+                        <nav class="settings-api-pane-nav settings-mini-pages" aria-label="API configuration views">
+               <label><input type="radio" name="settingsApiPane" data-settings-navigation="true" value="profiles" checked /> <span>API profiles</span></label>
+               <label><input type="radio" name="settingsApiPane" data-settings-navigation="true" value="list" /> <span data-i18n="settings.api.endpoints">Endpoints</span></label>
+               <label><input type="radio" name="settingsApiPane" data-settings-navigation="true" value="edit" /> <span data-i18n="actions.edit.endpoint">Edit Endpoint</span></label>
+            </nav>
+<div class="api-settings-grid">
               <div class="api-left-column">
                 <fieldset class="settings-group api-profile-group">
                   <legend data-i18n="settings.api.server.profiles">API Server Profiles</legend>
@@ -132,40 +115,53 @@
                 <fieldset class="settings-group api-tree-group">
                   <legend data-i18n="settings.api.endpoints">API Endpoints</legend>
 
-                  <div id="settingsEndpointTree" class="endpoint-tree" role="tree">
-                    <div class="tree-section" data-i18n="ui.settings.base.url">⊟ Base URL</div>
-                    <button type="button" class="tree-row" data-api-key="base_url" data-api-desc="Base URL" data-api-base="https://api.kaspa.org" data-api-path="">Base URL <span data-i18n="ui.settings.base.url">base_url</span></button>
+                  
+                   <div class="settings-endpoint-page-nav settings-mini-pages" role="group" aria-label="API endpoint categories">
+                     <label><input type="radio" name="settingsEndpointPage" data-settings-navigation="true" value="base" checked /> <span data-i18n="ui.settings.base.url">Base</span></label>
+                     <label><input type="radio" name="settingsEndpointPage" data-settings-navigation="true" value="kaspa-a" /> <span>Kaspa 1</span></label>
+                     <label><input type="radio" name="settingsEndpointPage" data-settings-navigation="true" value="kaspa-b" /> <span>Kaspa 2</span></label>
+                     <label><input type="radio" name="settingsEndpointPage" data-settings-navigation="true" value="explorer" /> <span data-i18n="ui.settings.explorer.urls">Explorer</span></label>
+                     <label><input type="radio" name="settingsEndpointPage" data-settings-navigation="true" value="external" /> <span data-i18n="ui.settings.external.apis">External</span></label>
+                   </div>
+<div id="settingsEndpointTree" class="endpoint-tree" role="tree">
+                    <div class="endpoint-catalog-page" data-endpoint-page="base"><div class="tree-section" data-i18n="ui.settings.base.url">⊟ Base URL</div>
+                    <button type="button" class="tree-row" data-api-key="base_url" data-api-desc="Base URL" data-api-base="https://api.kaspa.org" data-api-path=""><span data-i18n="ui.settings.base.url">Base URL</span></button>
                     <button type="button" class="tree-row" data-api-key="page_limit" data-api-desc="Page Limit" data-api-base="" data-api-path="100">Page Limit <span data-i18n="ui.settings.page.limit">page_limit</span></button>
 
-                    <div class="tree-section" data-i18n="ui.settings.kaspa.api.endpoints">⊟ Kaspa API Endpoints</div>
+                    </div><div class="endpoint-catalog-page" data-endpoint-page="kaspa-a"><div class="tree-section" data-i18n="ui.settings.kaspa.api.endpoints">⊟ Kaspa API Endpoints</div>
                     <button type="button" class="tree-row" data-api-key="address_names" data-api-desc="Address names endpoint" data-api-base="https://api.kaspa.org" data-api-path="/addresses/names">address_names <span data-i18n="ui.settings.address.names">address_names</span></button>
                     <button type="button" class="tree-row" data-api-key="balance" data-api-desc="Address balance endpoint" data-api-base="https://api.kaspa.org" data-api-path="/addresses/{address}/balance">balance <span data-i18n="explorer.balance">balance</span></button>
                     <button type="button" class="tree-row" data-api-key="blockdag_info" data-api-desc="BlockDAG info endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/blockdag">blockdag_info <span data-i18n="ui.settings.blockdag.info">blockdag_info</span></button>
                     <button type="button" class="tree-row" data-api-key="blockreward" data-api-desc="Block reward endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/blockreward">blockreward <span data-i18n="ui.settings.blockreward">blockreward</span></button>
                     <button type="button" class="tree-row" data-api-key="coinsupply" data-api-desc="Coin supply endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/coinsupply">coinsupply <span data-i18n="ui.settings.coinsupply">coinsupply</span></button>
                     <button type="button" class="tree-row" data-api-key="full_transactions" data-api-desc="Full transactions endpoint" data-api-base="https://api.kaspa.org" data-api-path="/addresses/{address}/full-transactions">full_transactions <span data-i18n="ui.settings.full.transactions">full_transactions</span></button>
-                    <button type="button" class="tree-row" data-api-key="halving" data-api-desc="Halving endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/halving">halving <span data-i18n="ui.settings.halving">halving</span></button>
+                    </div><div class="endpoint-catalog-page" data-endpoint-page="kaspa-b"><div class="tree-section" data-i18n="ui.settings.kaspa.api.endpoints">Kaspa API Endpoints</div><button type="button" class="tree-row" data-api-key="halving" data-api-desc="Halving endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/halving">halving <span data-i18n="ui.settings.halving">halving</span></button>
                     <button type="button" class="tree-row" data-api-key="hashrate" data-api-desc="Hashrate endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/hashrate">hashrate <span data-i18n="metrics.hashrate">hashrate</span></button>
                     <button type="button" class="tree-row" data-api-key="kaspad" data-api-desc="Kaspad endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/kaspad">kaspad <span data-i18n="ui.settings.kaspad">kaspad</span></button>
                     <button type="button" class="tree-row" data-api-key="max_hashrate" data-api-desc="Max hashrate endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/max-hashrate">max_hashrate <span data-i18n="ui.settings.max.hashrate">max_hashrate</span></button>
                     <button type="button" class="tree-row" data-api-key="network" data-api-desc="Network endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/network">network <span data-i18n="common.network">network</span></button>
                     <button type="button" class="tree-row" data-api-key="top_addresses" data-api-desc="Top addresses endpoint" data-api-base="https://api.kaspa.org" data-api-path="/info/rich-list">top_addresses <span data-i18n="ui.settings.top.addresses">top_addresses</span></button>
 
-                    <div class="tree-section" data-i18n="ui.settings.explorer.urls">⊟ Explorer URLs</div>
+                    </div><div class="endpoint-catalog-page" data-endpoint-page="explorer"><div class="tree-section" data-i18n="ui.settings.explorer.urls">⊟ Explorer URLs</div>
                     <button type="button" class="tree-row" data-api-key="address" data-api-desc="Explorer address URL" data-api-base="https://explorer.kaspa.org" data-api-path="/addresses/{address}">address <span data-i18n="explorer.address">address</span></button>
                     <button type="button" class="tree-row" data-api-key="transaction" data-api-desc="Explorer transaction URL" data-api-base="https://explorer.kaspa.org" data-api-path="/txs/{txid}">transaction <span data-i18n="ui.settings.transaction">transaction</span></button>
 
-                    <div class="tree-section" data-i18n="ui.settings.external.apis">⊟ External APIs</div>
-                    <button type="button" class="tree-row" data-api-key="api_key" data-api-desc="External API key" data-api-base="" data-api-path="">api_key <span data-i18n="ui.settings.api.key">api_key</span></button>
+                    </div><div class="endpoint-catalog-page" data-endpoint-page="external"><div class="tree-section" data-i18n="ui.settings.external.apis">⊟ External APIs</div>
+                    <button type="button" class="tree-row" data-api-key="api_key" data-api-desc="External API key" data-api-base="" data-api-path=""><span data-i18n="ui.settings.api.key">API Key</span></button>
                     <button type="button" class="tree-row" data-api-key="coingecko" data-api-desc="CoinGecko price API" data-api-base="https://api.coingecko.com" data-api-path="/api/v3/simple/price">coingecko <span data-i18n="ui.settings.coingecko">coingecko</span></button>
                   </div>
 
-                  <button type="button" id="settingsResetSelectedEndpoint" class="full-blue-btn" data-i18n="ui.settings.reset.selected">Reset Selected</button>
+                  </div>
+                   <button type="button" id="settingsResetSelectedEndpoint" class="full-blue-btn" data-i18n="ui.settings.reset.selected">Reset Selected</button>
                 </fieldset>
               </div>
 
               <fieldset class="settings-group edit-endpoint-group">
                 <legend data-i18n="actions.edit.endpoint">Edit Endpoint</legend>
+                <nav class="settings-api-editor-nav settings-mini-pages" role="group" aria-label="Edit endpoint pages">
+                  <label><input type="radio" name="settingsApiEditPage" data-settings-navigation="true" value="identity" checked /> Identity</label>
+                  <label><input type="radio" name="settingsApiEditPage" data-settings-navigation="true" value="url" /> URL and preview</label>
+                </nav>
 
                 <label class="large-label" for="settingsApiKey" data-i18n="ui.settings.api.key">API Key:</label>
                 <input id="settingsApiKey" type="text" />
@@ -194,6 +190,10 @@
         </section>
 
         <section class="settings-python-panel settings-flat-panel" data-settings-panel="performance-settings">
+          <nav class="settings-performance-page-nav settings-mini-pages" aria-label="Performance settings views">
+            <label><input type="radio" name="settingsPerformancePage" data-settings-navigation="true" value="first" checked /> Network and retry limits</label>
+            <label><input type="radio" name="settingsPerformancePage" data-settings-navigation="true" value="second" /> Cache and refresh</label>
+          </nav>
 
             <fieldset class="settings-group perf-group">
               <legend data-i18n="settings.api.performance">API Performance</legend>
@@ -259,6 +259,15 @@
             </fieldset>
         </section>
 
+        <section class="settings-python-panel settings-flat-panel" data-settings-panel="automatic-startup" id="kgwSimpleStartup">
+          <fieldset class="settings-group">
+            <legend data-i18n="rc21Startup.heading">Automatic Startup</legend>
+            <div id="kgwSimpleStartupProgram"></div>
+
+            <small id="kgwSimpleStartupStatus" role="status" aria-live="polite" data-kgw-no-i18n="true"></small>
+          </fieldset>
+        </section>
+
         <section class="settings-python-panel settings-flat-panel" data-settings-panel="files-logs">
 <div class="general-bottom-grid">
               <fieldset class="settings-group advanced-group">
@@ -282,22 +291,22 @@
 
                 <div class="path-grid">
                   <label for="settingsDatabasePath" data-i18n="settings.database.path">Database Path</label>
-                  <input id="settingsDatabasePath" type="text" value="" placeholder="Default app data directory" / data-i18n-placeholder="ui.settings.default.app.data.directory">
+                  <input id="settingsDatabasePath" type="text" value="" placeholder="Default app data directory" data-i18n-placeholder="ui.settings.default.app.data.directory">
                   <button type="button" class="icon-btn browse-btn" data-browse-for="settingsDatabasePath" title="Browse" data-i18n-title="ui.settings.browse">▱</button>
                   <button type="button" class="icon-btn clear-btn" data-clear-for="settingsDatabasePath" title="Clear" data-i18n-title="ui.settings.clear">🗑</button>
 
                   <label for="settingsExportPath" data-i18n="actions.export.path">Export Path</label>
-                  <input id="settingsExportPath" type="text" value="" placeholder="Default export directory" / data-i18n-placeholder="ui.settings.default.export.directory">
+                  <input id="settingsExportPath" type="text" value="" placeholder="Default export directory" data-i18n-placeholder="ui.settings.default.export.directory">
                   <button type="button" class="icon-btn browse-btn" data-browse-for="settingsExportPath" title="Browse" data-i18n-title="ui.settings.browse">▱</button>
                   <button type="button" class="icon-btn clear-btn" data-clear-for="settingsExportPath" title="Clear" data-i18n-title="ui.settings.clear">🗑</button>
 
                   <label for="settingsLogPath" data-i18n="settings.log.path">Log Path</label>
-                  <input id="settingsLogPath" type="text" value="" placeholder="Default log directory" / data-i18n-placeholder="ui.settings.default.log.directory">
+                  <input id="settingsLogPath" type="text" value="" placeholder="Default log directory" data-i18n-placeholder="ui.settings.default.log.directory">
                   <button type="button" class="icon-btn browse-btn" data-browse-for="settingsLogPath" title="Browse" data-i18n-title="ui.settings.browse">▱</button>
                   <button type="button" class="icon-btn clear-btn" data-clear-for="settingsLogPath" title="Clear" data-i18n-title="ui.settings.clear">🗑</button>
 
                   <label for="settingsBackupPath" data-i18n="ui.settings.backup.directory">Backup Directory</label>
-                  <input id="settingsBackupPath" type="text" value="" placeholder="Default backup directory" / data-i18n-placeholder="ui.settings.default.backup.directory">
+                  <input id="settingsBackupPath" type="text" value="" placeholder="Default backup directory" data-i18n-placeholder="ui.settings.default.backup.directory">
                   <button type="button" class="icon-btn browse-btn" data-browse-for="settingsBackupPath" title="Browse" data-i18n-title="ui.settings.browse">▱</button>
                   <button type="button" class="icon-btn clear-btn" data-clear-for="settingsBackupPath" title="Clear" data-i18n-title="ui.settings.clear">🗑</button>
                 </div>
@@ -348,6 +357,10 @@
 
         <section class="settings-python-panel" data-settings-panel="database-maintenance">
           <div class="database-panel">
+            <nav class="settings-database-page-nav settings-mini-pages" role="group" aria-label="Database maintenance pages">
+              <label><input type="radio" name="settingsDbPage" data-settings-navigation="true" value="files" checked /> <span data-i18n="qa11.databaseNav.files">Database files</span></label>
+              <label><input type="radio" name="settingsDbPage" data-settings-navigation="true" value="actions" /> <span data-i18n="qa11.databaseNav.actions">Actions</span></label>
+            </nav>
             <div class="settings-table-shell database-table-shell">
               <table class="python-table" aria-label="Database maintenance" data-i18n-aria-label="common.database.maintenance">
                 <thead>
@@ -366,13 +379,14 @@
               </table>
             </div>
 
+            <p class="database-scope-help" id="settingsDbScopeHelp" data-i18n="ui.settings.database.scope.help">Backup and Restore cover all four databases, including Transactions.sqlite. Delete reinitializes only the selected DuckDB database; the SQLite ledger is protected from Delete.</p>
             <div class="database-action-row">
               <button type="button" id="settingsDbRefresh" class="blue-btn" data-i18n="ui.settings.refresh.list">Refresh List</button>
               <button type="button" id="settingsDbCompact" class="cyan-btn" data-i18n="common.compact.database">Compact Database</button>
               <button type="button" id="settingsDbClearCaches" class="orange-btn" data-i18n="actions.clear.caches">Clear Caches</button>
               <button type="button" id="settingsDbBackup" class="blue-btn" data-i18n="actions.backup">Backup</button>
               <button type="button" id="settingsDbRestore" class="blue-btn" data-i18n="actions.restore">Restore</button>
-              <button type="button" id="settingsDbDelete" class="red-btn" data-i18n="actions.delete">Delete</button>
+              <button type="button" id="settingsDbDelete" class="red-btn" disabled data-i18n="actions.delete">Delete</button>
             </div>
           </div>
         </section>

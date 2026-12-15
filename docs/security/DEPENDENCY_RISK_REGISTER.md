@@ -2,14 +2,16 @@
 
 ## Current Classification
 
-The corrected security gates find no Critical/High/Moderate npm vulnerability in either npm workspace and no currently blocking RustSec vulnerability. Residual dependency warnings remain explicitly tracked rather than hidden.
+**2026-12-13 release status: HOLD.** The independently verified critical RISC Zero advisory GHSA-g6qg-9j8p-7j87 remains blocking because the native STARK circuit is retained for consensus compatibility. See SECURITY_ADVISORIES.md and upstream Rusty Kaspa PR #1176. Historical RustSec and npm scanner results below are not a current release clearance; residual findings remain visible.
 
-Current npm classification (reviewed 2026-09-11):
+Current npm classification (verified 2026-12-14, revisions d221a1d and f25d68d):
 
-- desktop: 0 Critical/High/Moderate/Low npm vulnerabilities and 0 deprecation warnings
-- E2E: 0 Critical/High/Moderate; 3 Low npm audit nodes from the single GHSA-73rr-hh4g-fpgx upstream chain
-- E2E deprecations: `glob` 10.5.0 and `whatwg-encoding` 3.1.1, both time-bounded to a mandatory review by 2026-10-10
-- machine-readable npm exception contract: `docs/security/npm-dependency-policy.json`
+- Desktop lockfile: 0 npm audit vulnerability nodes (all severities).
+- E2E lockfile: 0 Critical, 0 High, 21 Moderate, 0 Low; these are dependency graph nodes, not 21 distinct CVEs.
+- V72-A3 eliminated the Critical/High audit nodes by updating cross-spawn 7.0.6 to 7.1.2, ws 8.21.3 to 8.23.2 and fast-xml-parser 5.10.1 to 5.12.1. No package manifest or security-policy pin was changed.
+- Remaining direct advisory roots are css-what, glob and minimatch. npm proposes a WebdriverIO 10.2.0 major migration; current Tauri service 1.5.1 declares peer webdriverio ^9.0.0. Do not force incompatible peer dependencies or blanket overrides.
+- E2E deprecation exceptions remain exact and expire 2027-01-31 under the current machine-readable policy; no vulnerability exception was added. The policy remains fail-closed for the Moderate findings.
+- Evidence: local AI build-env/logs/v72-staged-npm-desktop-verify.json, v72-a4-e2e-audit.json; no comprehensive Rust or production security clearance.
 
 Known Rust warning classes:
 
@@ -42,9 +44,9 @@ For every warning:
 
 ## Current Action
 
-The current E2E residual npm risk is documented in `SECURITY_ADVISORIES.md`, `SEC-0002`, and `docs/security/npm-dependency-policy.json`. CI must keep that contract fail-closed and force re-review no later than 2026-10-10. Do not broaden exceptions merely to keep CI green.
+The E2E Moderate findings and critical RISC Zero consensus-verifier hold block release. Review supported upstream migration paths; retain the current machine-readable policy unchanged and keep all findings visible. Do not broaden exceptions merely to keep CI green.
 
-## Managed npm Exceptions — reviewed 2026-09-11
+## Historical managed npm exceptions - 2026-09-11 (superseded by current classification)
 
 The E2E tree has zero Critical, High, or Moderate npm audit findings after updating the supported WebdriverIO 9.31 line to exact 9.31.7 pins and resolving `js-yaml` to 4.3.2.
 

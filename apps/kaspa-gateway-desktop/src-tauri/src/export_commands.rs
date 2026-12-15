@@ -82,15 +82,14 @@ pub fn export_preview(request: ExportParityRequest) -> Result<Vec<Vec<String>>, 
 #[tauri::command]
 pub fn export_report(request: ExportParityRequest) -> Result<ExportParityResult, String> {
     let request = normalize_request(request)?;
-    validate_output_path(&request.output_path)?;
-
-    let table = build_report_table(&request)?;
+    // Validate the exact path that the writer will open, including the
+    // canonical extension. Do this before building a potentially large table.
     let output_path = ensure_extension(PathBuf::from(&request.output_path), &request.format);
+    validate_output_path(&output_path.to_string_lossy())?;
+    let table = build_report_table(&request)?;
 
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-
+    // The validated parent must already exist inside the exports sandbox.
+    // Never create directories based on a frontend-controlled path.
     match request.format.as_str() {
         "csv" => write_csv(&output_path, &table)?,
         "html" => write_html(&output_path, &table, request.locale.as_deref())?,
@@ -133,6 +132,11 @@ fn normalize_request(mut request: ExportParityRequest) -> Result<ExportParityReq
 
 fn build_report_table(request: &ExportParityRequest) -> Result<ReportTable, String> {
     if let Some(client_table) = request.client_table.as_ref() {
+        // Frontend-provided tables must never bypass the native export bounds.
+        validate_client_table_limits(client_table, &request.format)?;
+        if request.report_type == "Covenants" {
+            validate_kcv_report_table(client_table, &request.format)?;
+        }
         return client_report_table(client_table);
     }
 
@@ -155,6 +159,90 @@ fn build_report_table(request: &ExportParityRequest) -> Result<ReportTable, Stri
         ),
         _ => Err("Unsupported report type.".to_string()),
     }
+}
+
+// Fail closed: never silently pad, truncate or promote a partial KCV result.
+fn validate_kcv_report_table(table: &ExportClientTable, format: &str) -> Result<(), String> {
+    if table.headers.len() != 7 || table.headers.first().map(String::as_str) != Some("Section")
+        || table.headers.last().map(String::as_str) != Some("Full source record (JSON)")
+    {
+        return Err("KCV_EXPORT_SCHEMA_MISMATCH".into());
+    }
+    if table.rows.is_empty() || table.rows.len() > 10_000 {
+        return Err("KCV_EXPORT_ROW_LIMIT".into());
+    }
+    if format == "pdf" && table.rows.len() > 1_200 {
+        return Err("KCV_EXPORT_PDF_TOO_LARGE_USE_CSV_OR_HTML".into());
+    }
+    let disclaimer = table.rows.first();
+    if disclaimer.and_then(|r| r.first()).map(String::as_str) != Some("Evidence")
+        || !disclaimer.is_some_and(|r| {
+            r.iter().any(|v| v.contains("Not complete lineage or independent consensus proof"))
+        })
+    {
+        return Err("KCV_EXPORT_COVERAGE_DISCLAIMER_REQUIRED".into());
+    }
+    let mut size = 0usize;
+    for row in &table.rows {
+        if row.len() != 7 {return Err("KCV_EXPORT_ROW_SHAPE_MISMATCH".into());}
+        for cell in row {
+            if cell.chars().count() > 8_192 {
+                return Err("KCV_EXPORT_CELL_TOO_LARGE".into());
+            }
+            size = size.saturating_add(cell.chars().count());
+            if size > 12_000_000 {
+                return Err("KCV_EXPORT_TOTAL_SIZE_LIMIT".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+// Security boundary for untrusted IPC clientTable payloads. KCV has its
+// additional stricter schema/disclaimer checks below. Keep export budgets
+// bounded independently of the user-controlled request.limit.
+fn validate_client_table_limits(table: &ExportClientTable, format: &str) -> Result<(), String> {
+    const MAX_ROWS: usize = 100_000;
+    const MAX_PDF_ROWS: usize = 1_200;
+    const MAX_COLUMNS: usize = 32;
+    const MAX_CELL_BYTES: usize = 16_384;
+    const MAX_TOTAL_BYTES: usize = 32_000_000;
+
+    let columns = table.headers.len();
+    if columns == 0 || columns > MAX_COLUMNS {
+        return Err("EXPORT_CLIENT_COLUMN_LIMIT".into());
+    }
+    if table.rows.len() > MAX_ROWS {
+        return Err("EXPORT_CLIENT_ROW_LIMIT".into());
+    }
+    if format == "pdf" && table.rows.len() > MAX_PDF_ROWS {
+        return Err("EXPORT_CLIENT_PDF_ROW_LIMIT_USE_CSV_OR_HTML".into());
+    }
+    if table.title.len() > 4_096 || table.subtitle.len() > 4_096
+        || table.headers.iter().any(|header| header.len() > 512)
+    {
+        return Err("EXPORT_CLIENT_METADATA_LIMIT".into());
+    }
+
+    let mut bytes = table.title.len().saturating_add(table.subtitle.len());
+    for header in &table.headers {
+        bytes = bytes.saturating_add(header.len());
+    }
+    for row in &table.rows {
+        if row.len() > columns {
+            return Err("EXPORT_CLIENT_ROW_SHAPE_MISMATCH".into());
+        }
+        for cell in row {
+            if cell.len() > MAX_CELL_BYTES {
+                return Err("EXPORT_CLIENT_CELL_LIMIT".into());
+            }
+            bytes = bytes.saturating_add(cell.len());
+            if bytes > MAX_TOTAL_BYTES {
+                return Err("EXPORT_CLIENT_TOTAL_BYTES_LIMIT".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn client_report_table(client_table: &ExportClientTable) -> Result<ReportTable, String> {
@@ -549,17 +637,22 @@ fn kgw_export_csv_write_comment_v13(output: &mut String, label: Option<&str>, va
         return;
     }
 
-    output.push_str("# ");
-
+    let mut comment = String::from("# ");
     if let Some(label) = label {
         let label = kgw_export_csv_metadata_comment_v13(label);
         if !label.is_empty() {
-            output.push_str(&label);
-            output.push_str(": ");
+            comment.push_str(&label);
+            comment.push_str(": ");
         }
     }
-
-    output.push_str(&value);
+    comment.push_str(&value);
+    // A title may contain a delimiter. Quote the entire metadata field so
+    // spreadsheet software cannot interpret the remainder as another cell.
+    if comment.contains([',', ';', '\t', '"']) {
+        output.push_str(&csv_cell(&comment));
+    } else {
+        output.push_str(&comment);
+    }
     output.push('\n');
 }
 
@@ -617,7 +710,7 @@ fn write_csv(path: &Path, table: &ReportTable) -> Result<(), String> {
         output.push('\n');
     }
 
-    std::fs::write(path, output).map_err(|error| error.to_string())
+    secure_export_write(path, output.as_bytes())
 }
 
 fn kgw_export_html_generated_on_v16() -> String {
@@ -744,6 +837,11 @@ fn kgw_display_cell_v5(header: &str, value: &str) -> String {
         return kgw_compact_url_v5(clean);
     }
 
+    // Full identifier appendices are lossless. Keep abbreviated values only
+    // in the compact overview, never in the searchable reference pages.
+    if lower == "full transaction id" || lower == "full kaspa address" {
+        return clean.to_owned();
+    }
     if lower.contains("transaction id") || lower == "txid" || lower.contains("tx id") {
         return kgw_middle_ellipsis_v5(clean, 10, 8);
     }
@@ -841,6 +939,40 @@ fn kgw_short_date_time_v6(value: &str) -> String {
 
 fn kgw_pdf_compact_table_v6(table: &ReportTable) -> ReportTable {
     let headers = &table.headers;
+    // KCV reports are intended for human review, not a 7-column raw JSON
+    // dump rendered at 5pt. CSV and HTML retain every loaded source field.
+    if headers.len()==7 && headers.first().map(String::as_str)==Some("Section")
+        && headers.last().map(String::as_str)==Some("Full source record (JSON)")
+    {
+        let rows=table.rows.iter().map(|r| {
+            let get=|index:usize| r.get(index).map(String::as_str).unwrap_or("");
+            let section=get(0).to_owned();
+            let item=get(1).to_owned();
+            let reference=get(2).to_owned();
+            let status=get(3);
+            let amount=get(4);
+            let time=get(5);
+            let details=if item=="Warning" && section=="Evidence" {
+                "Loaded source only; NOT full history or independent consensus proof.".to_owned()
+            } else if section=="Events" || section=="Outputs" || section=="Transactions" {
+                let amount_text = if amount.is_empty() { String::new() } else { format!("{amount} sompi") };
+                [status, amount_text.as_str(), time]
+                    .into_iter()
+                    .filter(|x| !x.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            } else {
+                status.to_owned()
+            };
+            vec![section,item,reference,details]
+        }).collect::<Vec<_>>();
+        return ReportTable {
+            title:table.title.clone(),
+            subtitle:"LOADED RESULT ONLY - not full history, not independent consensus proof; saved snapshots are not live. Raw source records remain in CSV/HTML.".to_owned(),
+            headers:vec!["Section".into(),"Item".into(),"Reference".into(),"Details".into()],
+            rows
+        };
+    }
 
     let txid_idx = kgw_header_index_v6(headers, &["transaction id", "txid", "tx id"]);
     let datetime_idx = kgw_header_index_v6(headers, &["date/time", "datetime", "time"]);
@@ -917,12 +1049,21 @@ fn kgw_pdf_compact_table_v6(table: &ReportTable) -> ReportTable {
     }
 }
 
+fn kgw_pdf_is_kcv_layout_v32(headers: &[String]) -> bool {
+    headers == ["Section", "Item", "Reference", "Details"]
+        || headers == ["Section", "Item", "Full identifier"]
+}
+
 fn kgw_pdf_compact_font_size_v6(headers: &[String]) -> f32 {
-    if headers.len() <= 8 { 5.05 } else { 4.75 }
+    if kgw_pdf_is_kcv_layout_v32(headers) {
+        8.0
+    } else if headers.len() <= 8 { 5.05 } else { 4.75 }
 }
 
 fn kgw_pdf_compact_header_font_size_v6(headers: &[String]) -> f32 {
-    if headers.len() <= 8 { 5.65 } else { 5.25 }
+    if kgw_pdf_is_kcv_layout_v32(headers) {
+        8.5
+    } else if headers.len() <= 8 { 5.65 } else { 5.25 }
 }
 
 fn write_html(path: &Path, table: &ReportTable, locale: Option<&str>) -> Result<(), String> {
@@ -1206,7 +1347,7 @@ fn write_html(path: &Path, table: &ReportTable, locale: Option<&str>) -> Result<
         row_count = table.rows.len(),
     );
 
-    std::fs::write(path, html).map_err(|error| error.to_string())
+    secure_export_write(path, html.as_bytes())
 }
 
 fn kgw_pdf_color_v29(r: f32, g: f32, b: f32) -> printpdf::Color {
@@ -1321,6 +1462,15 @@ fn kgw_pdf_column_weight_v30(header: &str) -> f32 {
 
 fn kgw_pdf_column_widths_v29(headers: &[String]) -> Vec<f32> {
     const TABLE_WIDTH_MM: f32 = 269.0;
+
+    // KCV has two intentionally different tables. Give the evidence/details
+    // and lossless appendix identifier columns the width they actually need.
+    if headers == ["Section", "Item", "Reference", "Details"] {
+        return vec![34.0, 54.0, 71.0, 110.0];
+    }
+    if headers == ["Section", "Item", "Full identifier"] {
+        return vec![42.0, 57.0, 170.0];
+    }
 
     if headers.is_empty() {
         return vec![TABLE_WIDTH_MM];
@@ -1464,6 +1614,56 @@ fn kgw_pdf_row_height_v30(row: &[String], widths: &[f32], font_size: f32) -> f32
     ((max_lines as f32) * line_gap + 3.0).max(6.2)
 }
 
+const KGW_KCV_ROW_TOP_MM: f32 = 4.2;
+const KGW_KCV_ROW_LINE_GAP_MM: f32 = 3.8;
+const KGW_KCV_ROW_BOTTOM_MM: f32 = 2.2;
+const KGW_KCV_MAX_CELL_LINES: usize = 12;
+
+// The same displayed text, wrapping and line budget drive both row sizing
+// and rendering. Long untrusted fields remain bounded, with an explicit
+// indication that CSV/HTML contain the full source.
+fn kgw_pdf_kcv_cell_lines_v32(
+    header: &str,
+    value: &str,
+    width: f32,
+    font_size: f32,
+) -> Vec<String> {
+    let display = if header == "Reference" && value.chars().count() > 38 {
+        kgw_middle_ellipsis_v5(value, 14, 10)
+    } else {
+        kgw_display_cell_v5(header, value)
+    };
+    let max_chars = kgw_pdf_chars_for_width_v30(width - 3.0, font_size);
+    let mut lines = kgw_pdf_wrap_segment_v30(&display, max_chars);
+    if lines.len() > KGW_KCV_MAX_CELL_LINES {
+        let notice = kgw_pdf_wrap_segment_v30("[Full value in CSV/HTML]", max_chars);
+        let keep = KGW_KCV_MAX_CELL_LINES.saturating_sub(notice.len());
+        lines.truncate(keep);
+        lines.extend(notice.into_iter().take(KGW_KCV_MAX_CELL_LINES - keep));
+    }
+    lines
+}
+
+fn kgw_pdf_render_row_height_v32(
+    headers: &[String],
+    row: &[String],
+    widths: &[f32],
+    font_size: f32,
+) -> f32 {
+    if !kgw_pdf_is_kcv_layout_v32(headers) {
+        return kgw_pdf_row_height_v30(row, widths, font_size);
+    }
+    let max_lines = widths.iter().enumerate().map(|(index, width)| {
+        kgw_pdf_kcv_cell_lines_v32(
+            headers.get(index).map(String::as_str).unwrap_or(""),
+            row.get(index).map(String::as_str).unwrap_or(""),
+            *width, font_size,
+        ).len()
+    }).max().unwrap_or(1).max(1);
+    (KGW_KCV_ROW_TOP_MM + (max_lines - 1) as f32 * KGW_KCV_ROW_LINE_GAP_MM
+        + KGW_KCV_ROW_BOTTOM_MM).max(8.0)
+}
+
 fn kgw_pdf_draw_table_header_v29(
     ops: &mut Vec<printpdf::Op>,
     font: &printpdf::PdfFontHandle,
@@ -1515,12 +1715,16 @@ fn kgw_pdf_draw_table_row_v29(
     for (index, width) in widths.iter().enumerate() {
         let header = headers.get(index).map(String::as_str).unwrap_or("");
         let cell = row.get(index).cloned().unwrap_or_default();
-        let display_cell = kgw_display_cell_v5(header, &cell);
-        let mut lines = kgw_pdf_wrap_text_v30(&display_cell, *width - 3.0, font_size);
+        let kcv_layout = kgw_pdf_is_kcv_layout_v32(headers);
+        let mut lines = if kcv_layout {
+            kgw_pdf_kcv_cell_lines_v32(header, &cell, *width, font_size)
+        } else {
+            let display_cell = kgw_display_cell_v5(header, &cell);
+            kgw_pdf_wrap_text_v30(&display_cell, *width - 3.0, font_size)
+        };
 
-        if lines.len() > 2 {
+        if !kcv_layout && lines.len() > 2 {
             lines.truncate(2);
-
             if let Some(last) = lines.last_mut() {
                 *last = kgw_middle_ellipsis_v5(last, 14, 5);
             }
@@ -1529,7 +1733,11 @@ fn kgw_pdf_draw_table_row_v29(
         kgw_pdf_draw_rect_border_v29(ops, x, y, *width, row_h);
 
         for (line_index, line) in lines.iter().enumerate() {
-            let text_y = y - 3.8 - (line_index as f32 * 3.0);
+            let text_y = if kcv_layout {
+                y - KGW_KCV_ROW_TOP_MM - line_index as f32 * KGW_KCV_ROW_LINE_GAP_MM
+            } else {
+                y - 3.8 - line_index as f32 * 3.0
+            };
 
             if text_y > y - row_h + 1.3 {
                 kgw_pdf_text_v29(ops, font, line, x + 1.2, text_y, font_size);
@@ -1639,6 +1847,7 @@ fn kgw_pdf_draw_page_footer_v29(
 
 fn kgw_pdf_paginate_rows_v30(
     rows: &[Vec<String>],
+    headers: &[String],
     widths: &[f32],
     first_page_table_y: f32,
     next_page_table_y: f32,
@@ -1665,7 +1874,12 @@ fn kgw_pdf_paginate_rows_v30(
         let mut page_rows = Vec::new();
 
         while index < rows.len() {
-            let row_h = kgw_pdf_row_height_v30(&rows[index], widths, 5.55).max(8.0);
+            let row_h = if kgw_pdf_is_kcv_layout_v32(headers) {
+                kgw_pdf_render_row_height_v32(headers, &rows[index], widths,
+                    kgw_pdf_compact_font_size_v6(headers))
+            } else {
+                kgw_pdf_row_height_v30(&rows[index], widths, 5.55).max(8.0)
+            };
             let safe_h = row_h.min(available.max(8.0));
 
             if !page_rows.is_empty() && used + safe_h > available {
@@ -1689,13 +1903,120 @@ fn kgw_pdf_paginate_rows_v30(
     pages
 }
 
-fn kgw_pdf_build_pages_v29(table: &ReportTable) -> Vec<printpdf::PdfPage> {
+// In addition to the compact printed table, preserve the full transaction
+// IDs in a searchable PDF reference appendix. CSV/HTML remain lossless raw data.
+fn kgw_pdf_full_txid_appendix_v31(table: &ReportTable) -> Option<ReportTable> {
+    // KCV PDFs carry the full loaded contract/event/output reference set in
+    // separate readable pages; summary/table remain compact and non-verifying.
+    if table.headers.len() == 7
+        && table.headers.first().map(String::as_str) == Some("Section")
+        && table.headers.last().map(String::as_str) == Some("Full source record (JSON)")
+    {
+        let references=table.rows.iter().filter_map(|row| {
+            let mut id = row.get(2)?.trim();
+            let section = row.first()?.as_str();
+            let item = row.get(1)?.as_str();
+            // The queried covenant/transaction/address is an identifier too,
+            // even though the client stores it in the Evidence details cell.
+            if id.is_empty() && section == "Evidence" && item == "Query" {
+                id = row.get(3)?.trim();
+            }
+            if id.is_empty() { return None; }
+            Some(vec![section.to_owned(), item.to_owned(), id.to_owned()])
+        }).collect::<Vec<_>>();
+        if references.is_empty() {return None;}
+        return Some(ReportTable {
+            title:"Kaspa Gateway - Full Loaded KCV References".into(),
+            subtitle:"Full loaded identifiers only. Not full history or independent consensus proof.".into(),
+            headers:vec!["Section".into(),"Item".into(),"Full identifier".into()],
+            rows:references
+        });
+    }
+    if table.headers.len() < 10 {return None;}
+    let txid_index=kgw_header_index_v6(&table.headers,&["transaction id","txid"]);
+    let datetime_index=kgw_header_index_v6(&table.headers,&["date/time","datetime"]);
+    let (Some(txid_index),Some(datetime_index))=(txid_index,datetime_index) else {return None;};
+    let rows=table.rows.iter().enumerate().map(|(i,row)| {
+        vec![
+            (i+1).to_string(),
+            row.get(datetime_index).cloned().unwrap_or_default(),
+            row.get(txid_index).cloned().unwrap_or_default()
+        ]
+    }).collect::<Vec<_>>();
+    Some(ReportTable {
+        title:"Kaspa Gateway - Full Transaction Reference Appendix".to_string(),
+        subtitle:"Full transaction identifiers. Match row numbers to the compact report; use CSV/HTML for every source field.".to_string(),
+        headers:vec!["No.".to_string(),"Date/Time (UTC)".to_string(),
+            "Full Transaction ID".to_string()],
+        rows,
+    })
+}
+
+// OP610: Compact, clickable index of unique Kaspa addresses.
+// Never repeat an address for every transaction. Always construct URLs from
+// validated Kaspa addresses and the fixed explorer host; do not trust raw URLs.
+fn kgw_pdf_unique_address_appendix_v62(table: &ReportTable) -> Option<ReportTable> {
+    let url_index = kgw_header_index_v6(&table.headers, &["address url"])?;
+    let has_txid = kgw_header_index_v6(&table.headers, &["transaction id", "txid"]).is_some();
+    let is_top_addresses = table.headers.len() == 6
+        && table.headers[..5].iter().map(String::as_str).eq([
+            "Rank", "Known Name", "Address", "Address URL", "Balance (KAS)",
+        ])
+        && table.headers[5]
+            .strip_prefix("Value (")
+            .and_then(|value| value.strip_suffix(')'))
+            .is_some_and(|currency| currency.len() == 3
+                && currency.bytes().all(|byte| byte.is_ascii_uppercase()));
+    if !has_txid && !is_top_addresses {
+        return None;
+    }
+    let prefix = "https://explorer.kaspa.org/addresses/";
+    let valid_address = |address: &str| {
+        address.starts_with("kaspa:")
+            && KaspaAddress::parse(address).is_ok()
+            && !address.contains(|c: char| c.is_whitespace())
+    };
+    let mut unique = BTreeSet::new();
+    for row in &table.rows {
+        if is_top_addresses {
+            let (Some(address), Some(url)) = (row.get(2), row.get(url_index)) else {
+                continue;
+            };
+            // A reference must describe this row's address, never a different raw URL.
+            if valid_address(address) && url.trim() == format!("{prefix}{address}") {
+                unique.insert(address.clone());
+            }
+        } else {
+            let Some(urls) = row.get(url_index) else { continue; };
+            for url in urls.split(" | ") {
+                let Some(address) = url.trim().strip_prefix(prefix) else { continue; };
+                if valid_address(address) {
+                    unique.insert(address.to_string());
+                }
+            }
+        }
+    }
+    if unique.is_empty() { return None; }
+    let rows = unique.into_iter().enumerate().map(|(i, address)| {
+        vec![(i + 1).to_string(), address]
+    }).collect();
+    Some(ReportTable {
+        title: "Kaspa Gateway - Unique Clickable Address References".into(),
+        subtitle: "Each distinct Kaspa address is listed once. Click an address to inspect it in Kaspa Explorer.".into(),
+        headers: vec!["No.".into(), "Full Kaspa Address".into()],
+        rows,
+    })
+}
+
+fn kgw_pdf_build_pages_unnumbered_v29(table: &ReportTable) -> Vec<printpdf::PdfPage> {
     // KGW_EXPORT_COMPACT_REPORT_LAYOUT_BUILD_PAGES_V6
     //
     // PDF is a compact, print-oriented report. CSV remains the raw data export,
     // and HTML remains the full interactive report. This prevents hundreds of
     // unreadable PDF pages when rows contain long txids, addresses, and URLs.
 
+    let full_reference_appendix = kgw_pdf_full_txid_appendix_v31(table);
+    let unique_address_appendix = kgw_pdf_unique_address_appendix_v62(table);
     let table = kgw_pdf_compact_table_v6(table);
     let font = printpdf::PdfFontHandle::Builtin(printpdf::BuiltinFont::Helvetica);
     let widths = kgw_pdf_column_widths_v29(&table.headers);
@@ -1710,6 +2031,7 @@ fn kgw_pdf_build_pages_v29(table: &ReportTable) -> Vec<printpdf::PdfPage> {
 
     let paged_rows = kgw_pdf_paginate_rows_v30(
         &table.rows,
+        &table.headers,
         &widths,
         first_page_table_y,
         next_page_table_y,
@@ -1717,7 +2039,6 @@ fn kgw_pdf_build_pages_v29(table: &ReportTable) -> Vec<printpdf::PdfPage> {
         header_h,
     );
 
-    let total_pages = paged_rows.len().max(1);
     let mut pages = Vec::new();
 
     for (page_index, rows) in paged_rows.iter().enumerate() {
@@ -1750,7 +2071,8 @@ fn kgw_pdf_build_pages_v29(table: &ReportTable) -> Vec<printpdf::PdfPage> {
         } else {
             for (row_index, row_h) in rows {
                 if let Some(row) = table.rows.get(*row_index) {
-                    let compact_h = kgw_pdf_row_height_v30(row, &widths, row_font)
+                    let compact_h = kgw_pdf_render_row_height_v32(
+                        &table.headers, row, &widths, row_font)
                         .min(*row_h)
                         .max(6.2);
                     kgw_pdf_draw_table_row_v29(
@@ -1763,13 +2085,66 @@ fn kgw_pdf_build_pages_v29(table: &ReportTable) -> Vec<printpdf::PdfPage> {
                         y,
                         compact_h,
                     );
+                    // Full transaction identifiers in the reference appendix
+                    // are real, clickable links. Fixed Kaspa Explorer host,
+                    // strictly 64 hexadecimal characters (never raw URLs).
+                    if let Some(index) = table.headers.iter()
+                        .position(|header| header == "Full Transaction ID")
+                    {
+                        if let (Some(txid), Some(width)) = (row.get(index), widths.get(index)) {
+                            let clean = txid.trim();
+                            if clean.len() == 64 && clean.bytes().all(|b| b.is_ascii_hexdigit()) {
+                                let left_mm = x0 + widths.iter().take(index).sum::<f32>();
+                                ops.push(printpdf::Op::LinkAnnotation {
+                                    link: printpdf::LinkAnnotation::new(
+                                        printpdf::Rect::from_xywh(
+                                            printpdf::Mm(left_mm).into(),
+                                            printpdf::Mm(y - compact_h).into(),
+                                            printpdf::Mm(*width).into(),
+                                            printpdf::Mm(compact_h).into(),
+                                        ),
+                                        printpdf::Actions::Uri(format!(
+                                            "https://explorer.kaspa.org/txs/{clean}"
+                                        )),
+                                        None, None, None,
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                    // Each unique address gets one clickable hotspot in its
+                    // own appendix row. Validate the address again at emission.
+                    if let Some(index) = table.headers.iter()
+                        .position(|header| header == "Full Kaspa Address")
+                    {
+                        if let (Some(address), Some(width)) = (row.get(index), widths.get(index)) {
+                            let clean = address.trim();
+                            if clean.starts_with("kaspa:") && KaspaAddress::parse(clean).is_ok() {
+                                let left_mm = x0 + widths.iter().take(index).sum::<f32>();
+                                ops.push(printpdf::Op::LinkAnnotation {
+                                    link: printpdf::LinkAnnotation::new(
+                                        printpdf::Rect::from_xywh(
+                                            printpdf::Mm(left_mm).into(),
+                                            printpdf::Mm(y - compact_h).into(),
+                                            printpdf::Mm(*width).into(),
+                                            printpdf::Mm(compact_h).into(),
+                                        ),
+                                        printpdf::Actions::Uri(format!(
+                                            "https://explorer.kaspa.org/addresses/{clean}"
+                                        )),
+                                        None, None, None,
+                                    ),
+                                });
+                            }
+                        }
+                    }
                     y -= compact_h;
                 }
             }
         }
 
-        kgw_pdf_draw_page_footer_v29(&mut ops, &font, page_no, total_pages);
-
+        // Footer is written after the main report and appendix are combined,
+        // so the printed page number matches the real PDF page count.
         pages.push(printpdf::PdfPage::new(
             printpdf::Mm(297.0),
             printpdf::Mm(210.0),
@@ -1777,6 +2152,24 @@ fn kgw_pdf_build_pages_v29(table: &ReportTable) -> Vec<printpdf::PdfPage> {
         ));
     }
 
+    if let Some(appendix) = full_reference_appendix {
+        pages.extend(kgw_pdf_build_pages_unnumbered_v29(&appendix));
+    }
+    if let Some(appendix) = unique_address_appendix {
+        pages.extend(kgw_pdf_build_pages_unnumbered_v29(&appendix));
+    }
+    pages
+}
+
+// Add the footer only after appending full IDs to avoid 1/5 appearing twice
+// in a physically 10-page PDF. No new pages or visible report clutter.
+fn kgw_pdf_build_pages_v29(table: &ReportTable) -> Vec<printpdf::PdfPage> {
+    let mut pages = kgw_pdf_build_pages_unnumbered_v29(table);
+    let total = pages.len();
+    let font = printpdf::PdfFontHandle::Builtin(printpdf::BuiltinFont::Helvetica);
+    for (index, page) in pages.iter_mut().enumerate() {
+        kgw_pdf_draw_page_footer_v29(&mut page.ops, &font, index + 1, total);
+    }
     pages
 }
 
@@ -1797,7 +2190,18 @@ fn write_pdf(path: &Path, table: &ReportTable) -> Result<(), String> {
         .with_pages(pages)
         .save(&printpdf::PdfSaveOptions::default(), &mut warnings);
 
-    std::fs::write(path, pdf_bytes).map_err(|error| error.to_string())
+    secure_export_write(path, &pdf_bytes)
+}
+
+// Preserve the existing native CSV/HTML/PDF rendering, but never open a
+// frontend-controlled destination with std::fs::write (create+truncate).
+// The shared writer pins the parent folder and CREATE_NEW's the target.
+pub(crate) fn secure_export_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let root = default_user_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("exports");
+    crate::export_secure_write::write_new_export(path, &root, bytes)
+        .map_err(crate::export_secure_write::export_error)
 }
 
 fn ensure_extension(mut path: PathBuf, format: &str) -> PathBuf {
@@ -1814,7 +2218,17 @@ fn ensure_extension(mut path: PathBuf, format: &str) -> PathBuf {
     path
 }
 
-fn validate_output_path(path: &str) -> Result<(), String> {
+pub(crate) fn validate_output_path(path: &str) -> Result<(), String> {
+    let root = default_user_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("exports");
+    fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    validate_output_path_under_root(path, &root)
+}
+
+// Pure sandbox validation; it must not create any directory from an untrusted
+// path before confirming that it belongs to the canonical exports root.
+fn validate_output_path_under_root(path: &str, root: &Path) -> Result<(), String> {
     if path.trim().is_empty()
         || path.contains('\0')
         || path.contains('"')
@@ -1828,33 +2242,51 @@ fn validate_output_path(path: &str) -> Result<(), String> {
         return Err("Output path contains unsafe characters.".to_string());
     }
 
-    let root = default_user_data_dir()
-        .map_err(|error| error.to_string())?
-        .join("exports");
-
-    fs::create_dir_all(&root).map_err(|error| error.to_string())?;
-
     let root = root.canonicalize().map_err(|error| error.to_string())?;
     let candidate = PathBuf::from(path);
 
-    if !candidate.is_absolute() {
-        return Err("Output path must be absolute.".to_string());
-    }
+    crate::export_secure_write::validate_local_export_path(&candidate)?;
 
     let Some(parent) = candidate.parent() else {
         return Err("Output path must include a parent directory.".to_string());
     };
 
-    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let parent = parent.canonicalize().map_err(|error| error.to_string())?;
-
+    // No create_dir_all(parent): an invalid external path must not create
+    // directories as a side effect. Existing nested export subfolders are OK.
+    let parent = parent.canonicalize()
+        .map_err(|_| "Export target parent directory must exist.".to_string())?;
     if !parent.starts_with(&root) {
         return Err(
             "Output path must stay inside the Kaspa Gateway exports directory.".to_string(),
         );
     }
 
-    Ok(())
+    let filename = candidate.file_name().and_then(|s| s.to_str())
+        .ok_or_else(|| "Export target filename must be valid Unicode.".to_string())?;
+    if filename.is_empty()
+        || filename.contains(':')
+        || filename.ends_with('.')
+        || filename.ends_with(' ')
+        || filename.len() > 255
+    {
+        return Err("Export target filename is unsafe.".to_string());
+    }
+    let stem = filename.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL"
+        | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+        | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9") {
+        return Err("Windows reserved device filename is forbidden.".to_string());
+    }
+
+    // Deny symbolic-link targets (including a link outside the exports root)
+    // instead of following them during a later write.
+    match fs::symlink_metadata(&candidate) {
+        Ok(meta) if !meta.is_file() || meta.file_type().is_symlink() =>
+            Err("Export target must be a regular non-symlink file.".to_string()),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 fn normalize_report_type(value: &str) -> Result<String, String> {
@@ -1867,6 +2299,7 @@ fn normalize_report_type(value: &str) -> Result<String, String> {
             Ok("ExplorerTransactions".to_string())
         }
         "topaddresses" | "top_addresses" | "top" => Ok("TopAddresses".to_string()),
+        "covenants" | "kcv" | "contractsexplorer" => Ok("Covenants".to_string()),
         _ => Err("Unsupported report type.".to_string()),
     }
 }
@@ -1893,15 +2326,12 @@ fn normalize_time_range(value: &str) -> Result<String, String> {
     }
 }
 
-fn csv_cell(value: &str) -> String {
+pub(crate) fn csv_cell(value: &str) -> String {
     let mut value = value.replace('\0', "");
     value = value.replace(['\r', '\n'], " ");
 
-    if value.starts_with('=')
-        || value.starts_with('+')
-        || value.starts_with('-')
-        || value.starts_with('@')
-    {
+    let first = value.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if first.starts_with(['=', '+', '-', '@']) {
         value.insert(0, '\'');
     }
 
@@ -1961,8 +2391,125 @@ mod tests {
     use super::*;
 
     #[test]
+    fn security_client_export_bounds_reject_untrusted_tables() {
+        let base = ExportClientTable {
+            title: "Synthetic".into(),
+            subtitle: "Isolated unit test".into(),
+            headers: vec!["Address".into(), "Value".into()],
+            rows: vec![vec!["kaspa:synthetic".into(), "1.0".into()]],
+        };
+        assert!(validate_client_table_limits(&base, "csv").is_ok());
+        assert!(validate_client_table_limits(&base, "html").is_ok());
+        assert!(validate_client_table_limits(&base, "pdf").is_ok());
+
+        let mut too_many_columns = base.clone();
+        too_many_columns.headers = vec!["h".into(); 33];
+        assert_eq!(
+            validate_client_table_limits(&too_many_columns, "csv").unwrap_err(),
+            "EXPORT_CLIENT_COLUMN_LIMIT"
+        );
+        let mut bad_row = base.clone();
+        bad_row.rows[0].push("extra".into());
+        assert_eq!(
+            validate_client_table_limits(&bad_row, "csv").unwrap_err(),
+            "EXPORT_CLIENT_ROW_SHAPE_MISMATCH"
+        );
+
+        let mut too_many_rows = base.clone();
+        too_many_rows.rows = vec![vec!["x".into()]; 100_001];
+        assert_eq!(
+            validate_client_table_limits(&too_many_rows, "csv").unwrap_err(),
+            "EXPORT_CLIENT_ROW_LIMIT"
+        );
+        let mut large_pdf = base.clone();
+        large_pdf.rows = vec![vec!["x".into()]; 1_200];
+        assert!(validate_client_table_limits(&large_pdf, "pdf").is_ok());
+        large_pdf.rows.push(vec!["x".into()]);
+        assert_eq!(
+            validate_client_table_limits(&large_pdf, "pdf").unwrap_err(),
+            "EXPORT_CLIENT_PDF_ROW_LIMIT_USE_CSV_OR_HTML"
+        );
+        assert!(validate_client_table_limits(&large_pdf, "csv").is_ok());
+        assert!(validate_client_table_limits(&large_pdf, "html").is_ok());
+
+        let mut huge_cell = base.clone();
+        huge_cell.rows[0][0] = "X".repeat(16_385);
+        assert_eq!(
+            validate_client_table_limits(&huge_cell, "html").unwrap_err(),
+            "EXPORT_CLIENT_CELL_LIMIT"
+        );
+        let mut huge_total = base.clone();
+        huge_total.rows = vec![vec!["X".repeat(16_384)]; 2_000];
+        assert_eq!(
+            validate_client_table_limits(&huge_total, "csv").unwrap_err(),
+            "EXPORT_CLIENT_TOTAL_BYTES_LIMIT"
+        );
+    }
+
+    #[test]
+    fn security_large_valid_exports_stay_supported() {
+        let mut table = ExportClientTable {
+            title: "Stress test".into(),
+            subtitle: "".into(),
+            headers: vec!["Address".into(), "Value".into()],
+            rows: vec![vec!["synthetic".into(), "3".into()]; 5_000],
+        };
+        assert!(validate_client_table_limits(&table, "csv").is_ok());
+        assert!(validate_client_table_limits(&table, "html").is_ok());
+        table.rows.truncate(200);
+        assert!(validate_client_table_limits(&table, "pdf").is_ok());
+    }
+
+    #[test]
+    fn security_invalid_export_path_creates_no_untrusted_directories() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "kgw_op612r49_export_isolation_{}_{}", std::process::id(), stamp
+        ));
+        let root = base.join("exports");
+        std::fs::create_dir_all(&root).unwrap();
+        let missing_outside = base.join("outside_new_dir");
+        let escaped = missing_outside.join("report.csv");
+        assert!(validate_output_path_under_root(&escaped.to_string_lossy(), &root).is_err());
+        assert!(!missing_outside.exists(), "invalid path must not create external directory");
+
+        let nested = root.join("not_created");
+        assert!(validate_output_path_under_root(
+            &nested.join("report.csv").to_string_lossy(), &root
+        ).is_err());
+        assert!(!nested.exists(), "validation must not create target subdirectories");
+
+        let safe = root.join("safe.csv");
+        assert!(validate_output_path_under_root(&safe.to_string_lossy(), &root).is_ok());
+        let reserved = root.join("CON.csv");
+        assert!(validate_output_path_under_root(&reserved.to_string_lossy(), &root).is_err());
+        let alternate_stream = root.join("safe.csv:evil");
+        assert!(validate_output_path_under_root(
+            &alternate_stream.to_string_lossy(), &root
+        ).is_err());
+
+        std::fs::write(&safe, b"synthetic").unwrap();
+        assert!(validate_output_path_under_root(&safe.to_string_lossy(), &root).is_ok());
+        #[cfg(windows)]
+        {
+            let outside = base.join("outside_file.csv");
+            std::fs::write(&outside, b"protected").unwrap();
+            let link = root.join("linked.csv");
+            if std::os::windows::fs::symlink_file(&outside, &link).is_ok() {
+                assert!(validate_output_path_under_root(
+                    &link.to_string_lossy(), &root
+                ).is_err());
+                assert_eq!(std::fs::read(&outside).unwrap(), b"protected");
+            }
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn normalizes_report_type_and_format() {
         assert_eq!(normalize_report_type("tx").unwrap(), "Transactions");
+        assert_eq!(normalize_report_type("kcv").unwrap(), "Covenants");
         assert_eq!(normalize_report_type("summary").unwrap(), "Full");
         assert_eq!(normalize_format("HTML").unwrap(), "html");
     }
@@ -1977,6 +2524,403 @@ mod tests {
         assert!(validate_output_path(valid_path.to_string_lossy().as_ref()).is_ok());
         assert!(validate_output_path("C:\\temp\\report.csv").is_err());
         assert!(validate_output_path("bad && whoami").is_err());
+    }
+
+    #[test]
+    fn kcv_export_requires_coverage_disclaimer_and_preserves_complete_rows() {
+        let mut table=ExportClientTable {
+            title:"Kaspa Gateway | Contracts Explorer".into(),
+            subtitle:"Loaded source response only".into(),
+            headers:vec!["Section","Row","Identifier","Status / Action","Value (sompi)",
+                "Time (UTC)","Full source record (JSON)"].into_iter().map(str::to_owned).collect(),
+            rows:vec![vec!["Evidence","Warning","","Not complete lineage or independent consensus proof.",
+                "","",""].into_iter().map(str::to_owned).collect()],
+        };
+        assert!(validate_kcv_report_table(&table,"csv").is_ok());
+        assert!(validate_kcv_report_table(&table,"html").is_ok());
+        assert!(validate_kcv_report_table(&table,"pdf").is_ok());
+        table.rows[0][3]="Fully verified!".to_string();
+        assert!(validate_kcv_report_table(&table,"csv").is_err());
+        table.rows[0][3]="Not complete lineage or independent consensus proof.".to_string();
+        table.rows[0].push("accidentally extra".into());
+        assert!(validate_kcv_report_table(&table,"csv").is_err());
+    }
+
+    #[test]
+    fn explorer_pdf_appendix_keeps_full_transaction_ids() {
+        let full="a".repeat(64);
+        let t=ReportTable {
+            title:"Explorer".into(),subtitle:"UTC".into(),
+            headers:vec!["Date/Time","Transaction ID","Direction","From Address(es)",
+                "To Address(es)","Amount (KAS)","Block Score","timestamp","Type:",
+                "Value (USD)","date","Transaction URL","Address URL"]
+                .into_iter().map(str::to_owned).collect(),
+            rows:vec![vec!["2026-11-07 23:59:59".into(),full.clone(),
+                "incoming".into(),"".into(),"".into(),"1.0".into(),
+                "1".into(),"1794095999000".into(),"transfer".into(),"0.03".into(),
+                "2026-11-07".into(),"".into(),String::new()]],
+        };
+        let appendix=kgw_pdf_full_txid_appendix_v31(&t).expect("appendix");
+        assert_eq!(appendix.rows[0][2],full);
+        assert_eq!(appendix.headers.len(),3);
+        let pages = kgw_pdf_build_pages_v29(&t);
+        assert!(pages.len() >= 2);
+        assert!(pages.iter().any(|page| page.ops.iter().any(|op| {
+            matches!(op, printpdf::Op::LinkAnnotation { link }
+                if link.actions == printpdf::Actions::Uri(format!(
+                    "https://explorer.kaspa.org/txs/{full}"
+                )))
+        })));
+        for (index, page) in pages.iter().enumerate() {
+            let expected = format!("Page {} / {}", index + 1, pages.len());
+            assert!(page.ops.iter().any(|op| match op {
+                printpdf::Op::ShowText { items } => items.iter().any(|item| {
+                    matches!(item, printpdf::TextItem::Text(s) if s.contains(&expected))
+                }),
+                _ => false,
+            }), "PDF footer page index should be globally consecutive");
+        }
+    }
+
+    #[test]
+    fn op610_pdf_unique_kaspa_address_links_do_not_repeat() {
+        let first = "kaspa:qq2avyvncscg5dtsk8u4uwjhlr3799dhaqj8k9y6q5y9hpwfxjy6u00pep7vg";
+        let second = "kaspa:qpamkvhgh0kzx50gwvvp5xs8ktmqutcy3dfs9dc3w7lm9rq0zs76vf959mmrp";
+        assert!(KaspaAddress::parse(first).is_ok());
+        assert!(KaspaAddress::parse(second).is_ok());
+        let headers = vec!["Date/Time", "Transaction ID", "Direction", "From Address(es)",
+            "To Address(es)", "Amount (KAS)", "Block Score", "timestamp", "Type:",
+            "Value (USD)", "date", "Transaction URL", "Address URL"]
+            .into_iter().map(str::to_string).collect();
+        let make_row = |tx: &str, links: String| {
+            vec!["2026-11-07 10:00:00".into(), tx.into(), "incoming".into(),
+                "".into(), first.into(), "1".into(), "1".into(), "1794009600000".into(),
+                "coinbase".into(), "0.03".into(), "2026-11-07".into(),
+                format!("https://explorer.kaspa.org/txs/{tx}"), links]
+        };
+        let u1=format!("https://explorer.kaspa.org/addresses/{first}");
+        let u2=format!("https://explorer.kaspa.org/addresses/{second}");
+        let table = ReportTable {
+            title:"Explorer".into(), subtitle:"UTC".into(), headers,
+            rows:vec![make_row(&"a".repeat(64), format!("{u1} | {u2}")),
+                make_row(&"b".repeat(64), format!("{u2} | {u1}"))],
+        };
+        let appendix=kgw_pdf_unique_address_appendix_v62(&table).expect("address appendix");
+        assert_eq!(appendix.rows.len(),2);
+        assert_eq!(appendix.headers, vec!["No.", "Full Kaspa Address"]);
+        assert_eq!(appendix.rows.iter().map(|r|r[1].as_str()).collect::<BTreeSet<_>>(),
+            BTreeSet::from([first,second]));
+        let pages=kgw_pdf_build_pages_v29(&table);
+        let urls=pages.iter().flat_map(|pg|pg.ops.iter()).filter_map(|op|match op {
+            printpdf::Op::LinkAnnotation {link}=>match &link.actions {
+                printpdf::Actions::Uri(uri)=>Some(uri.clone()),
+                _=>None,
+            },_=>None,
+        }).collect::<Vec<_>>();
+        assert_eq!(urls.iter().filter(|u|u.starts_with("https://explorer.kaspa.org/addresses/")).count(),2);
+        assert_eq!(urls.iter().filter(|u|u.starts_with("https://explorer.kaspa.org/txs/")).count(),2);
+        assert!(urls.contains(&u1));
+        assert!(urls.contains(&u2));
+        for address in [first, second] {
+            assert!(pages.iter().flat_map(|pg| pg.ops.iter()).any(|op| match op {
+                printpdf::Op::ShowText { items } => items.iter().any(|item|
+                    matches!(item, printpdf::TextItem::Text(s) if s == address)),
+                _ => false,
+            }), "Full Kaspa address must be visible, not ellipsized");
+        }
+        for (i,pg) in pages.iter().enumerate() {
+            let footer=format!("Page {} / {}",i+1,pages.len());
+            assert!(pg.ops.iter().any(|op|match op {
+                printpdf::Op::ShowText{items}=>items.iter().any(|i|
+                    matches!(i,printpdf::TextItem::Text(s) if s.contains(&footer))),
+                _=>false,
+            }));
+        }
+    }
+
+    #[test]
+    fn top_addresses_pdf_preserves_matching_full_references_and_global_pagination() {
+        let first = "kaspa:qq2avyvncscg5dtsk8u4uwjhlr3799dhaqj8k9y6q5y9hpwfxjy6u00pep7vg";
+        let second = "kaspa:qpamkvhgh0kzx50gwvvp5xs8ktmqutcy3dfs9dc3w7lm9rq0zs76vf959mmrp";
+        let prefix = "https://explorer.kaspa.org/addresses/";
+        let mut table = ReportTable {
+            title: "Top Addresses".into(),
+            subtitle: "Isolated pagination and reference regression".into(),
+            headers: ["Rank", "Known Name", "Address", "Address URL", "Balance (KAS)", "Value (SAR)"]
+                .into_iter().map(str::to_owned).collect(),
+            rows: (1..=40).map(|index| {
+                let address = if index % 2 == 0 { second } else { first };
+                vec![index.to_string(), format!("ROW{index:04}"), address.into(),
+                    format!("{prefix}{address}"), "1".into(), "0.1".into()]
+            }).collect(),
+        };
+        let appendix = kgw_pdf_unique_address_appendix_v62(&table).expect("Top Addresses appendix");
+        assert_eq!(appendix.headers, vec!["No.", "Full Kaspa Address"]);
+        assert_eq!(appendix.rows.len(), 2, "duplicate source addresses have one reference");
+        assert_eq!(appendix.rows.iter().map(|row| row[1].as_str()).collect::<BTreeSet<_>>(),
+            BTreeSet::from([first, second]));
+        let pages = kgw_pdf_build_pages_v29(&table);
+        assert!(pages.len() >= 3, "multiple report pages plus reference appendix");
+        let urls = pages.iter().flat_map(|page| &page.ops).filter_map(|op| match op {
+            printpdf::Op::LinkAnnotation { link } => match &link.actions {
+                printpdf::Actions::Uri(uri) => Some(uri.clone()),
+                _ => None,
+            },
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(urls.len(), 2, "exactly the two canonical address links, no tx links");
+        for address in [first, second] {
+            assert!(urls.contains(&format!("{prefix}{address}")));
+            assert!(pages.iter().flat_map(|page| &page.ops).any(|op| match op {
+                printpdf::Op::ShowText { items } => items.iter().any(|item|
+                    matches!(item, printpdf::TextItem::Text(text) if text == address)),
+                _ => false,
+            }), "full searchable address text must not be abbreviated");
+        }
+        for index in 1..=40 {
+            let marker = format!("ROW{index:04}");
+            let occurrences = pages.iter().flat_map(|page| &page.ops).map(|op| match op {
+                printpdf::Op::ShowText { items } => items.iter().filter(|item|
+                    matches!(item, printpdf::TextItem::Text(text) if text == &marker)).count(),
+                _ => 0,
+            }).sum::<usize>();
+            assert_eq!(occurrences, 1, "each source row must survive pagination exactly once");
+        }
+        for (index, page) in pages.iter().enumerate() {
+            let footer = format!("Page {} / {}", index + 1, pages.len());
+            assert!(page.ops.iter().any(|op| match op {
+                printpdf::Op::ShowText { items } => items.iter().any(|item|
+                    matches!(item, printpdf::TextItem::Text(text) if text.contains(&footer))),
+                _ => false,
+            }));
+        }
+        table.rows = vec![
+            vec!["1".into(), "".into(), first.into(), format!("{prefix}{second}"), "1".into(), "1".into()],
+            vec!["2".into(), "".into(), first.into(),
+                format!("https://explorer.kaspa.org.evil.invalid/addresses/{first}"), "1".into(), "1".into()],
+            vec!["3".into(), "".into(), "kaspa:invalid".into(),
+                format!("{prefix}kaspa:invalid"), "1".into(), "1".into()],
+        ];
+        assert!(kgw_pdf_unique_address_appendix_v62(&table).is_none(),
+            "mismatched destinations, lookalike hosts and invalid addresses are excluded");
+        table.rows.truncate(1);
+        table.rows[0][3] = format!("{prefix}{first}");
+        table.headers.swap(0, 1);
+        assert!(kgw_pdf_unique_address_appendix_v62(&table).is_none(),
+            "unrelated or reordered six-column schemas must not opt in");
+    }
+
+    #[test]
+    fn kcv_pdf_appendix_keeps_full_64_hex_and_outpoint() {
+        let id="a".repeat(64);
+        let table=ReportTable {
+            title:"KCV".into(),subtitle:"Source not proof".into(),
+            headers:vec!["Section","Row","Identifier","Status / Action",
+                "Value (sompi)","Time (UTC)","Full source record (JSON)"]
+                .into_iter().map(str::to_owned).collect(),
+            rows:vec![
+                vec!["Evidence".into(),"Warning".into(),"".into(),"Not full history".into(),
+                    "".into(),"".into(),"".into()],
+                vec!["Outputs".into(),"1".into(),format!("{id}:3"),"active".into(),
+                    "100000000".into(),"".into(),"{}".into()],
+            ],
+        };
+        let appendix=kgw_pdf_full_txid_appendix_v31(&table).expect("KCV ref appendix");
+        assert_eq!(appendix.rows.len(),1);
+        assert_eq!(appendix.rows[0][2],format!("{id}:3"));
+        assert!(kgw_pdf_build_pages_v29(&table).len()>=2);
+    }
+
+    #[test]
+    fn kcv_export_real_loaded_fixture_three_native_formats() {
+        let Ok(client_json)=std::env::var("KGW_KCV_FIXTURE_CLIENT_TABLE") else {return;};
+        let Ok(directory)=std::env::var("KGW_KCV_FIXTURE_EXPORT_DIR") else {return;};
+        let root=default_user_data_dir().expect("private data root").join("exports");
+        let dest=std::path::PathBuf::from(&directory);
+        // Do not permit the fixture gate to be pointed at any live transaction
+        // database, production executable or arbitrary output directory.
+        assert!(matches!(dest.file_name().and_then(|x|x.to_str()),
+            Some("OP527_ISOLATED_KCV_FORMAT_FIXTURES")
+                | Some("OP530_ISOLATED_KCV_FORMAT_FIXTURES")));
+        assert_eq!(dest.parent(),Some(root.as_path()));
+        assert!(!dest.exists(),"never overwrite an existing fixture");
+        let bytes=std::fs::read(client_json).expect("fixture from independent WASM");
+        let table:ExportClientTable=serde_json::from_slice(&bytes).expect("strict client model");
+        std::fs::create_dir_all(&dest).expect("create isolated fixture folder");
+        for format in ["csv","html","pdf"] {
+            validate_kcv_report_table(&table,format).expect("safe KCV report");
+            let path=dest.join(format!("loaded_saved_covenant.{format}"));
+            assert!(!path.exists(),"never overwrite a fixture");
+            let request=ExportParityRequest {
+                report_type:"Covenants".into(),format:format.into(),
+                output_path:path.display().to_string(),
+                address_filter:None,time_range:"all".into(),limit:10_000,
+                locale:Some("en".into()),client_table:Some(table.clone()),
+            };
+            let result=export_report(request).expect("native export_report");
+            assert_eq!(result.rows_exported,table.rows.len());
+            assert_eq!(result.output_path,path.display().to_string());
+            assert!(result.bytes_written>200);
+            let data=std::fs::read(&path).expect("read saved fixture");
+            if format=="pdf" {assert!(data.starts_with(b"%PDF-"));}
+            if format=="html" {
+                let html=String::from_utf8(data.clone()).expect("HTML UTF-8");
+                assert!(html.contains("Not complete lineage or independent consensus proof"));
+                assert!(html.contains("Full source record (JSON)"));
+            }
+            if format=="csv" {
+                let csv=String::from_utf8(data).expect("CSV UTF-8");
+                assert!(csv.contains("Full source record (JSON)"));
+            }
+        }
+    }
+
+    #[test]
+    fn kcv_pdf_prints_critical_fields_and_full_query_reference() {
+        let query = "a".repeat(64);
+        let outpoint = format!("{}:0", "b".repeat(64));
+        let make = |section: &str, item: &str, reference: &str, status: &str, amount: &str|
+            vec![section.into(), item.into(), reference.into(), status.into(), amount.into(), String::new(), String::new()];
+        let table = ReportTable {
+            title: "KCV synthetic audit".into(),
+            subtitle: "Loaded only".into(),
+            headers: ["Section", "Row", "Identifier", "Status / Action", "Value (sompi)", "Time (UTC)", "Full source record (JSON)"].into_iter().map(str::to_owned).collect(),
+            rows: vec![
+                make("Evidence", "Warning", "", "Not complete lineage or independent consensus proof.", ""),
+                make("Evidence", "Query", "", &query, ""),
+                make("Evidence", "Verification", "", "NOT_INDEPENDENTLY_VERIFIED", ""),
+                make("Source metadata", "snapshot_last_activity_daa", "", "42", ""),
+                make("Outputs", "1", &outpoint, "spent", "10"),
+                make("Outputs", "2", &format!("{}:0", "c".repeat(64)), "active", "20"),
+                make("Evidence", "Source", "", "A saved local source is not live. Its coverage is limited to the verified snapshot. This long synthetic source description must be printed across multiple rows of text without dropping its ending.", ""),
+            ],
+        };
+        let compact = kgw_pdf_compact_table_v6(&table);
+        assert_eq!(compact.rows[4][3], "spent; 10 sompi");
+        assert_eq!(compact.rows[5][3], "active; 20 sompi");
+        let appendix = kgw_pdf_full_txid_appendix_v31(&table).expect("appendix");
+        assert_eq!(appendix.rows.len(), 3);
+        assert_eq!(appendix.rows[0][2], query);
+        assert_eq!(appendix.rows[1][2], outpoint);
+        let widths = kgw_pdf_column_widths_v29(&compact.headers);
+        let font = kgw_pdf_compact_font_size_v6(&compact.headers);
+        let warning_lines = kgw_pdf_kcv_cell_lines_v32("Details", &compact.rows[0][3], widths[3], font);
+        assert!(warning_lines.len() >= 2);
+        let source_lines = kgw_pdf_kcv_cell_lines_v32("Details", &compact.rows[6][3], widths[3], font);
+        assert!(source_lines.len() > 2);
+        let pages = kgw_pdf_build_pages_v29(&table);
+        let mut shown = Vec::<String>::new();
+        for page in &pages {
+            for op in &page.ops {
+                if let printpdf::Op::ShowText { items } = op {
+                    for item in items {
+                        if let printpdf::TextItem::Text(text) = item {
+                            shown.push(text.clone());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(shown.iter().any(|s| s == "spent; 10 sompi"));
+        assert!(shown.iter().any(|s| s == "active; 20 sompi"));
+        assert!(shown.iter().any(|s| s == "NOT_INDEPENDENTLY_VERIFIED"));
+        for line in warning_lines.iter().chain(source_lines.iter()) {
+            assert!(shown.contains(line), "required detail line not rendered: {line}");
+        }
+        let appendix_widths = kgw_pdf_column_widths_v29(&appendix.headers);
+        let query_lines = kgw_pdf_kcv_cell_lines_v32("Full identifier", &query, appendix_widths[2], 8.0);
+        assert_eq!(query_lines.join(""), query);
+        for line in query_lines {
+            assert!(shown.contains(&line), "query line not rendered");
+        }
+    }
+
+    #[test]
+    fn kcv_pdf_long_field_explicitly_marks_bounded_output() {
+        let lines = kgw_pdf_kcv_cell_lines_v32("Details", &"word ".repeat(1000), 110.0, 8.0);
+        assert!(lines.len() <= KGW_KCV_MAX_CELL_LINES);
+        assert!(lines.join(" ").contains("[Full value in CSV/HTML]"));
+    }
+
+    #[test]
+    fn kcv_pdf_is_readable_and_explicitly_bounded() {
+        let t=ReportTable {
+            title:"KCV source".into(),subtitle:"raw response".into(),
+            headers:vec!["Section","Row","Identifier","Status / Action",
+                "Value (sompi)","Time (UTC)","Full source record (JSON)"]
+                .into_iter().map(str::to_owned).collect(),
+            rows:vec![
+                vec!["Evidence".into(),"Warning".into(),"".into(),
+                    "Not complete lineage or independent consensus proof.".into(),
+                    "".into(),"".into(),"".into()],
+                vec!["Outputs".into(),"1".into(),"f".repeat(64),
+                    "active".into(),"1000".into(),"".into(),"{}".into()],
+            ],
+        };
+        let compact=kgw_pdf_compact_table_v6(&t);
+        assert_eq!(compact.headers,vec!["Section","Item","Reference","Details"]);
+        assert_eq!(compact.rows.len(),2);
+        assert!(compact.subtitle.contains("not independent consensus proof"));
+        assert!(compact.rows[0][3].contains("NOT full history"));
+        assert!(kgw_pdf_compact_font_size_v6(&compact.headers)>=7.0);
+        assert_eq!(compact.rows[1][2],"f".repeat(64));
+    }
+
+    #[test]
+    fn explorer_real_67_rows_native_three_formats_isolated() {
+        let Ok(client_json)=std::env::var("KGW_EXPLORER_FIXTURE_CLIENT_TABLE") else {return;};
+        let Ok(directory)=std::env::var("KGW_EXPLORER_FIXTURE_EXPORT_DIR") else {return;};
+        let root=default_user_data_dir().expect("private data root").join("exports");
+        let dest=std::path::PathBuf::from(directory);
+        assert_eq!(dest.file_name().and_then(|x|x.to_str()),
+            Some("OP535_ISOLATED_EXPLORER_REPORTS"));
+        assert_eq!(dest.parent(),Some(root.as_path()));
+        assert!(!dest.exists(),"do not overwrite existing explorer fixture");
+        let bytes=std::fs::read(client_json).expect("read semantic fixture");
+        let table:ExportClientTable=serde_json::from_slice(&bytes).expect("schema");
+        assert_eq!(table.headers.len(),13);
+        assert_eq!(table.rows.len(),67);
+        std::fs::create_dir_all(&dest).expect("create isolated dir");
+        for format in ["csv","html","pdf"] {
+            let file=dest.join(format!("explorer_2026_11_07_utc.{format}"));
+            assert!(!file.exists());
+            let request=ExportParityRequest{
+                report_type:"ExplorerTransactions".into(),format:format.into(),
+                output_path:file.display().to_string(),
+                address_filter:None,time_range:"all".into(),limit:100_000,
+                locale:Some("en".into()),client_table:Some(table.clone()),
+            };
+            let output=export_report(request).expect("native explorer file");
+            assert_eq!(output.rows_exported,67);
+            let body=std::fs::read(&file).expect("read generated file");
+            if format=="pdf"{assert!(body.starts_with(b"%PDF-"));}
+            if format=="html"{assert!(String::from_utf8_lossy(&body).contains("Transaction ID"));}
+            if format=="csv"{assert!(String::from_utf8_lossy(&body).contains("Transaction URL"));}
+        }
+    }
+
+    #[test]
+    fn full_transaction_id_pdf_appendix_never_abbreviates_ids() {
+        let id="a".repeat(64);
+        assert_eq!(kgw_display_cell_v5("Full Transaction ID",&id),id);
+        assert_ne!(kgw_display_cell_v5("Transaction ID",&id),id);
+        let entry=vec!["1".to_string(),"2026-11-07 23:59:59".into(),id.clone()];
+        let headers=vec!["No.".into(),"Date/Time (UTC)".into(),
+            "Full Transaction ID".into()];
+        let widths=kgw_pdf_column_widths_v29(&headers);
+        let value=kgw_display_cell_v5(&headers[2],&entry[2]);
+        let lines=kgw_pdf_wrap_text_v30(&value,widths[2]-3.0,5.05);
+        assert!(lines.len()<=2,"64-hex TXID must fit without ellipsis");
+        assert_eq!(lines.join(""),id);
+    }
+
+    #[test]
+    fn csv_metadata_stays_in_one_cell_and_controls_are_literal() {
+        let mut output = String::new();
+        kgw_export_csv_write_comment_v13(&mut output, None, "Report,=1+2");
+        assert_eq!(output, "\"# Report,=1+2\"\n");
+        assert_eq!(csv_cell(" \t=1+2"), "\"' \t=1+2\"");
+        assert_eq!(csv_cell("ordinary name"), "\"ordinary name\"");
     }
 
     #[test]

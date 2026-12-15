@@ -130,6 +130,8 @@ pub(crate) fn run_cli(
 }
 
 fn run_local(options: &Options) -> Result<AdmissionReport, String> {
+    // Re-evaluate independent security blockers before trusting PASS receipts.
+    crate::security_advisories::check_release_holds()?;
     let contract = verify_version_contract(&options.repository, &options.version)?;
     let (head, tree) = git_identity(&options.repository)?;
     verify_source_integrity(&options.repository)?;
@@ -852,6 +854,18 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn active_security_hold_blocks_release_before_evidence_is_trusted() {
+        let root = fixture("0.1.5");
+        let opts = Options {
+            version: "0.1.5".into(),
+            repository: root.path().to_path_buf(),
+            evidence: root.path().join("untrusted-receipt.json"),
+        };
+        let error = run_local(&opts).expect_err("active security hold");
+        assert!(error.contains("SECURITY_RELEASE_HOLD"));
     }
 
     #[test]

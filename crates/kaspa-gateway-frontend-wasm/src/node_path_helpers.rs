@@ -119,11 +119,11 @@ mod tests {
     fn local_app_data_is_extracted_from_local_or_roaming_paths() {
         let values = vec![
             r"D:\misc".to_owned(),
-            r"C:\Users\abuha\AppData\Roaming\KaspaGateway\x".to_owned(),
+            r"C:\Users\kgw-test\AppData\Roaming\KaspaGateway\x".to_owned(),
         ];
         assert_eq!(
             extract_local_app_data_from_values(&values),
-            r"C:\Users\abuha\AppData\Local"
+            r"C:\Users\kgw-test\AppData\Local"
         );
         assert_eq!(
             extract_local_app_data_from_values(&["not-a-user-path".to_owned()]),
@@ -135,8 +135,8 @@ mod tests {
     fn generated_path_classification_matches_legacy_scope() {
         for value in [
             "",
-            r"C:\Users\abuha\AppData\Local\rusty-kaspa",
-            r"C:\Users\abuha\AppData\Roaming\KaspaGateway\nodes\mainnet",
+            r"C:\Users\kgw-test\AppData\Local\rusty-kaspa",
+            r"C:\Users\kgw-test\AppData\Roaming\KaspaGateway\nodes\mainnet",
             r"%LOCALAPPDATA%\rusty-kaspa\data",
         ] {
             assert!(generated_path_text(value), "{value}");
@@ -144,7 +144,7 @@ mod tests {
         for value in [
             r"C:\custom\kaspa",
             r"%LOCALAPPDATA%\KaspaGateway",
-            r"C:\Users\abuha\AppData\Local\OtherApp",
+            r"C:\Users\kgw-test\AppData\Local\OtherApp",
         ] {
             assert!(!generated_path_text(value), "{value}");
         }
@@ -152,12 +152,12 @@ mod tests {
 
     #[test]
     fn network_root_uses_mainnet_default_contract() {
-        let local = r"C:\Users\abuha\AppData\Local";
+        let local = r"C:\Users\kgw-test\AppData\Local";
         let app = join_path_text(local, "KaspaGateway");
         let nodes = join_path_text(&app, "nodes");
         assert_eq!(
             join_path_text(&nodes, "mainnet"),
-            r"C:\Users\abuha\AppData\Local\KaspaGateway\nodes\mainnet"
+            r"C:\Users\kgw-test\AppData\Local\KaspaGateway\nodes\mainnet"
         );
     }
 }

@@ -4,6 +4,27 @@
 //! attached=false immediately and reconnects with the *same* endpoint/network.
 //! Identity mismatch is terminal fail-closed until explicit Stop/Start.
 use crate::kgw_service_controller::KgwNetwork;
+
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+#[derive(Clone)]
+enum RemoteTransport {
+    Legacy(std::net::SocketAddr),
+    Scoped(kaspa_grpc_client_mainline::ScopedRpcClientTls),
+}
+#[cfg(not(feature = "official-kaspa-runtime-mainline"))]
+#[derive(Clone)]
+enum RemoteTransport {
+    Legacy(std::net::SocketAddr),
+}
+impl RemoteTransport {
+    fn endpoint(&self) -> String {
+        match self {
+            Self::Legacy(endpoint) => endpoint.to_string(),
+            #[cfg(feature = "official-kaspa-runtime-mainline")]
+            Self::Scoped(config) => config.url(),
+        }
+    }
+}
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -54,7 +75,7 @@ fn expected_id(network: KgwNetwork) -> Option<&'static str> {
     match network {
         KgwNetwork::Mainnet => Some("mainnet"),
         KgwNetwork::Testnet10 => Some("testnet-10"),
-        KgwNetwork::Testnet13 => None,
+        KgwNetwork::Testnet13 | KgwNetwork::Testnet14 => None,
     }
 }
 fn set(
@@ -90,7 +111,7 @@ async fn hold_or_stop(stop: &AtomicBool, millis: u64) -> bool {
     }
     !stop.load(Ordering::Acquire)
 }
-fn valid_endpoint(endpoint: &str) -> Result<String, String> {
+fn valid_endpoint(endpoint: &str) -> Result<std::net::SocketAddr, String> {
     // Reuse the same strict parser as the one-shot official RPC check.
     crate::kgw_real_owner_runtime::kgw_validate_remote_rpc_target_v1(endpoint)
         .map_err(|e| e.to_string())
@@ -99,7 +120,7 @@ fn valid_endpoint(endpoint: &str) -> Result<String, String> {
 #[cfg(feature = "official-kaspa-runtime-mainline")]
 fn run_worker(
     network: KgwNetwork,
-    target: String,
+    transport: RemoteTransport,
     shared: Arc<Mutex<KgwPersistentRemoteStatusV1>>,
     stop: Arc<AtomicBool>,
 ) {
@@ -117,16 +138,16 @@ fn run_worker(
     let terminal_state = Arc::clone(&shared);
     rt.block_on(async move {
         let mut previously_attached = false;
-        loop {
+        'owner: loop {
             if stop.load(Ordering::Acquire) {
                 break;
             }
-            let uri = format!("grpc://{target}");
-            // Fast bounded numeric TCP reachability; never substitute this for RPC identity.
-            if let Ok(addr) = target.parse::<std::net::SocketAddr>() {
+            // The scoped connection performs mandatory TLS before any RPC.
+            // The same validated numeric loopback address is used on every retry.
+            if let RemoteTransport::Legacy(addr) = &transport {
                 match tokio::time::timeout(
                     Duration::from_secs(2),
-                    tokio::net::TcpStream::connect(addr),
+                    tokio::net::TcpStream::connect(*addr),
                 )
                 .await
                 {
@@ -142,7 +163,14 @@ fn run_worker(
             }
             let connection = tokio::time::timeout(
                 Duration::from_secs(5),
-                kaspa_grpc_client_mainline::GrpcClient::connect(uri),
+                async {
+                    match &transport {
+                        RemoteTransport::Legacy(target) =>
+                            kaspa_grpc_client_mainline::GrpcClient::connect(format!("grpc://{target}")).await,
+                        RemoteTransport::Scoped(config) =>
+                            kaspa_grpc_client_mainline::GrpcClient::connect_scoped(config.clone()).await,
+                    }
+                },
             )
             .await;
             let client = match connection {
@@ -150,7 +178,10 @@ fn run_worker(
                 Ok(Err(error)) => {
                     disconnected(
                         &shared,
-                        format!("official RPC connect unavailable: {error}"),
+                        match &transport {
+                            RemoteTransport::Legacy(_) => format!("official RPC connect unavailable: {error}"),
+                            RemoteTransport::Scoped(_) => "authenticated scoped RPC connection refused".into(),
+                        },
                     );
                     if !hold_or_stop(&stop, 500).await {
                         break;
@@ -169,6 +200,7 @@ fn run_worker(
                 }
             };
             // The *same official client* survives across heartbeat RPC calls.
+            let mut terminal_mismatch = false;
             loop {
                 if stop.load(Ordering::Acquire) {
                     break;
@@ -187,7 +219,8 @@ fn run_worker(
                                     Some(format!("expected {expected}, observed {observed}"));
                             });
                             // Security identity mismatch is terminal, not an automatic retry.
-                            return;
+                            terminal_mismatch = true;
+                            break;
                         }
                         let version = info.server_version.to_string();
                         set(&shared, |s| {
@@ -219,15 +252,31 @@ fn run_worker(
                     }
                 }
             }
-            if !hold_or_stop(&stop, 500).await {
-                break;
+            // Join the official client's tasks before retrying or returning.
+            // Do not retain another client if cleanup fails.
+            let cleanup = tokio::time::timeout(Duration::from_secs(3), client.disconnect()).await;
+            if !matches!(cleanup, Ok(Ok(()))) {
+                set(&shared, |s| {
+                    s.attached = false;
+                    s.network_verified = false;
+                    s.state = "cleanup_failed".into();
+                    s.last_error = Some(if terminal_mismatch {
+                        "remote identity mismatch; disconnect not verified".into()
+                    } else {
+                        "remote RPC disconnect not verified".into()
+                    });
+                });
+                break 'owner;
+            }
+            if terminal_mismatch || !hold_or_stop(&stop, 500).await {
+                break 'owner;
             }
         }
     });
     set(&terminal_state, |s| {
         s.attached = false;
         s.network_verified = false;
-        if s.state != "identity_mismatch" {
+        if s.state != "identity_mismatch" && s.state != "cleanup_failed" {
             s.state = "stopped".into();
         }
     });
@@ -236,7 +285,7 @@ fn run_worker(
 #[cfg(not(feature = "official-kaspa-runtime-mainline"))]
 fn run_worker(
     _network: KgwNetwork,
-    _target: String,
+    _transport: RemoteTransport,
     shared: Arc<Mutex<KgwPersistentRemoteStatusV1>>,
     _stop: Arc<AtomicBool>,
 ) {
@@ -250,10 +299,27 @@ pub fn kgw_persistent_remote_start_v1(
     network: KgwNetwork,
     endpoint: &str,
 ) -> Result<KgwPersistentRemoteStatusV1, String> {
-    if expected_id(network).is_none() {
-        return Err("Testnet13 Remote session is not qualified".into());
-    }
     let target = valid_endpoint(endpoint)?;
+    start_remote_transport(network, RemoteTransport::Legacy(target))
+}
+
+/// Explicit trusted-native entry. Credential material is never serialized in status.
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+pub fn kgw_persistent_remote_start_scoped_v1(
+    network: KgwNetwork,
+    config: kaspa_grpc_client_mainline::ScopedRpcClientTls,
+) -> Result<KgwPersistentRemoteStatusV1, String> {
+    start_remote_transport(network, RemoteTransport::Scoped(config))
+}
+
+fn start_remote_transport(
+    network: KgwNetwork,
+    transport: RemoteTransport,
+) -> Result<KgwPersistentRemoteStatusV1, String> {
+    if expected_id(network).is_none() {
+        return Err("Experimental remote session is not qualified".into());
+    }
+    let target = transport.endpoint();
     let mut locked = owner().lock().map_err(|_| "remote owner lock poisoned")?;
     if locked.current.is_some() || locked.stopping {
         return Err("remote session already owned; explicit Stop required".into());
@@ -280,7 +346,7 @@ pub fn kgw_persistent_remote_start_v1(
     let thread_stop = Arc::clone(&stop);
     let thread = std::thread::Builder::new()
         .name("kgw-remote-rpc-session".into())
-        .spawn(move || run_worker(network, target, thread_shared, thread_stop))
+        .spawn(move || run_worker(network, transport, thread_shared, thread_stop))
         .map_err(|e| format!("cannot start remote session thread: {e}"))?;
     let result = snapshot(&status)?;
     locked.current = Some(Session {
@@ -301,10 +367,20 @@ pub fn kgw_persistent_remote_status_v1() -> Result<Option<KgwPersistentRemoteSta
 }
 
 pub fn kgw_persistent_remote_stop_v1() -> Result<KgwPersistentRemoteStatusV1, String> {
+    kgw_persistent_remote_stop_for_network_v1(None)
+}
+
+pub fn kgw_persistent_remote_stop_for_network_v1(expected: Option<KgwNetwork>) -> Result<KgwPersistentRemoteStatusV1, String> {
     let session = {
         let mut locked = owner().lock().map_err(|_| "remote owner lock poisoned")?;
         if locked.stopping {
             return Err("remote stop already in progress".into());
+        }
+        if let Some(network) = expected {
+            let current = locked.current.as_ref().ok_or("No RPC session is active")?;
+            if snapshot(&current.status)?.network != network.as_str() {
+                return Err("The RPC session belongs to another network".into());
+            }
         }
         let session = locked.current.take().ok_or("remote session not started")?;
         locked.stopping = true;
@@ -319,6 +395,9 @@ pub fn kgw_persistent_remote_stop_v1() -> Result<KgwPersistentRemoteStatusV1, St
         return Err("remote RPC session thread panicked; no verified Stop".into());
     }
     let mut status = result?;
+    if status.state == "cleanup_failed" {
+        return Err("remote RPC cleanup not verified; owner thread ended".into());
+    }
     status.state = "stopped".into();
     status.attached = false;
     status.network_verified = false;
@@ -329,6 +408,16 @@ pub fn kgw_persistent_remote_stop_v1() -> Result<KgwPersistentRemoteStatusV1, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_session_refuses_remote_before_claiming_owner() {
+        for endpoint in ["grpc://192.0.2.1:16110", "100.64.1.1:36229", "node.example:16110"] {
+            assert!(matches!(
+                kgw_persistent_remote_start_v1(KgwNetwork::Testnet10, endpoint),
+                Err(message) if message.contains(kaspa_gateway_rk_bridge::RPC_REQUIRES_MTLS)
+            ));
+        }
+    }
+
     #[test]
     fn strict_target_and_network_policy() {
         assert!(valid_endpoint("127.0.0.1:16110").is_ok());
@@ -343,6 +432,19 @@ mod tests {
         }
         assert!(expected_id(KgwNetwork::Testnet13).is_none());
     }
+    #[cfg(feature = "official-kaspa-runtime-mainline")]
+    #[test]
+    fn scoped_transport_identity_and_unsupported_network_gate() {
+        let config = kaspa_grpc_client_mainline::ScopedRpcClientTls::new(
+            "100.64.1.1:36229".parse().unwrap(), "kgw-qa.test".into(),
+            b"qa-ca".to_vec(), b"qa-cert".to_vec(), b"qa-key".to_vec(),
+        ).unwrap();
+        let t = RemoteTransport::Scoped(config.clone());
+        assert_eq!(t.endpoint(), "https://100.64.1.1:36229");
+        assert_eq!(t.clone().endpoint(), t.endpoint());
+        assert!(kgw_persistent_remote_start_scoped_v1(KgwNetwork::Testnet13, config).is_err());
+    }
+
     #[test]
     fn fail_closed_state_never_claims_connected() {
         let s = Arc::new(Mutex::new(KgwPersistentRemoteStatusV1 {

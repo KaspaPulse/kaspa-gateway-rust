@@ -1,3 +1,4 @@
+use kaspa_gateway_rk_bridge::network_profiles;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{
@@ -14,6 +15,7 @@ pub enum KgwNetwork {
     Mainnet,
     Testnet10,
     Testnet13,
+    Testnet14,
 }
 
 impl KgwNetwork {
@@ -22,6 +24,7 @@ impl KgwNetwork {
             "mainnet" => Ok(Self::Mainnet),
             "testnet" | "testnet10" => Ok(Self::Testnet10),
             "testnet13" | "tn13" => Ok(Self::Testnet13),
+            "tn14" | "testnet14" | "testnet-14" => Ok(Self::Testnet14),
             _ => Err(KgwServiceError::UnsupportedNetwork(value.to_string())),
         }
     }
@@ -31,6 +34,7 @@ impl KgwNetwork {
             Self::Mainnet => "mainnet",
             Self::Testnet10 => "testnet10",
             Self::Testnet13 => "testnet13",
+            Self::Testnet14 => "testnet14",
         }
     }
 
@@ -38,22 +42,20 @@ impl KgwNetwork {
         match self {
             Self::Mainnet | Self::Testnet10 => "stable",
             Self::Testnet13 => "dagknight",
+            Self::Testnet14 => "pq",
         }
     }
 
     pub fn revision(self) -> &'static str {
         match self {
             Self::Mainnet | Self::Testnet10 => "01b532e8b553523216471682649693af92f0fd16",
-            Self::Testnet13 => "ad45e241e6688a14901fd24dd8dc33c5c9a33f40",
+            Self::Testnet13 => "da829d7c80c097b36560ccebadfb4cc00c5f1eb3",
+            Self::Testnet14 => network_profiles::PQ_REV,
         }
     }
 
     pub fn rpc_endpoint(self) -> &'static str {
-        match self {
-            Self::Mainnet => "127.0.0.1:16110",
-            Self::Testnet10 => "127.0.0.1:16210",
-            Self::Testnet13 => "127.0.0.1:16210",
-        }
+        network_profiles::by_key(self.as_str()).expect("registered runtime network").rpc
     }
 
     pub fn stratum_listen(self) -> &'static str {
@@ -61,6 +63,7 @@ impl KgwNetwork {
             Self::Mainnet => "0.0.0.0:5555",
             Self::Testnet10 => "0.0.0.0:15555",
             Self::Testnet13 => "0.0.0.0:25555",
+            Self::Testnet14 => "127.0.0.1:35555",
         }
     }
 }
@@ -425,6 +428,7 @@ pub struct NodeSettings {
     pub effective_bridge: Option<kaspa_gateway_rk_bridge::EffectiveBridgeSettings>,
 
     pub bridge_internal_cpu_miner: bool,
+    pub bridge_internal_miner_backend: Option<String>,
     pub bridge_internal_cpu_miner_address: Option<String>,
     pub bridge_internal_cpu_miner_threads: Option<u16>,
     pub bridge_internal_cpu_miner_throttle_ms: Option<u64>,
@@ -492,6 +496,7 @@ impl NodeSettings {
             KgwNetwork::Mainnet => 16111_u16,
             KgwNetwork::Testnet10 => 16211_u16,
             KgwNetwork::Testnet13 => 16711_u16,
+            KgwNetwork::Testnet14 => 16811_u16,
         };
         let port = match raw {
             None => default_port,
@@ -564,6 +569,7 @@ impl NodeSettings {
             effective_bridge: None,
 
             bridge_internal_cpu_miner: false,
+            bridge_internal_miner_backend: None,
             bridge_internal_cpu_miner_address: None,
             bridge_internal_cpu_miner_threads: None,
             bridge_internal_cpu_miner_throttle_ms: None,
@@ -579,6 +585,10 @@ impl NodeSettings {
             KgwNetwork::Testnet10 => {
                 parts.push("--testnet".to_string());
                 parts.push("--netsuffix=10".to_string());
+            }
+            KgwNetwork::Testnet14 => {
+                parts.push("--testnet".to_string());
+                parts.push("--netsuffix=14".to_string());
             }
             KgwNetwork::Testnet13 => {
                 parts.push("--testnet".to_string());
@@ -728,6 +738,9 @@ impl NodeSettings {
         &mut self,
         effective: EffectiveNodeSettings,
     ) -> Result<(), KgwServiceError> {
+        if self.network == KgwNetwork::Testnet14 && (effective.enable_unsynced_mining || effective.override_params_file.is_some() || effective.unsafe_rpc) {
+            return Err(KgwServiceError::InvalidEffectiveNodeSettings("TN14 requires standard consensus parameters, safe RPC and synchronized mining".into()));
+        }
         effective.validate()?;
         self.p2p_listen = effective.p2p_listen.clone();
         self.rpc_endpoint = effective.rpc_listen.clone();
@@ -776,6 +789,7 @@ impl NodeSettings {
         .chain(if self.bridge_internal_cpu_miner {
             vec![
                 "--internal-cpu-miner".to_string(),
+                self.bridge_internal_miner_backend.as_ref().map(|v| format!("--internal-miner-backend={v}")).unwrap_or_default(),
                 self.bridge_internal_cpu_miner_address
                     .as_ref()
                     .map(|address| format!("--internal-cpu-miner-address={}", address))
@@ -1020,6 +1034,7 @@ impl ControllerState {
             KgwNetwork::Mainnet,
             KgwNetwork::Testnet10,
             KgwNetwork::Testnet13,
+            KgwNetwork::Testnet14,
         ] {
             slots.insert(network, RuntimeSlotStatus::new(network));
         }
@@ -1145,6 +1160,7 @@ impl KgwServiceController {
             KgwNetwork::Mainnet,
             KgwNetwork::Testnet10,
             KgwNetwork::Testnet13,
+            KgwNetwork::Testnet14,
         ] {
             let slot = state
                 .slots
@@ -1734,5 +1750,25 @@ mod remote_connection_attestation_tests {
                 .unwrap_or_default()
                 .contains("inprocess bridge owner not verified")
         );
+    }
+}
+
+#[cfg(test)]
+mod pq_network_tests {
+    use super::*;
+    #[test]
+    fn tn14_identity_and_settings() {
+        for p in &network_profiles::NETWORKS {
+            let net=KgwNetwork::parse(p.key).unwrap();
+            assert_eq!(net.rpc_endpoint(),p.rpc);
+            assert_eq!(net.as_str(),p.key);
+        }
+        for name in ["tn14", "testnet14", "testnet-14"] {
+            let net=KgwNetwork::parse(name).unwrap();
+            assert_eq!(net,KgwNetwork::Testnet14);
+            assert_eq!(net.branch(),"pq");
+        }
+        assert_ne!(KgwNetwork::parse("testnet").unwrap(), KgwNetwork::Testnet14);
+        assert!(KgwNetwork::parse("testnet15").is_err());
     }
 }

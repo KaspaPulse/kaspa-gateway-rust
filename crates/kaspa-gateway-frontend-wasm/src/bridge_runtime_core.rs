@@ -1,3 +1,4 @@
+use crate::bridge_frontend_helpers::bridge_copy;
 use js_sys::{Date, Function, JSON, Object, Promise, Reflect};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -11,7 +12,7 @@ thread_local! {
     static R51_LAST_ACTIVITY_NOTICE: RefCell<BTreeMap<String, f64>> = const { RefCell::new(BTreeMap::new()) };
     static R51_STATUS_IN_FLIGHT: RefCell<BTreeMap<String, Promise>> = const { RefCell::new(BTreeMap::new()) };
     static R51_LOGS_IN_FLIGHT: RefCell<BTreeMap<String, Promise>> = const { RefCell::new(BTreeMap::new()) };
-    static R51_LIVE_TIMER: RefCell<JsValue> = const { RefCell::new(JsValue::UNDEFINED) };
+    static R51_LIVE_TIMER: RefCell<Option<BridgeTimer>> = const { RefCell::new(None) };
 }
 
 fn global() -> JsValue {
@@ -134,7 +135,12 @@ fn set_runtime_error_inner(net: &str, error_text: &JsValue, error_source: &JsVal
     if !present(&error_node) {
         return false;
     }
-    let message = js_or_empty(error_text).trim().to_owned();
+    let raw = js_or_empty(error_text);
+    let message = if raw.contains("KGW_RPC_REQUIRES_MTLS") {
+        crate::bridge_tab::rpc_mtls_message()
+    } else {
+        raw.trim().to_owned()
+    };
     set(&error_node, "textContent", &JsValue::from_str(&message));
     set(
         &error_node,
@@ -200,11 +206,11 @@ fn mark_restart_required_inner(net: &str) -> bool {
     set(
         &authority,
         "textContent",
-        &JsValue::from_str(if running {
+        &JsValue::from_str(&bridge_copy(if running {
             "Restart required to apply changed effective settings"
         } else {
             "Effective settings apply on next Start"
-        }),
+        })),
     );
     set(
         &dataset(&authority),
@@ -515,11 +521,15 @@ fn r51_logs_task(net: &str, callbacks: &JsValue) -> Promise {
 
 fn r51_status_task(net: &str, callbacks: &JsValue) -> Option<Promise> {
     if r51_transition_active(callbacks, net) {
+        if net=="testnet10" {crate::bridge_independent_miner_ui::clear();}
         return None;
     }
     if let Some(existing) = R51_STATUS_IN_FLIGHT.with(|items| items.borrow().get(net).cloned()) {
         return Some(existing);
     }
+    // Bind the whole observation to the original owner-status invocation,
+    // not merely the later device-status reply.
+    let miner_stamp=crate::bridge_independent_miner_ui::observation_stamp();
     let net_owned = net.to_owned();
     let callbacks_owned = callbacks.clone();
     let promise = future_to_promise(async move {
@@ -619,11 +629,11 @@ fn r51_status_task(net: &str, callbacks: &JsValue) -> Option<Promise> {
                         set(
                             &authority,
                             "textContent",
-                            &JsValue::from_str(if running {
+                            &JsValue::from_str(&bridge_copy(if running {
                                 "Effective settings are active for this runtime"
                             } else {
                                 "Effective settings apply on next Start"
-                            }),
+                            })),
                         );
                         set(
                             &dataset(&authority),
@@ -633,8 +643,15 @@ fn r51_status_task(net: &str, callbacks: &JsValue) -> Option<Promise> {
                     }
                 }
                 r51_maybe_activity_notice(&net_owned, &status);
+                if net_owned=="testnet10" {
+                    let pid=last_field(&fields,"independent_owner_worker_pid").and_then(|v|v.parse::<u32>().ok()).unwrap_or(0);
+                    let epoch=last_field(&fields,"independent_owner_bridge_epoch").unwrap_or("").to_owned();
+                    let channel=running && runtime_error.is_empty() && role=="bridge" && network=="testnet10" && last_field(&fields,"independent_owner_channel_established")==Some("true") && !r51_transition_active(&callbacks_owned,&net_owned);
+                    crate::bridge_independent_miner_ui::refresh(pid,epoch,channel,miner_stamp).await;
+                }
             }
             Err(error) => {
+                if net_owned=="testnet10"{crate::bridge_independent_miner_ui::clear();}
                 let message = format!(
                     "Status refresh failed: {}",
                     normalize_runtime_error_value(&error)
@@ -657,50 +674,90 @@ fn r51_status_task(net: &str, callbacks: &JsValue) -> Option<Promise> {
     Some(promise)
 }
 
-async fn r51_refresh_one_impl(net: String, callbacks: JsValue) {
-    let logs = r51_logs_task(&net, &callbacks);
+struct BridgeTimer {
+    id: JsValue,
+    _callback: Closure<dyn FnMut()>,
+}
+
+impl Drop for BridgeTimer {
+    fn drop(&mut self) {
+        let _ = call1(&window(), "clearInterval", &self.id);
+    }
+}
+
+// A background panel only needs occasional log snapshots for known idle owners.
+// Missing or ambiguous state, lifecycle transitions and manual refreshes stay live.
+fn log_due(background: bool, tick: u8, transitioning: bool, last: Option<&str>) -> bool {
+    if !background || tick == 0 || transitioning {
+        return true;
+    }
+    let Some(status) = last else { return true };
+    let fields = parse_runtime_fields_text(status);
+    last_field(&fields, "running") != Some("false")
+        || status.contains("running=true")
+        || status.contains("bridge_owner_active=true")
+        || !runtime_error_text(status).is_empty()
+}
+
+async fn r51_refresh_one_impl(net: String, callbacks: JsValue, background: bool, tick: u8) {
+    let logs = if !background || tick == 0 {
+        true
+    } else {
+        let transitioning = r51_transition_active(&callbacks, &net);
+        R51_LAST_STATUS.with(|items| {
+            log_due(background, tick, transitioning, items.borrow().get(&net).map(String::as_str))
+        })
+    };
+    let logs = logs.then(|| r51_logs_task(&net, &callbacks));
     let status = r51_status_task(&net, &callbacks);
-    let _ = JsFuture::from(logs).await;
+    if let Some(logs) = logs {
+        let _ = JsFuture::from(logs).await;
+    }
     if let Some(status) = status {
         let _ = JsFuture::from(status).await;
     }
 }
 
 fn r51_refresh_all_impl(_reason: &str, callbacks: &JsValue) {
+    refresh_networks(callbacks, false, 0);
+}
+
+fn refresh_networks(callbacks: &JsValue, background: bool, tick: u8) {
     for net in crate::bridge_frontend_helpers::bridge_r51_keys().iter() {
         let net = text(&net);
         if !net.is_empty() {
-            spawn_local(r51_refresh_one_impl(net, callbacks.clone()));
+            spawn_local(r51_refresh_one_impl(net, callbacks.clone(), background, tick));
         }
     }
 }
 
 fn r51_start_live_refresh_impl(callbacks: JsValue) {
-    R51_LIVE_TIMER.with(|timer| {
-        let existing = timer.borrow().clone();
-        if present(&existing) {
-            let _ = call1(&window(), "clearInterval", &existing);
-        }
-    });
+    R51_LIVE_TIMER.with(|timer| drop(timer.borrow_mut().take()));
     r51_refresh_all_impl("initial", &callbacks);
-    let poll_callbacks = callbacks.clone();
+    let mut tick = 0_u8;
     let callback = Closure::wrap(Box::new(move || {
-        r51_refresh_all_impl("poll", &poll_callbacks);
+        tick = (tick + 1) % 10;
+        let document = property(&window(), "document");
+        let panel = query(&document, "#kaspa-bridge");
+        let background = property(&document, "hidden").as_bool() == Some(true)
+            || property(&panel, "hidden").as_bool() == Some(true);
+        refresh_networks(&callbacks, background, tick);
     }) as Box<dyn FnMut()>);
-    let timer = call2(
+    if let Some(id) = call2(
         &window(),
         "setInterval",
         callback.as_ref(),
         &JsValue::from_f64(R51_LIVE_REFRESH_MS),
-    )
-    .unwrap_or(JsValue::UNDEFINED);
-    R51_LIVE_TIMER.with(|value| *value.borrow_mut() = timer);
-    callback.forget();
+    ) {
+        R51_LIVE_TIMER.with(|slot| {
+            *slot.borrow_mut() = Some(BridgeTimer { id, _callback: callback });
+        });
+    }
 }
 
 #[wasm_bindgen(js_name = bridgeR51RefreshOne)]
 pub async fn bridge_r51_refresh_one(net: String, _reason: String, callbacks: JsValue) {
-    r51_refresh_one_impl(net, callbacks).await;
+    r51_refresh_one_impl(net, callbacks, false, 0).await;
 }
 
 #[wasm_bindgen(js_name = bridgeR51RefreshAll)]
@@ -773,7 +830,7 @@ pub fn bridge_r51_set_runtime_buttons(
         set(
             &policy_status,
             "textContent",
-            &JsValue::from_str(&format!("{process_label} | Readiness: {readiness}")),
+            &JsValue::from_str(&format!("{}: {} | {}: {}", bridge_copy("Bridge"), bridge_copy(&process), bridge_copy("Readiness"), bridge_copy(readiness))),
         );
         set(
             &dataset(&policy_status),
@@ -789,7 +846,7 @@ pub fn bridge_r51_set_runtime_buttons(
     let observation = crate::settings_runtime::runtime_observation_summary(
         fields.clone(),
         JsValue::from_bool(running),
-        JsValue::from_bool(net != "mainnet"),
+        JsValue::from_bool(false),
     )
     .unwrap_or_default();
     // Runtime owner is authoritative *after* Start: show real bound endpoints.
@@ -809,8 +866,16 @@ pub fn bridge_r51_set_runtime_buttons(
     } else {
         String::new()
     };
+    // Report both device categories without inferring a second live engine
+    // from a single-backend native observation. Keep controls untouched.
+    let language = property(&property(&property(&global(), "document"), "documentElement"), "lang")
+        .as_string().unwrap_or_else(|| "en".to_string());
+    let devices = crate::settings_runtime::runtime_device_overview(
+        fields.clone(), running, net.clone(), language,
+    ).unwrap_or_default();
+    let device_details = if devices.is_empty() { String::new() } else { format!(" | {devices}") };
     let summary_text = format!(
-        "{process_label} | Profile: {profile} | Startup readiness: {} | {observation}{actual_listeners}",
+        "{process_label} | Profile: {profile} | Startup readiness: {} | {observation}{actual_listeners}{device_details}",
         readiness
     );
     let _ = crate::render_status_summary(summary, JsValue::from_str(&summary_text));
@@ -821,20 +886,23 @@ pub fn bridge_r51_set_runtime_buttons(
     if present(&live_endpoints) {
         let message = if running && !runtime_stratum.is_empty() {
             format!(
-                "LIVE Stratum: {} | LIVE Prometheus: {} (reported by native worker)",
+                "{}: {} | {}: {} {}",
+                bridge_copy("LIVE Stratum"),
                 runtime_stratum,
+                bridge_copy("LIVE Prometheus"),
                 if runtime_prom.is_empty() {
                     "disabled"
                 } else {
                     runtime_prom.as_str()
-                }
+                },
+                bridge_copy("(reported by native worker)")
             )
         } else if running {
             "LIVE listeners: awaiting native worker status; not yet verified.".to_owned()
         } else {
             "LIVE listeners: stopped. See resolved instance ports for next Start.".to_owned()
         };
-        set(&live_endpoints, "textContent", &JsValue::from_str(&message));
+        set(&live_endpoints, "textContent", &JsValue::from_str(&bridge_copy(&message)));
     }
 
     let empty = crate::bridge_frontend_helpers::bridge_by_id(
@@ -856,7 +924,7 @@ pub fn bridge_r51_set_runtime_buttons(
         } else {
             "Bridge is stopped. Start Bridge checks the configured node connection before starting the service.".to_owned()
         };
-        set(&empty, "textContent", &JsValue::from_str(&empty_text));
+        set(&empty, "textContent", &JsValue::from_str(&bridge_copy(&empty_text)));
     }
 
     let settings_invalid = present(&query(&panel, r#"[aria-invalid="true"]"#))
@@ -884,7 +952,7 @@ pub fn bridge_r51_set_runtime_buttons(
         } else {
             "Start Bridge"
         };
-        set(&next, "textContent", &JsValue::from_str(next_text));
+        set(&next, "textContent", &JsValue::from_str(&bridge_copy(next_text)));
         set(
             &dataset(&next),
             "nextAction",
@@ -1245,5 +1313,29 @@ mod tests {
             "external",
             "--node-mode=external"
         ));
+    }
+}
+
+#[cfg(test)]
+mod background_log_tests {
+    use super::log_due;
+
+    #[test]
+    fn idle_hidden_logs_keep_a_periodic_snapshot() {
+        let idle = Some("role=bridge;running=false;runtime_error=none");
+        assert_eq!((0..10).filter(|i| log_due(true, *i, false, idle)).count(), 1);
+        assert!(log_due(false, 3, false, idle));
+        assert!(log_due(true, 3, true, idle));
+    }
+
+    #[test]
+    fn running_unknown_and_error_logs_remain_live() {
+        for state in [
+            None, Some(""), Some("running=true"),
+            Some("running=false;bridge_owner_active=true"),
+            Some("running=false;runtime_error=failed"),
+        ] {
+            assert!(log_due(true, 5, false, state));
+        }
     }
 }

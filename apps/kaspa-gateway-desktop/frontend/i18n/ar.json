@@ -1,6 +1,261 @@
 {
-  "explorerCompact": {"from": "من:","to": "إلى:","export": "تصدير:","reset": "إعادة","fontSize": "حجم الخط:","address": "عنوان Kaspa","transactions": "بحث المعاملات","direction": "الاتجاه","type": "النوع","csv": "CSV","html": "HTML","pdf": "PDF"},
-
+  "nodeV66": {
+    "mainnet": "الشبكة الرئيسية",
+    "testnet10": "شبكة الاختبار 10",
+    "testnet13": "شبكة الاختبار 13",
+    "reconciling": "جارٍ التحقق",
+    "live": "مراقبة العقدة",
+    "effective": "إعدادات العقدة الفعلية",
+    "copy": "نسخ أمر التشغيل",
+    "dir": "نسخ مسار البيانات",
+    "resources": "خيوط المعالج المتاحة {threads} · المحددة {configured} · معامل الذاكرة {ram}",
+    "idle": "لا توجد عملية نشطة",
+    "owner": "عملية يديرها التطبيق",
+    "status": "العقدة · {state} | الجاهزية · {ready}",
+    "stopped": "متوقفة",
+    "running": "تعمل",
+    "starting": "جارٍ التشغيل",
+    "stopping": "جارٍ الإيقاف",
+    "ready": "جاهزة",
+    "notReady": "غير جاهزة",
+    "waiting": "بانتظار البيانات",
+    "networking": "الشبكة",
+    "performance": "الأداء",
+    "storage": "التخزين",
+    "logging": "السجلات"
+  },
+  "bridgeControl": {
+    "testnet14": "شبكة الاختبار 14",
+    "tn14Prompt": "هل تريد تفعيل شبكة الاختبار 14 التجريبية؟",
+    "tn14Policy": "شبكة PQ تجريبية. أضف نظيرًا موثوقًا لشبكة TN14 في إعدادات العقدة. التعدين غير متاح.",
+    "tn14Miner": "التعدين معطّل حتى يجتاز المحرك اختبارات TN14.",
+    "tn14Log": "لا توجد جلسة تعدين على TN14.",
+    "tn14Monitor": "يمكنك متابعة سجل اتصال RPC في مراقبة الجسر."
+  },
+  "bridgeNative": {
+    "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.": "شبكة PQ تجريبية. أضف نظيرًا موثوقًا لشبكة TN14 في إعدادات العقدة. التعدين غير متاح.",
+    "Validated native options. Embedded library.": "تم التحقق من إعدادات الجسر المدمج.",
+    "Testnet reward address (next manual Start)": "عنوان مكافأة شبكة الاختبار عند التشغيل اليدوي التالي",
+    "Mining / Reward Address": "عنوان مكافأة التعدين",
+    "Enable Internal Mining": "تفعيل التعدين المدمج",
+    "Mining Backend": "محرك التعدين",
+    "CPU Threads": "عدد خيوط المعالج",
+    "Manual mining": "التعدين اليدوي",
+    "Prepare controls on the next bridge start": "تجهيز التحكم اليدوي عند تشغيل الجسر القادم",
+    "Select an external node and disable legacy mining. Start CPU or GPU separately in its tab.": "اختر عقدة خارجية وعطّل التعدين القديم. شغّل المعالج أو البطاقة من تبويبه بشكل مستقل.",
+    "No current controlled bridge observation": "لا توجد قراءة حديثة من الجسر المتحكم به",
+    "No supported GPU reported": "لم تُبلّغ الجلسة عن بطاقة مدعومة",
+    "Stop all miners": "إيقاف المعدّنين",
+    "Local bridge": "الجسر المحلي",
+    "Start": "تشغيل",
+    "Stop": "إيقاف",
+    "Start Bridge": "تشغيل الجسر",
+    "Enable Profile in Settings": "فعّل الملف من الإعدادات",
+    "Review Settings": "مراجعة الإعدادات",
+    "Profile enabled": "تفعيل الملف",
+    "Experimental - opt-in required": "تجريبية وتتطلب التفعيل",
+    "Use Bridge Settings to select an external node or an in-process node.": "اختر العقدة الخارجية أو المدمجة من إعدادات الجسر.",
+    "Effective settings apply on next Start": "تُطبّق الإعدادات عند التشغيل التالي",
+    "Effective settings are active for this runtime": "الإعدادات المطبّقة سارية في الجلسة الحالية",
+    "Restart required to apply changed effective settings": "أعد تشغيل الجسر لتطبيق التغييرات",
+    "Effective bridge settings": "إعدادات الجسر المطبّقة",
+    "Copy settings": "نسخ الإعدادات",
+    "Restore Defaults": "استعادة الإعدادات الافتراضية",
+    "Set as Defaults": "تعيين كإعدادات افتراضية",
+    "Restore uses KaspaGateway defaults. Settings apply on the next Start.": "تستعيد هذه العملية إعدادات KaspaGateway الافتراضية. تُطبّق التغييرات عند التشغيل التالي.",
+    "Validated native library options. Only applicable values and overrides are shown. This is a settings preview, not a shell command.": "تعرض المعاينة خيارات المكتبة والقيم المطبّقة.",
+    "Check connection": "فحص الاتصال",
+    "Connection": "الاتصال",
+    "General": "عام",
+    "Advanced": "متقدم",
+    "Internal Mining (CPU / CUDA)": "التعدين الداخلي (CPU / CUDA)",
+    "Stratum difficulty": "صعوبة Stratum",
+    "Ports": "المنافذ",
+    "Monitoring": "المراقبة",
+    "Instances": "نسخ الجسر",
+    "In-Processor": "العقدة المدمجة",
+    "Difficulty": "الصعوبة",
+    "Logging / Diagnostics": "السجلات والتشخيص",
+    "Dangerous": "إعدادات حساسة",
+    "Legacy internal miner": "المعدّن الداخلي السابق",
+    "external": "عقدة خارجية",
+    "inprocess": "عقدة مدمجة",
+    "Bridge": "الجسر",
+    "Profile": "الملف",
+    "Readiness": "الجاهزية",
+    "Startup readiness": "جاهزية التشغيل",
+    "Sync": "المزامنة",
+    "RPC error": "خطأ RPC",
+    "LIVE Stratum": "منفذ Stratum الفعلي",
+    "LIVE Prometheus": "منفذ Prometheus الفعلي",
+    "Enabled": "مفعّل",
+    "Disabled": "معطّل",
+    "Stopped": "متوقف",
+    "Starting": "جارٍ التشغيل",
+    "Stopping": "جارٍ الإيقاف",
+    "Running": "يعمل",
+    "Faulted": "متعطّل",
+    "Ready": "جاهز",
+    "Not ready": "غير جاهز",
+    "Awaiting telemetry": "بانتظار بيانات التشغيل",
+    "Waiting for node sync": "بانتظار مزامنة العقدة",
+    "Waiting for RPC": "بانتظار اتصال RPC",
+    "Available": "متاح",
+    "Unavailable": "غير متاح",
+    "Unknown": "غير معروف",
+    "Not reported": "لا توجد قراءة",
+    "Synchronized": "متزامن",
+    "Not synchronized": "غير متزامن",
+    "Failed": "فشل",
+    "Error": "خطأ",
+    "Starting bridge": "جارٍ تشغيل الجسر",
+    "LIVE listeners: stopped. See resolved instance ports for next Start.": "منافذ الاستماع متوقفة. تظهر منافذ التشغيل التالي في إعدادات الجسر.",
+    "LIVE listeners: awaiting native worker status; not yet verified.": "جارٍ التحقق من منافذ الاستماع الفعلية.",
+    "(reported by native worker)": "(من خدمة الجسر)",
+    "Bridge failed. Review the error in Settings and the logs below.": "تعطّل الجسر. راجع الخطأ في الإعدادات والسجلات.",
+    "Bridge is running. Waiting for log output.": "الجسر يعمل. بانتظار رسائل السجل.",
+    "Bridge is stopped. Start Bridge to start its owned node and Stratum service.": "الجسر متوقف. شغّله لبدء العقدة المدمجة وخدمة Stratum.",
+    "Bridge is stopped. Start Bridge checks the configured node connection before starting the service.": "الجسر متوقف. عند تشغيله يُفحص اتصال العقدة قبل بدء الخدمة.",
+    "Bridge is starting. Waiting for runtime output.": "جارٍ تشغيل الجسر. بانتظار بيانات الخدمة.",
+    "Bridge is stopping. Waiting for runtime output.": "جارٍ إيقاف الجسر. بانتظار بيانات الخدمة.",
+    "Official Rusty Kaspa. External local-node mode is recommended for mining bridges.": "تستخدم هذه الشبكة Rusty Kaspa الرسمي. يُوصى بتوصيل جسر التعدين بعقدة محلية خارج عملية الجسر.",
+    "Experimental network. Disabled by default and requires explicit opt-in. The bundled Testnet13 node has no DNS seeders. For public sync, set a trusted Testnet13 peer in the node's Connect or Add Peer settings.": "شبكة تجريبية تتطلب التفعيل. لمزامنة عقدة TN13 مع الشبكة العامة، أضف نظيرًا موثوقًا في إعدادات اتصال العقدة.",
+    "Local bridge stopped. Remote mining may be active; verify its authoritative status in the control center above.": "الجسر المحلي متوقف. اختر الجسر الموثّق للاطلاع على تعدين العقدة البعيدة."
+  },
+  "rc21SimpleStartup": {
+    "gui": "تشغيل البرنامج عند تسجيل الدخول إلى Windows",
+    "node": "تشغيل العقدة مع الكمبيوتر",
+    "bridge": "تشغيل الجسر مع الكمبيوتر",
+    "pending": "تفضيلات محفوظة فقط؛ التشغيل التلقائي غير متاح بعد.",
+    "saved": "حُفظ الاختيار؛ التشغيل التلقائي غير متاح بعد.",
+    "saving": "جارٍ الحفظ…",
+    "conflict": "اختيارات متعارضة. لا يمكن للجسر المدمج والعقدة المستقلة امتلاك الشبكة نفسها تلقائيًا.",
+    "modeChanged": "تغير نمط الجسر. ألغِ اختيار بدء التشغيل ثم اختره مجددًا.",
+    "unavailable": "التشغيل التلقائي غير متاح لهذا التكوين.",
+    "error": "تعذّر حفظ تفضيلات بدء التشغيل. أعد فتح البرنامج للمحاولة.",
+    "loading": "جارٍ تحميل تفضيلات بدء التشغيل…",
+    "testnet13": "شبكة الاختبار 13",
+    "bridges": "الجسور",
+    "mainnet": "الشبكة الرئيسية",
+    "testnet10": "شبكة الاختبار 10"
+  },
+  "rc21Startup": {
+    "tab": "بدء التشغيل",
+    "heading": "التشغيل التلقائي",
+    "draftHelp": "تفضيلات تجريبية فقط. حفظ المسودة لا يشغّل أي مكوّن.",
+    "host": "الجهاز",
+    "loginTitle": "بدء الواجهة عند تسجيل الدخول (اختبار معزول)",
+    "loginHelp": "بدء الواجهة فقط بعد موافقة صريحة. لا يشغّل العقد أو الجسور أو المعدّنات.",
+    "loginEnable": "تفعيل بدء الواجهة مع Windows",
+    "loginDisable": "تعطيل بدء الواجهة مع Windows",
+    "loginRefresh": "تحديث حالة بدء الواجهة",
+    "loginChecking": "جارٍ التحقق من تسجيل بدء التشغيل في Windows…",
+    "draftGui": "بدء الواجهة عند تسجيل الدخول (مسودة)",
+    "nodes": "العقد",
+    "mainnet": "الشبكة الرئيسية",
+    "testnet10": "شبكة الاختبار 10",
+    "mainRetry": "استعادة تشغيل الشبكة الرئيسية",
+    "testRetry": "استعادة تشغيل شبكة الاختبار 10",
+    "bridgePrefs": "تفضيلات الجسور",
+    "bridgeHelp": "معرّفات في المسودة؛ لم تُعتمد هوية الجسور الفعلية بعد.",
+    "addBridge": "إضافة تفضيل جسر",
+    "reload": "إعادة التحميل",
+    "saveDraft": "حفظ المسودة",
+    "disableDraft": "تعطيل المسودة",
+    "qaTitle": "خدمات الاختبار المعزولة",
+    "qaHelp": "تحكم يدوي بخدمات الاختبار فقط. التفعيل الإنتاجي ما زال معلّقًا.",
+    "qaRefresh": "تحديث حالة خدمات الاختبار",
+    "osTitle": "حالة Windows ومكونات التشغيل (للقراءة فقط)",
+    "osRefresh": "تحديث الحالة الفعلية",
+    "notObserved": "لم تُفحص الحالة بعد",
+    "notLoaded": "لم تُحمّل بعد",
+    "bridgeId": "المعرّف",
+    "network": "الشبكة",
+    "mode": "النمط",
+    "external": "خارجي",
+    "inprocess": "مدمج داخل العملية",
+    "enable": "تفعيل",
+    "retry": "إعادة المحاولة بعد الفشل",
+    "remove": "حذف",
+    "checking": "جارٍ التحقق…",
+    "draftVerified": "تم التحقق من المسودة؛ التفعيل التلقائي غير متاح.",
+    "draftError": "تعذّر تنفيذ عملية المسودة. راجع التفاصيل التقنية.",
+    "windowsLogin": "بدء واجهة Windows",
+    "active": "نشط",
+    "yes": "نعم",
+    "no": "لا",
+    "unknown": "غير معروف",
+    "enabled": "مفعّل",
+    "disabled": "معطّل",
+    "conflict": "تعارض",
+    "unavailable": "غير متاح",
+    "missing": "غير مثبّت",
+    "stopped": "متوقف",
+    "running": "يعمل",
+    "startPending": "جارٍ التشغيل",
+    "stopPending": "جارٍ الإيقاف",
+    "paused": "متوقف مؤقتًا",
+    "pausePending": "جارٍ التعليق",
+    "continuePending": "جارٍ الاستئناف",
+    "loginActive": "مسجّل ومفعّل للواجهة فقط.",
+    "loginDisabled": "بدء الواجهة عند تسجيل الدخول معطّل.",
+    "loginConflict": "تسجيل مختلف؛ تُرك دون تغيير.",
+    "loginMismatch": "التسجيل لا يطابق الاعتماد؛ بدء التشغيل معلّق.",
+    "loginUnavailable": "يلزم تثبيت نسخة اختبار معزولة ومعتمدة.",
+    "loginError": "الحالة غير معروفة. حدّثها قبل إجراء تغيير آخر.",
+    "mainNode": "عقدة الشبكة الرئيسية",
+    "testNode": "عقدة شبكة الاختبار 10",
+    "mainBridge": "الجسر الخارجي للشبكة الرئيسية",
+    "testBridge": "الجسر الخارجي لشبكة الاختبار 10",
+    "bindingOk": "الربط موثّق",
+    "bindingHeld": "الربط غير متاح",
+    "parentPid": "معرّف عملية الخدمة",
+    "workerPid": "معرّف عملية العامل",
+    "startQa": "تشغيل اختباري",
+    "stopQa": "إيقاف آمن",
+    "checkingServices": "جارٍ التحقق من حالة خدمات Windows…",
+    "startRequested": "طُلب التشغيل",
+    "stopRequested": "طُلب الإيقاف",
+    "requestSubmitted": "أُرسل الطلب؛ راجع الحالة الفعلية أعلاه.",
+    "servicesRefreshed": "تم تحديث حالة الخدمات. التفعيل الإنتاجي معلّق.",
+    "servicesError": "الحالة غير معروفة أو رُفض الإجراء. راجع التفاصيل التقنية.",
+    "serviceMissing": "خدمة الاختبار المعزولة غير مثبّتة؛ لا تتوفر إجراءات.",
+    "startAvailable": "التشغيل اليدوي الاختباري متاح بعد التحقق.",
+    "stopAvailable": "تم التحقق من مالك الخدمة؛ الإيقاف الآمن متاح.",
+    "transition": "الخدمة في حالة انتقالية أو غير موثّقة؛ التحكم معلّق.",
+    "dependent": "أوقف الجسر التابع الموثّق أولًا.",
+    "dependentNode": "العقدة الاختبارية التابعة لا تعمل.",
+    "unsynced": "مزامنة العقدة غير مكتملة؛ تشغيل الجسر معلّق.",
+    "ownerUnverified": "تعذّر التحقق من مالك الخدمة أو منفذ الاستماع.",
+    "bindingInvalid": "تعذّر التحقق من اعتماد الخدمة المثبّتة أو ربطها.",
+    "accessDenied": "صلاحيات التحكم بخدمة Windows غير كافية.",
+    "portUnavailable": "منفذ الاتصال المحلي المطلوب غير متاح.",
+    "technical": "التفاصيل التقنية (النص الأصلي)",
+    "checkingOs": "جارٍ فحص Windows ومكونات التشغيل المملوكة…",
+    "osError": "تعذّر الفحص؛ الحالة غير معروفة.",
+    "osScope": "نطاق القراءة: الخدمات الإنتاجية والعوامل المملوكة لهذه الواجهة. لا يُفترض توقف العقد الخارجية.",
+    "nodeRole": "عقدة",
+    "bridgeRole": "جسر",
+    "notOwned": "لم يُتحقق من عامل نشط مملوك لهذه الواجهة.",
+    "observedRunning": "العامل المملوك للواجهة يعمل بحسب الفحص.",
+    "osConflict": "التسجيل الحالي يخص ملفًا تنفيذيًا آخر؛ تُرك دون تغيير.",
+    "exitCode": "رمز خروج Windows",
+    "osLogin": "بدء Windows"
+  },
+  "explorerCompact": {
+    "from": "من:",
+    "to": "إلى:",
+    "export": "تصدير:",
+    "reset": "إعادة",
+    "fontSize": "حجم الخط:",
+    "address": "عنوان Kaspa",
+    "transactions": "بحث المعاملات",
+    "direction": "الاتجاه",
+    "type": "النوع",
+    "csv": "CSV",
+    "html": "HTML",
+    "pdf": "PDF"
+  },
   "kgwExplorerKcvNav": {
     "sections": "أقسام المستكشف",
     "blocksTransactions": "البلوكات والمعاملات",
@@ -10,6 +265,7 @@
     "title": "التحقق من العقود",
     "tagline": "العثور على معاملة لا يثبت العقد. تحقّق من المطالبات بصورة مستقلة.",
     "search": "البحث في بيانات كاسبا",
+    "inputPlaceholder": "عنوان كاسبا أو معرّف معاملة أو عهد",
     "searchNote": "يستخدم البرنامج واجهات API العامة عند طلب البحث؛ ولا يحتاج إلى عقدة كاسبا محلية. بيانات المزود ليست إثباتًا مستقلًا لصحة العهد.",
     "type": "نوع البحث",
     "address": "عنوان كاسبا",
@@ -46,8 +302,10 @@
     "authorizedOutputs": "المخرجات المصرح بها (JSON)",
     "verifyClaim": "التحقق من الادعاء المقدم"
   },
-  "kgwSettingsNav": {"filesLogs": "الملفات والسجلات"},
-"actions": {
+  "kgwSettingsNav": {
+    "filesLogs": "الملفات والسجلات"
+  },
+  "actions": {
     "add": "إضافة",
     "backup": "نسخ احتياطي",
     "browse": "تصفح...",
@@ -157,13 +415,6 @@
       }
     }
   },
-  "analysis.counterparties": "الأطراف المقابلة",
-  "analysis.counterparty": "الطرف المقابل",
-  "analysis.incoming": "الوارد",
-  "analysis.net": "الصافي",
-  "analysis.noCounterpartyRowsAvailable": "لا توجد صفوف أطراف مقابلة متاحة.",
-  "analysis.outgoing": "الصادر",
-  "analysis.transactions": "المعاملات",
   "app": {
     "title": "بوابة كاسبا"
   },
@@ -2098,21 +2349,26 @@
       },
       "search": {
         "log": {
-          "text": "Search log text..."
+          "text": "ابحث في السجل..."
         }
       },
       "log": {
         "font": {
-          "size": "Log font size"
+          "size": "حجم خط السجل"
         }
       },
       "application": {
         "log": {
-          "output": "Application log output"
+          "output": "سجل التطبيق"
         }
       }
     },
     "settings": {
+      "database": {
+        "scope": {
+          "help": "تشمل عمليتا النسخ الاحتياطي والاستعادة قواعد البيانات الأربع، بما فيها Transactions.sqlite. يعيد الحذف تهيئة قاعدة DuckDB المحددة فقط؛ ولا يمكن حذف سجل SQLite من هنا."
+        }
+      },
       "api": {
         "and": {
           "amp": {
@@ -2122,7 +2378,7 @@
             "tabs": "API and performance tabs"
           }
         },
-        "key": "api_key"
+        "key": "مفتاح API"
       },
       "english": {
         "en": "الإنجليزية (en)"
@@ -2220,7 +2476,7 @@
           "endpoints": "⊟ نقاط نهاية Kaspa API"
         },
         "address": {
-          "sort": "Kaspa Address ↕"
+          "sort": "عنوان كاسبا ↕"
         }
       },
       "local": {
@@ -2289,7 +2545,7 @@
         "list": "تحديث القائمة"
       },
       "name": {
-        "sort": "Name ↕"
+        "sort": "الاسم ↕"
       },
       "add": {
         "edit": {
@@ -2300,7 +2556,7 @@
         "address": "حذف العنوان"
       },
       "last": {
-        "updated": "Last Updated: —"
+        "updated": "آخر تحديث: —"
       },
       "known": {
         "name": {
@@ -2308,7 +2564,7 @@
         }
       },
       "balance": {
-        "sort": "Balance ↕"
+        "sort": "الرصيد ↕"
       },
       "loading": {
         "database": {
@@ -2357,7 +2613,6 @@
       }
     }
   },
-  "ui.analysis.net": "الصافي",
   "ui.runtime.logsUnavailable": "السجلات غير متاحة:",
   "ui.settings.base.url": "⊟ الرابط الأساسي",
   "ui.settings.default.app.data.directory": "directory",
@@ -2414,12 +2669,6 @@
   "common.search": "بحث",
   "common.autoScroll": "تمرير تلقائي",
   "common.all": "الكل",
-  "ui.analysis.address": "العنوان",
-  "ui.analysis.counterparty": "الطرف المقابل",
-  "ui.analysis.loadAddressPrompt": "حمّل عنوانًا لعرض التحليل.",
-  "ui.analysis.last30Days": "آخر 30 يومًا",
-  "ui.analysis.last90Days": "آخر 90 يومًا",
-  "ui.analysis.lastYear": "آخر سنة",
   "ui.explorer.noSavedAddresses": "لا توجد عناوين محفوظة",
   "bridge.inprocessNodeSettings.title": "إعدادات العقدة داخل الجسر",
   "bridge.inprocessNodeSettings.description": "تُستخدم هذه أوامر العقدة فقط عند اختيار وضع In-Process. تتم إضافتها بعد الفاصل --.",
@@ -2477,5 +2726,18 @@
   "bridge.autofixPorts.failedButton": "فشل إصلاح المنافذ",
   "bridge.autofixPorts.disabledButton": "إصلاح المنافذ تلقائيًا",
   "bridge.autofixPorts.title": "إصلاح المنافذ تلقائيًا",
-  "bridge.autofixPorts.changedPrefix": "المنافذ التي تغيرت"
+  "bridge.autofixPorts.changedPrefix": "المنافذ التي تغيرت",
+  "qa11": {
+    "databaseNav": {
+      "files": "ملفات قواعد البيانات",
+      "actions": "الإجراءات"
+    }
+  },
+  "qa11.databaseRestore.confirm": "هل تريد استعادة أحدث نسخة احتياطية لقواعد البيانات؟ ستُحفظ البيانات الحالية في نسخة احتياطية وقائية.",
+  "qa11.databaseClear.confirm": "هل تريد مسح صفوف ذاكرة التطبيق المؤقتة؟ لن تُحذف العناوين المحفوظة أو سجل المعاملات.",
+  "qa11.databaseClear.cancelled": "أُلغي مسح الذاكرة المؤقتة. لم تتغير البيانات.",
+  "qa11.databaseClear.running": "جارٍ مسح ذاكرة التطبيق المؤقتة...",
+  "qa11.databaseClear.completed": "تم مسح {count} صف من الذاكرة المؤقتة.",
+  "qa11.databaseClear.unverified": "تعذر التحقق من نتيجة مسح الذاكرة المؤقتة. حدّث قائمة قواعد البيانات.",
+  "qa11.databaseClear.failed": "فشل مسح الذاكرة المؤقتة"
 }

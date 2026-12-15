@@ -464,7 +464,7 @@ fn validate_https_url(value: &str) -> Result<(), String> {
         return Err("URL contains unsafe characters.".to_string());
     }
 
-    Ok(())
+    crate::settings::validate_public_api_url(value)
 }
 
 fn validate_path_text(value: &str) -> Result<(), String> {

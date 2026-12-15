@@ -1,7 +1,6 @@
 use kaspa_gateway_api::{ApiClientConfig, KaspaApiClient};
 use kaspa_gateway_config::default_user_data_dir;
 use kaspa_gateway_core::KaspaAddress;
-use kaspa_gateway_db::{DatabaseManager, DatabasePaths};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -56,22 +55,25 @@ pub struct ExplorerExportResponse {
 }
 
 #[tauri::command]
-pub fn explorer_saved_addresses() -> Result<Vec<ExplorerSavedAddress>, String> {
-    let manager = database_manager()?;
-    let repo = manager
-        .addresses_repository()
-        .map_err(|error| error.to_string())?;
-
-    let rows = repo.list().map_err(|error| error.to_string())?;
-
-    Ok(rows
-        .into_iter()
-        .map(|row| ExplorerSavedAddress {
-            name: row.name,
-            address: row.address,
-            network: row.network,
+pub async fn explorer_saved_addresses() -> Result<Vec<ExplorerSavedAddress>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        crate::db_state::with_repository_manager("explorer.saved_addresses", |manager| {
+            let repo = manager
+                .addresses_repository()
+                .map_err(|error| error.to_string())?;
+            let rows = repo.list().map_err(|error| error.to_string())?;
+            Ok(rows
+                .into_iter()
+                .map(|row| ExplorerSavedAddress {
+                    name: row.name,
+                    address: row.address,
+                    network: row.network,
+                })
+                .collect())
         })
-        .collect())
+    })
+    .await
+    .map_err(|error| format!("saved addresses worker join failed: {error}"))?
 }
 
 #[tauri::command]
@@ -112,7 +114,11 @@ pub fn explorer_export(request: ExplorerExportRequest) -> Result<ExplorerExportR
     fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
 
     let safe_address = safe_file_component(parsed.as_str());
-    let output_path = export_dir.join(format!("explorer_{safe_address}.{format}"));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let output_path = export_dir.join(format!("explorer_{safe_address}_{stamp}.{format}"));
 
     match format.as_str() {
         "csv" => write_csv(&output_path, &request.rows)?,
@@ -180,7 +186,7 @@ fn write_csv(path: &Path, rows: &[ExplorerTransactionRow]) -> Result<(), String>
         output.push('\n');
     }
 
-    fs::write(path, output).map_err(|error| error.to_string())
+    crate::export_commands::secure_export_write(path, output.as_bytes())
 }
 
 fn write_html(path: &Path, address: &str, rows: &[ExplorerTransactionRow]) -> Result<(), String> {
@@ -213,7 +219,7 @@ fn write_html(path: &Path, address: &str, rows: &[ExplorerTransactionRow]) -> Re
 
     output.push_str("</tbody></table></body></html>");
 
-    fs::write(path, output).map_err(|error| error.to_string())
+    crate::export_commands::secure_export_write(path, output.as_bytes())
 }
 
 fn write_pdf_like(
@@ -241,7 +247,7 @@ fn write_pdf_like(
     let stream = build_pdf_content_stream(&lines);
     let pdf = build_minimal_pdf(&stream);
 
-    fs::write(path, pdf).map_err(|error| error.to_string())
+    crate::export_commands::secure_export_write(path, &pdf)
 }
 
 fn build_pdf_content_stream(lines: &[String]) -> String {
@@ -298,19 +304,7 @@ fn build_minimal_pdf(content_stream: &str) -> Vec<u8> {
 }
 
 fn csv_cell(value: &str) -> String {
-    let mut value = value.replace('\0', "");
-    value = value.replace('\r', " ");
-    value = value.replace('\n', " ");
-
-    if value.starts_with('=')
-        || value.starts_with('+')
-        || value.starts_with('-')
-        || value.starts_with('@')
-    {
-        value.insert(0, '\'');
-    }
-
-    format!("\"{}\"", value.replace('"', "\"\""))
+    crate::export_commands::csv_cell(value)
 }
 
 fn html_escape(value: &str) -> String {
@@ -347,17 +341,3 @@ fn safe_file_component(value: &str) -> String {
         .collect()
 }
 
-fn database_manager() -> Result<DatabaseManager, String> {
-    let root = default_user_data_dir()
-        .map_err(|error| error.to_string())?
-        .join("databases");
-
-    let paths = DatabasePaths::new(root).map_err(|error| error.to_string())?;
-    let manager = DatabaseManager::new(paths);
-
-    manager
-        .initialize_all()
-        .map_err(|error| error.to_string())?;
-
-    Ok(manager)
-}

@@ -696,11 +696,11 @@ mod tests {
     #[test]
     fn mount_matching_accepts_windows_verbatim_and_unc_paths() {
         assert!(path_is_within_mount(
-            Path::new(r"\\?\C:\Users\abuha\repo"),
+            Path::new(r"\\?\C:\Users\kgw-test\repo"),
             Path::new(r"C:\")
         ));
         assert!(path_is_within_mount(
-            Path::new(r"C:\Users\abuha\repo"),
+            Path::new(r"C:\Users\kgw-test\repo"),
             Path::new(r"C:\")
         ));
         assert!(path_is_within_mount(

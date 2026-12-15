@@ -498,8 +498,8 @@ async fn op233_force_failure_in_second_lane_preserves_both_old_txids() {
     std::fs::remove_dir_all(root).expect("cleanup scratch DB");
 }
 
-// V281: Force starts with scoped deletion, then sends precisely the SAME
-// page_stored event as Fetch. No page_staged or separate browser engine.
+// V281/OP299: Force revalidates with the SAME Fetch page event, then removes
+// stale records only after all pages prove completeness. No extra fetch engine.
 #[tokio::test(flavor = "current_thread")]
 async fn op281_force_uses_normal_fetch_page_event_and_real_accepted_rows() {
     let _single_sync = op163_single_sync_guard();
@@ -557,12 +557,154 @@ async fn op281_force_uses_normal_fetch_page_event_and_real_accepted_rows() {
         "Force must no longer need a separate staged browser renderer: {events:?}"
     );
     assert_eq!(
-        summary.deleted_before_fetch, 2,
-        "the old scope was deleted before Fetch"
+        summary.deleted_before_fetch, 0,
+        "trusted prior rows remain safe until API scan is complete"
     );
     assert_eq!(summary.stored, 2);
     assert_eq!(repo.count_for_address(TEST_ADDRESS).expect("reloaded"), 2);
     drop(events);
     drop(repo);
     std::fs::remove_dir_all(root).expect("cleanup local scratch");
+}
+
+// OP301: the new Force path must not mass-delete before HTTP, and may only
+// remove old rows that are truly absent after the complete verified scan.
+#[test]
+fn op301_no_predelete_and_only_stale_scoped_rows_removed() {
+    let _sync = op163_single_sync_guard();
+    let (root, repo) = fixture("op301-scoped-stale-cleanup");
+    let start = 1_650_000_000_i64;
+    let end = start + 540 * 86_400;
+    let old = kaspa_gateway_db::TransactionRecord {
+        txid: "op301-retained-old".to_owned(),
+        address: TEST_ADDRESS.to_owned(),
+        tx_type: "coinbase".to_owned(),
+        direction: "incoming".to_owned(),
+        amount_sompi: 200_000_000,
+        from_address: None,
+        to_address: Some(TEST_ADDRESS.to_owned()),
+        counterparty: None,
+        block_height: Some(100),
+        timestamp_ms: start * 1000 + 50_000,
+        raw_json: Some("{}".to_owned()),
+        created_at_ms: start * 1000 + 50_000,
+        updated_at_ms: start * 1000 + 50_000,
+    };
+    let mut stale = old.clone();
+    stale.txid = "op301-old-stale".to_owned();
+    let mut untouched = old.clone();
+    untouched.txid = "op301-outside-window".to_owned();
+    untouched.timestamp_ms = (start - 1000) * 1000;
+    let mut another = old.clone();
+    another.txid = "op301-unrelated-address".to_owned();
+    another.address = "kaspa:qother-address-op301".to_owned();
+    for tx in [&old, &stale, &untouched, &another] {
+        repo.upsert(tx).expect("seed verified local row");
+    }
+    let known = repo
+        .begin_force_revalidate_scope(TEST_ADDRESS, start * 1000, end * 1000)
+        .expect("begin safe refresh without pre-delete");
+    assert_eq!(known, 2, "two selected old rows");
+    assert_eq!(
+        repo.count_for_address(TEST_ADDRESS).expect("old retained"),
+        3,
+        "old rows must remain during the external Fetch"
+    );
+    let mut replacement = old.clone();
+    replacement.amount_sompi = 400_000_000;
+    let mut newcomer = old.clone();
+    newcomer.txid = "op301-new-api-record".to_owned();
+    newcomer.amount_sompi = 900_000_000;
+    repo.upsert_many(&[replacement.clone(), newcomer.clone()])
+        .expect("same Fetch upsert writer");
+    repo.mark_force_revalidate_seen_many(TEST_ADDRESS, &[replacement, newcomer])
+        .expect("mark accepted ids");
+    assert_eq!(
+        repo.force_revalidate_seen_count(TEST_ADDRESS)
+            .expect("seen"),
+        2
+    );
+    assert!(
+        repo.list_for_address(TEST_ADDRESS, 20)
+            .expect("inflight")
+            .iter()
+            .any(|row| row.txid == stale.txid),
+        "stale old row stays until final proof"
+    );
+    let removed = repo
+        .complete_force_revalidate_scope(TEST_ADDRESS, start * 1000, end * 1000)
+        .expect("atomically finish verified refresh");
+    assert_eq!(removed, 1, "only one actually stale record is removed");
+    let final_rows = repo.list_for_address(TEST_ADDRESS, 20).expect("final list");
+    assert_eq!(final_rows.len(), 3);
+    assert!(!final_rows.iter().any(|row| row.txid == stale.txid));
+    assert!(
+        final_rows
+            .iter()
+            .any(|row| row.txid == "op301-new-api-record")
+    );
+    assert!(
+        final_rows
+            .iter()
+            .any(|row| row.txid == "op301-retained-old" && row.amount_sompi == 400_000_000)
+    );
+    assert!(
+        final_rows
+            .iter()
+            .any(|row| row.txid == "op301-outside-window")
+    );
+    assert_eq!(
+        repo.count_for_address(&another.address)
+            .expect("other wallet"),
+        1
+    );
+    drop(repo);
+    std::fs::remove_dir_all(root).expect("cleanup local test DB");
+}
+
+// OP301: a mid-Fetch error/cancel rolls back changed amounts and new txids.
+// No row and no other address may be lost even if one page was already written.
+#[test]
+fn op301_force_mid_page_rollback_restores_exact_original_records() {
+    let _sync = op163_single_sync_guard();
+    let (root, repo) = fixture("op301-midpage-rollback");
+    let start = 1_650_000_000_i64;
+    let end = start + 540 * 86_400;
+    let old = kaspa_gateway_db::TransactionRecord {
+        txid: "op301-original".to_owned(),
+        address: TEST_ADDRESS.to_owned(),
+        tx_type: "coinbase".to_owned(),
+        direction: "incoming".to_owned(),
+        amount_sompi: 200_000_000,
+        from_address: None,
+        to_address: Some(TEST_ADDRESS.to_owned()),
+        counterparty: None,
+        block_height: Some(55),
+        timestamp_ms: start * 1000 + 1000,
+        raw_json: Some("original".to_owned()),
+        created_at_ms: start * 1000 + 1000,
+        updated_at_ms: start * 1000 + 1000,
+    };
+    repo.upsert(&old).expect("seed");
+    let mut changed = old.clone();
+    changed.amount_sompi = 700_000_000;
+    changed.raw_json = Some("not-committed".to_owned());
+    let mut extra = old.clone();
+    extra.txid = "op301-uncommitted".to_owned();
+    repo.begin_force_revalidate_scope(TEST_ADDRESS, start * 1000, end * 1000)
+        .expect("safe begin");
+    repo.upsert_many(&[changed.clone(), extra.clone()])
+        .expect("upsert partial page");
+    repo.mark_force_revalidate_seen_many(TEST_ADDRESS, &[changed, extra])
+        .expect("mark partial page");
+    assert_eq!(repo.count_for_address(TEST_ADDRESS).expect("in flight"), 2);
+    repo.rollback_force_rebuild_scope()
+        .expect("simulate fail-closed API error");
+    let rows = repo.list_for_address(TEST_ADDRESS, 10).expect("restored");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].txid, "op301-original");
+    assert_eq!(rows[0].amount_sompi, 200_000_000);
+    assert_eq!(rows[0].raw_json.as_deref(), Some("original"));
+    drop(repo);
+    std::fs::remove_dir_all(root).expect("cleanup local test DB");
 }

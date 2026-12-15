@@ -10,7 +10,9 @@ use std::fs;
 use std::path::PathBuf;
 
 const SETTINGS_KEY: &str = "settings.deep.v1.json";
-const SECURE_STORE_PREFIX: &str = "secure.setting.";
+#[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+#[path = "secure_settings.rs"]
+mod secure_settings;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiEndpoint {
@@ -65,7 +67,7 @@ pub struct SettingsConfigMigrationReport {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Deserialize)]
 pub struct SecureSettingRequest {
     pub key: String,
     pub value: String,
@@ -344,59 +346,62 @@ pub fn settings_validate_custom_path(
     })
 }
 
-#[tauri::command]
-pub fn settings_secure_store(request: SecureSettingRequest) -> Result<SecureSettingReport, String> {
-    validate_safe_key(&request.key)?;
-    validate_secure_value(&request.value)?;
+#[cfg(windows)]
+impl Drop for SecureSettingRequest {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.value.zeroize();
+    }
+}
 
-    let manager = database_manager()?;
-    let repo = manager
-        .app_settings_repository()
-        .map_err(|error| error.to_string())?;
+/// Keep DPAPI in the desktop. The database layer never receives decrypted data.
+pub(crate) fn register_secure_settings_verifier() -> kaspa_gateway_db::Result<()> {
+    #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+    return kaspa_gateway_db::backup_restore::register_secure_setting_verifier(
+        secure_settings::verify_backup_row,
+    );
 
-    let storage_key = format!("{SECURE_STORE_PREFIX}{}", request.key);
-    let encoded = hex_encode(request.value.as_bytes());
+    #[cfg(not(all(windows, feature = "official-kaspa-runtime-mainline")))]
+    Ok(())
+}
 
-    repo.set(&storage_key, &encoded)
-        .map_err(|error| error.to_string())?;
+/// Run only on a blocking worker, outside the database maintenance lock.
+/// Unsupported builds cannot turn old unprotected rows into usable credentials.
+pub(crate) fn migrate_legacy_secure_settings() -> Result<(), String> {
+    #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+    return secure_settings::migrate_existing();
 
-    Ok(SecureSettingReport {
-        key: request.key,
-        stored: true,
-        masked_value: "********".to_string(),
-        message: "Secure setting stored in local app database using masked UI display.".to_string(),
-    })
+    #[cfg(not(all(windows, feature = "official-kaspa-runtime-mainline")))]
+    Ok(())
 }
 
 #[tauri::command]
-pub fn settings_secure_get_masked(key: String) -> Result<SecureSettingReport, String> {
+pub async fn settings_secure_store(
+    request: SecureSettingRequest,
+) -> Result<SecureSettingReport, String> {
+    validate_safe_key(&request.key)?;
+    validate_secure_value(&request.value)?;
+
+    #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+    return tauri::async_runtime::spawn_blocking(move || secure_settings::store(request))
+        .await
+        .map_err(|_| "Secure settings worker failed.".to_string())?;
+
+    #[cfg(not(all(windows, feature = "official-kaspa-runtime-mainline")))]
+    Err("Secure storage is unavailable in this build.".to_string())
+}
+
+#[tauri::command]
+pub async fn settings_secure_get_masked(key: String) -> Result<SecureSettingReport, String> {
     validate_safe_key(&key)?;
 
-    let manager = database_manager()?;
-    let repo = manager
-        .app_settings_repository()
-        .map_err(|error| error.to_string())?;
+    #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
+    return tauri::async_runtime::spawn_blocking(move || secure_settings::get_masked(key))
+        .await
+        .map_err(|_| "Secure settings worker failed.".to_string())?;
 
-    let storage_key = format!("{SECURE_STORE_PREFIX}{key}");
-    let stored = repo
-        .get(&storage_key)
-        .map_err(|error| error.to_string())?
-        .is_some();
-
-    Ok(SecureSettingReport {
-        key,
-        stored,
-        masked_value: if stored {
-            "********".to_string()
-        } else {
-            String::new()
-        },
-        message: if stored {
-            "Secure setting exists.".to_string()
-        } else {
-            "Secure setting not found.".to_string()
-        },
-    })
+    #[cfg(not(all(windows, feature = "official-kaspa-runtime-mainline")))]
+    Err("Secure storage is unavailable in this build.".to_string())
 }
 
 #[tauri::command]
@@ -747,7 +752,7 @@ fn validate_api_endpoint(endpoint: &ApiEndpoint) -> Result<(), String> {
         return Err("API endpoint path contains unsafe characters.".to_string());
     }
 
-    Ok(())
+    crate::settings::validate_public_api_endpoint(&endpoint.path)
 }
 
 fn validate_base_url(value: &str) -> Result<(), String> {
@@ -770,7 +775,7 @@ fn validate_base_url(value: &str) -> Result<(), String> {
         return Err("Base URL contains unsafe characters.".to_string());
     }
 
-    Ok(())
+    crate::settings::validate_public_api_url(value)
 }
 
 fn validate_logging_level(value: &str) -> Result<(), String> {
@@ -1183,16 +1188,6 @@ fn sanitize_label(value: &str, fallback: &str) -> String {
     }
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-
-    for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
-    }
-
-    out
-}
-
 fn database_manager() -> Result<DatabaseManager, String> {
     let root = default_user_data_dir()
         .map_err(|error| error.to_string())?
@@ -1257,8 +1252,24 @@ mod tests {
     }
 
     #[test]
-    fn secure_values_are_encoded_as_hex() {
-        assert_eq!(hex_encode(b"abc"), "616263");
+    fn legacy_public_profiles_keep_paths_but_refuse_embedded_credentials() {
+        assert!(validate_base_url("http://127.0.0.1:8080/v1?currency=USD").is_ok());
+        assert!(validate_base_url("https://user:synthetic@example.invalid").is_err());
+        assert!(validate_base_url("https://example.invalid/?token=synthetic").is_err());
+        assert!(validate_base_url("https://example.invalid/#auth=synthetic").is_err());
+        let endpoint = ApiEndpoint {
+            name: "balance".into(),
+            path: "/balance?api_key=synthetic".into(),
+            enabled: true,
+        };
+        assert!(validate_api_endpoint(&endpoint).is_err());
+    }
+
+    #[test]
+    fn secure_values_are_bounded_and_single_line() {
+        assert!(validate_secure_value(&"x".repeat(16_385)).is_err());
+        assert!(validate_secure_value("token\nnext").is_err());
+        assert!(validate_secure_value("valid-token").is_ok());
     }
 
     #[test]

@@ -4,13 +4,17 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:*"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; connect-src 'self' ipc: http://ipc.localhost; form-action 'none'; frame-src 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title data-i18n="app.title">Kaspa Gateway</title>
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./src/styles/settings-ux.css" />
     <link rel="stylesheet" href="./src/styles/status.css" />
+    <link rel="stylesheet" href="./src/styles/chain-record-links.css" />
+    <link rel="stylesheet" href="./src/styles/qa11-csp-static-ui.css" />
+<link rel="stylesheet" href="./src/tabs/settings/qa11-backup-error-alert.css" />
+<link rel="stylesheet" href="./src/styles/rc21-startup-fit.css" />
   
 <style id="KGW_R87_I18N_SAFE_APPLY_SELECT_FREEZE_STYLE">
   #shellLanguageSelect,
@@ -80,7 +84,21 @@
     text-align: left !important;
   }
 </style>
-</head>
+<style id="KGW_OWNER_R276_FETCH_LOCK_STYLE">
+  html[data-kgw-fetch-lock="active"] [data-kgw-fetch-lock-owned="true"] {
+    cursor: not-allowed !important;
+    pointer-events: none !important;
+    opacity: 0.56;
+  }
+  html[data-kgw-fetch-lock="active"] #explorerCancel,
+  html[data-kgw-fetch-lock="active"] .kgw-tab-button[data-tab="explorer"],
+  html[data-kgw-fetch-lock="active"] .kgw-tab-button[data-tab="log"] {
+    pointer-events: auto !important;
+    opacity: 1 !important;
+    cursor: pointer !important;
+  }
+</style>
+  </head>
 
   <body>
     <div id="app" class="kgw-shell">
@@ -161,7 +179,6 @@
         <button type="button" class="kgw-tab-button active" data-tab="explorer" data-testid="kgw-tab-explorer" aria-selected="true" data-i18n="tabs.explorer">Explorer</button>
         <button type="button" class="kgw-tab-button" data-tab="kaspa-node" data-testid="kgw-tab-kaspa-node" aria-selected="false" data-i18n="tabs.kaspaNode">Kaspa Node</button>
         <button type="button" class="kgw-tab-button" data-tab="kaspa-bridge" data-testid="kgw-tab-kaspa-bridge" aria-selected="false" data-i18n="tabs.kaspaBridge">Kaspa Bridge</button>
-        <button type="button" class="kgw-tab-button" data-tab="analysis" data-testid="kgw-tab-analysis" aria-selected="false" data-i18n="tabs.analysis">Analysis</button>
         <button type="button" class="kgw-tab-button" data-tab="top-addresses" data-testid="kgw-tab-top-addresses" aria-selected="false" data-i18n="tabs.topAddresses">Top Addresses</button>
         <button type="button" class="kgw-tab-button" data-tab="log" data-testid="kgw-tab-log" aria-selected="false" data-i18n="tabs.log">Log</button>
         <button type="button" class="kgw-tab-button" data-tab="settings" data-testid="kgw-tab-settings" aria-selected="false" data-i18n="tabs.settings">Settings</button>
@@ -171,7 +188,6 @@
         <section id="explorer" class="page active" data-tab-panel="explorer"></section>
         <section id="kaspa-node" class="page" data-tab-panel="kaspa-node" hidden></section>
         <section id="kaspa-bridge" class="page" data-tab-panel="kaspa-bridge" hidden></section>
-        <section id="analysis" class="page" data-tab-panel="analysis" hidden></section>
         <section id="kcv" class="page" data-tab-panel="kcv" hidden></section>
         <section id="top-addresses" class="page" data-tab-panel="top-addresses" hidden></section>
         <section id="log" class="page" data-tab-panel="log" hidden></section>
@@ -190,9 +206,9 @@
       </div>
       <!-- KGW GLOBAL READY SOCIAL BAR END -->
     </div>
-<script type="module" src="./src/core/header-metric-resilience.js"></script>
 <script type="module" src="./main.js"></script>
-<script type="module" src="./src/tabs/settings/settings-remote-r26.js"></script>
-<script type="module" src="./src/core/explorer-date-default-guard.js"></script>
+
+
+
   </body>
 </html>

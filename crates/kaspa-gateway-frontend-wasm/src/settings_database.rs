@@ -148,7 +148,9 @@ fn format_size(value: &JsValue) -> String {
         JsValue::from_f64(0.0)
     };
     let number = crate::js_number(&source);
+    // A language switch must never change numeric glyphs (always ASCII 0-9).
     let locales = Array::new();
+    locales.push(&JsValue::from_str("en-US-u-nu-latn"));
     let options = Object::new();
     set_property(
         options.as_ref(),
@@ -200,6 +202,9 @@ pub fn render_rows(rows: JsValue) {
     if !is_present(&tbody) {
         return;
     }
+    // Refresh invalidates any prior selection: never delete a stale DB kind.
+    ACTION_STATE.with(|state| state.borrow_mut().selected_kind.clear());
+    set_property(&by_id("settingsDbDelete"), "disabled", &JsValue::TRUE);
     set_property(&tbody, "innerHTML", &JsValue::from_str(""));
     if !Array::is_array(&rows) || Array::from(&rows).length() == 0 {
         append_single_row(&tbody, &no_database_files_text());
@@ -354,7 +359,65 @@ pub fn install() -> Result<(), JsValue> {
     Ok(())
 }
 
+const DATABASE_FAILURE_ALERT_ID: &str = "settingsDbFailureAlert";
+const DATABASE_FAILURE_PREFIX: &str = "Database action failed:";
+
+fn set_alert_attribute(node: &JsValue, key: &str, value: &str) {
+    if let Some(set) = function(node, "setAttribute") {
+        let _ = set.call2(node, &JsValue::from_str(key), &JsValue::from_str(value));
+    }
+}
+
+// The database-action owner publishes the banner directly, without a DOM observer.
+fn sync_database_failure_alert(message: &str) {
+    let mut alert = by_id(DATABASE_FAILURE_ALERT_ID);
+    if !message.starts_with(DATABASE_FAILURE_PREFIX) {
+        if is_present(&alert) {
+            set_property(&alert, "hidden", &JsValue::TRUE);
+        }
+        return;
+    }
+    if !is_present(&alert) {
+        let panel = query("#settings [data-settings-panel='database-maintenance'] .database-panel");
+        if !is_present(&panel) {
+            return;
+        }
+        alert = create_element("div");
+        if !is_present(&alert) {
+            return;
+        }
+        set_property(&alert, "id", &JsValue::from_str(DATABASE_FAILURE_ALERT_ID));
+        set_property(&alert, "className", &JsValue::from_str("kgw-db-failure-alert"));
+        set_alert_attribute(&alert, "role", "alert");
+        set_alert_attribute(&alert, "data-kgw-no-i18n", "true");
+        set_property(&alert, "hidden", &JsValue::TRUE);
+        let content = create_element("span");
+        set_property(&content, "className", &JsValue::from_str("kgw-db-failure-message"));
+        append(&alert, &content);
+        let close = create_element("button");
+        set_property(&close, "type", &JsValue::from_str("button"));
+        set_property(&close, "className", &JsValue::from_str("kgw-db-failure-close"));
+        set_property(&close, "textContent", &JsValue::from_str("\u{00d7}"));
+        append(&alert, &close);
+        append(&panel, &alert);
+    }
+    let content = call1(&alert, "querySelector", &JsValue::from_str(".kgw-db-failure-message"));
+    if is_present(&content) && text(&property(&content, "textContent")) != message {
+        set_property(&content, "textContent", &JsValue::from_str(message));
+    }
+    let close = call1(&alert, "querySelector", &JsValue::from_str(".kgw-db-failure-close"));
+    let lang = text(&property(&property(&document(), "documentElement"), "lang"));
+    let arabic = lang.split('-').next().is_some_and(|v| v.eq_ignore_ascii_case("ar"));
+    set_alert_attribute(
+        &close,
+        "aria-label",
+        if arabic { "إغلاق تنبيه خطأ قاعدة البيانات" } else { "Dismiss database error" },
+    );
+    set_property(&alert, "hidden", &JsValue::FALSE);
+}
+
 fn db_status(message: &str) {
+    sync_database_failure_alert(message);
     let rows = query("#settingsDatabaseRows");
     if is_present(&rows) {
         set_property(
@@ -409,6 +472,9 @@ fn stringify(value: &JsValue) -> String {
 }
 
 fn trace_database(event: &JsValue, phase: &str, action_id: &str, label: &str) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let details = Object::new();
     set_property(
         details.as_ref(),
@@ -456,19 +522,28 @@ fn install_row_selection() -> Result<(), JsValue> {
         }
         let cells = property(&row, "cells");
         let first = Reflect::get(&cells, &JsValue::from_f64(0.0)).unwrap_or(JsValue::UNDEFINED);
-        let kind = crate::settings_contract::settings_db_kind_from_file_name(property(
-            &first,
-            "textContent",
-        ));
-        if kind.is_empty() {
-            return;
-        }
+        let file_name = text(&property(&first, "textContent"));
+        // Transactions.sqlite contains the history ledger, while the Delete
+        // command deletes Transactions.duckdb. Never misrepresent the target.
+        let kind = if file_name.to_ascii_lowercase().ends_with(".sqlite") {
+            String::new()
+        } else {
+            crate::settings_contract::settings_db_kind_from_file_name(JsValue::from_str(&file_name))
+        };
+        ACTION_STATE.with(|state| state.borrow_mut().selected_kind.clear());
+        set_property(&by_id("settingsDbDelete"), "disabled", &JsValue::TRUE);
         for node in query_all("#settingsDatabaseRows tr") {
             let _ = call1(
                 &property(&node, "classList"),
                 "remove",
                 &JsValue::from_str("is-selected"),
             );
+        }
+        if kind.is_empty() {
+            db_status(
+                "SQLite transaction history is protected from Delete here. Backup / Restore includes it.",
+            );
+            return;
         }
         let _ = call1(
             &property(&row, "classList"),
@@ -481,6 +556,7 @@ fn install_row_selection() -> Result<(), JsValue> {
             &JsValue::from_str(&kind),
         );
         ACTION_STATE.with(|state| state.borrow_mut().selected_kind = kind.clone());
+        set_property(&by_id("settingsDbDelete"), "disabled", &JsValue::FALSE);
         trace_database(
             &event,
             "r48b3-database-row-select",
@@ -536,11 +612,162 @@ fn restore_status(message: &str, state: &str) {
     db_status(message);
 }
 
-fn browser_confirm(message: &str) -> bool {
-    function(&window(), "confirm")
-        .and_then(|confirm| confirm.call1(&window(), &JsValue::from_str(message)).ok())
-        .map(|value| crate::js_boolean(&value))
-        .unwrap_or(false)
+// Destructive database actions must not rely on WebView script-dialog defaults.
+// Native HTML dialog is modal, keyboard accessible, and defaults to cancellation.
+fn restore_label(key: &str, fallback: &str) -> String {
+    property(&property(&window(), "__kgwI18nDictR107"), key)
+        .as_string()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_owned())
+}
+
+#[derive(Clone, Copy)]
+struct DatabaseConfirmSpec {
+    dialog_id: &'static str,
+    title_id: &'static str,
+    message_id: &'static str,
+    cancel_id: &'static str,
+    accept_id: &'static str,
+    accept_value: &'static str,
+    action_key: &'static str,
+    action_fallback: &'static str,
+    message_key: &'static str,
+    message_fallback: &'static str,
+}
+
+const RESTORE_CONFIRM: DatabaseConfirmSpec = DatabaseConfirmSpec {
+    dialog_id: "kgwDbRestoreConfirm",
+    title_id: "kgwDbRestoreConfirmTitle",
+    message_id: "kgwDbRestoreConfirmMessage",
+    cancel_id: "kgwDbRestoreCancel",
+    accept_id: "kgwDbRestoreAccept",
+    accept_value: "restore",
+    action_key: "actions.restore",
+    action_fallback: "Restore",
+    message_key: "qa11.databaseRestore.confirm",
+    message_fallback: "Restore the latest database backup? The current data will be kept in a safety backup.",
+};
+
+const CLEAR_CACHE_CONFIRM: DatabaseConfirmSpec = DatabaseConfirmSpec {
+    dialog_id: "kgwDbCacheClearConfirm",
+    title_id: "kgwDbCacheClearConfirmTitle",
+    message_id: "kgwDbCacheClearConfirmMessage",
+    cancel_id: "kgwDbCacheClearCancel",
+    accept_id: "kgwDbCacheClearAccept",
+    accept_value: "clear",
+    action_key: "actions.clear.caches",
+    action_fallback: "Clear Caches",
+    message_key: "qa11.databaseClear.confirm",
+    message_fallback: "Clear application cache rows? Saved addresses and transaction history will not be deleted.",
+};
+
+fn confirmation_accepted(spec: DatabaseConfirmSpec, returned: Option<&str>) -> bool {
+    returned == Some(spec.accept_value)
+}
+
+fn cleared_cache_count(message: &str) -> Option<u64> {
+    message.strip_prefix("Cache rows cleared: ")?.strip_suffix('.')?.parse().ok()
+}
+
+async fn confirm_database_action(spec: DatabaseConfirmSpec) -> bool {
+    if is_present(&by_id(RESTORE_CONFIRM.dialog_id))
+        || is_present(&by_id(CLEAR_CACHE_CONFIRM.dialog_id))
+    {
+        return false;
+    }
+    let doc = document();
+    let body = property(&doc, "body");
+    let dialog = create_element("dialog");
+    let Some(show_modal) = function(&dialog, "showModal") else {
+        return false;
+    };
+    let Some(add_event) = function(&dialog, "addEventListener") else {
+        return false;
+    };
+    if !is_present(&body) {
+        return false;
+    }
+    set_property(&dialog, "id", &JsValue::from_str(spec.dialog_id));
+    set_property(&dialog, "className", &JsValue::from_str("kgw-export-open-prompt-v10-card kgw-db-restore-confirm"));
+    set_property(&dialog, "returnValue", &JsValue::from_str("cancel"));
+    let dataset = property(&dialog, "dataset");
+    set_property(&dataset, "kgwNoI18n", &JsValue::from_str("true"));
+    let dir = property(&property(&doc, "documentElement"), "dir");
+    if let Some(dir) = dir.as_string() {
+        set_property(&dialog, "dir", &JsValue::from_str(&dir));
+    }
+    let title = create_element("div");
+    set_property(&title, "id", &JsValue::from_str(spec.title_id));
+    set_property(&title, "className", &JsValue::from_str("kgw-export-open-prompt-v10-header"));
+    set_property(&title, "textContent", &JsValue::from_str(&restore_label(spec.action_key, spec.action_fallback)));
+    let message = create_element("div");
+    set_property(&message, "id", &JsValue::from_str(spec.message_id));
+    set_property(&message, "className", &JsValue::from_str("kgw-export-open-prompt-v10-body"));
+    set_property(&message, "textContent", &JsValue::from_str(&restore_label(
+        spec.message_key,
+        spec.message_fallback,
+    )));
+    let Some(set_attr) = function(&dialog, "setAttribute") else {
+        return false;
+    };
+    if set_attr.call2(&dialog, &JsValue::from_str("aria-labelledby"), &JsValue::from_str(spec.title_id)).is_err()
+        || set_attr.call2(&dialog, &JsValue::from_str("aria-describedby"), &JsValue::from_str(spec.message_id)).is_err() {
+        return false;
+    }
+    let form = create_element("form");
+    set_property(&form, "method", &JsValue::from_str("dialog"));
+    set_property(&form, "className", &JsValue::from_str("kgw-export-open-prompt-v10-actions"));
+    let cancel = create_element("button");
+    let accept = create_element("button");
+    for (button, id, value, key, fallback, class_name) in [
+        (&cancel, spec.cancel_id, "cancel", "actions.cancel", "Cancel", "kgw-export-open-prompt-v10-button"),
+        (&accept, spec.accept_id, spec.accept_value, spec.action_key, spec.action_fallback, "kgw-export-open-prompt-v10-button kgw-db-restore-danger"),
+    ] {
+        set_property(button, "id", &JsValue::from_str(id));
+        set_property(button, "type", &JsValue::from_str("submit"));
+        set_property(button, "value", &JsValue::from_str(value));
+        set_property(button, "className", &JsValue::from_str(class_name));
+        set_property(button, "textContent", &JsValue::from_str(&restore_label(key, fallback)));
+        append(&form, button);
+    }
+    // The first submit button and initial focus are both Cancel.
+    set_property(&cancel, "autofocus", &JsValue::TRUE);
+    append(&dialog, &title);
+    append(&dialog, &message);
+    append(&dialog, &form);
+    let mut resolve = None;
+    let outcome = Promise::new(&mut |resolver, _reject| {
+        resolve = Some(resolver);
+    });
+    let Some(resolve) = resolve else {
+        return false;
+    };
+    let observed_dialog = dialog.clone();
+    let on_close = Closure::wrap(Box::new(move |_event: JsValue| {
+        let accepted = confirmation_accepted(spec, property(&observed_dialog, "returnValue").as_string().as_deref());
+        let _ = resolve.call1(&JsValue::UNDEFINED, &JsValue::from_bool(accepted));
+    }) as Box<dyn FnMut(JsValue)>);
+    if add_event.call2(&dialog, &JsValue::from_str("close"), on_close.as_ref().unchecked_ref()).is_err() {
+        return false;
+    }
+    append(&body, &dialog);
+    let shown = crate::js_boolean(&property(&dialog, "isConnected")) && show_modal.call0(&dialog).is_ok()
+        && crate::js_boolean(&property(&dialog, "open"));
+    let accepted = if shown {
+        let _ = call0(&cancel, "focus");
+        JsFuture::from(outcome).await.ok().and_then(|value| value.as_bool()) == Some(true)
+    } else {
+        false
+    };
+    if let Some(remove_event) = function(&dialog, "removeEventListener") {
+        let _ = remove_event.call2(&dialog, &JsValue::from_str("close"), on_close.as_ref().unchecked_ref());
+    }
+    let _ = call0(&dialog, "remove");
+    accepted
+}
+
+async fn confirm_restore_latest() -> bool {
+    confirm_database_action(RESTORE_CONFIRM).await
 }
 
 fn browser_prompt(message: &str) -> String {
@@ -616,9 +843,7 @@ fn restore_failure(error: &JsValue, restored: bool) -> JsValue {
 }
 
 async fn restore_latest_inner() -> Result<JsValue, JsValue> {
-    if !browser_confirm(
-        "Restore the latest database backup? The current data will be kept in a safety backup.",
-    ) {
+    if !confirm_restore_latest().await {
         restore_status("Restore cancelled. No data changed.", "cancelled");
         return Ok(JsValue::NULL);
     }
@@ -677,6 +902,75 @@ async fn restore_latest_inner() -> Result<JsValue, JsValue> {
     Ok(result)
 }
 
+// Cache clearing uses the same fail-closed modal as restore, and holds the
+// database-action lock until the user's decision and operation both finish.
+async fn clear_caches_confirmed() -> Result<(), JsValue> {
+    if ACTION_STATE.with(|state| state.borrow().restoring) {
+        return Ok(());
+    }
+    ACTION_STATE.with(|state| state.borrow_mut().restoring = true);
+    let controls = query_all(
+        "#settingsDbRefresh,#settingsDbCompact,#settingsDbClearCaches,#settingsDbBackup,#settingsDbRestore,#settingsDbDelete",
+    );
+    let disabled = controls
+        .iter()
+        .map(|node| crate::js_boolean(&property(node, "disabled")))
+        .collect::<Vec<_>>();
+    for node in &controls {
+        set_property(node, "disabled", &JsValue::TRUE);
+    }
+
+    let accepted = confirm_database_action(CLEAR_CACHE_CONFIRM).await;
+    if !accepted {
+        restore_status(
+            &restore_label("qa11.databaseClear.cancelled", "Cache clearing cancelled. No data changed."),
+            "cancelled",
+        );
+    } else {
+        restore_status(
+            &restore_label("qa11.databaseClear.running", "Clearing application cache..."),
+            "running",
+        );
+        match invoke_command("kgw_settings_database_clear_caches", None).await {
+            Ok(result) => {
+                let rows = property(&result, "rows");
+                let message = text(&property(&result, "message"));
+                if crate::js_boolean(&property(&result, "ok")) && Array::is_array(&rows) {
+                    if let Some(count) = cleared_cache_count(&message) {
+                        render_rows(rows);
+                        let status = restore_label("qa11.databaseClear.completed", "Cache rows cleared: {count}.")
+                            .replace("{count}", &count.to_string());
+                        restore_status(&status, "success");
+                    } else {
+                        restore_status(
+                            &restore_label("qa11.databaseClear.unverified", "Cache clear response could not be verified. Refresh the database list."),
+                            "error",
+                        );
+                    }
+                } else {
+                    restore_status(
+                        &restore_label("qa11.databaseClear.unverified", "Cache clear response could not be verified. Refresh the database list."),
+                        "error",
+                    );
+                }
+            }
+            Err(error) => {
+                let message = format!("{}: {}", restore_label("qa11.databaseClear.failed", "Cache clearing failed"), error_text(&error));
+                restore_status(&message, "error");
+            }
+        }
+    }
+
+    for (node, was_disabled) in controls.iter().zip(disabled) {
+        set_property(node, "disabled", &JsValue::from_bool(was_disabled));
+    }
+    if selected_kind().is_empty() {
+        set_property(&by_id("settingsDbDelete"), "disabled", &JsValue::TRUE);
+    }
+    ACTION_STATE.with(|state| state.borrow_mut().restoring = false);
+    Ok(())
+}
+
 async fn run_action(id: &str) -> Result<(), JsValue> {
     match id {
         "settingsDbRefresh" => {
@@ -686,9 +980,7 @@ async fn run_action(id: &str) -> Result<(), JsValue> {
             let _ = invoke_action("kgw_settings_database_compact", None).await?;
         }
         "settingsDbClearCaches" => {
-            if browser_confirm("Clear application cache rows?") {
-                let _ = invoke_action("kgw_settings_database_clear_caches", None).await?;
-            }
+            clear_caches_confirmed().await?;
         }
         "settingsDbBackup" => {
             let _ = invoke_action("kgw_settings_database_backup", None).await?;
@@ -747,6 +1039,13 @@ pub fn install_maintenance() -> Result<(), JsValue> {
 
     let callback = Closure::<dyn FnMut(JsValue)>::new(move |event| {
         let target = property(&event, "target");
+        let close = closest(&target, "#settingsDbFailureAlert .kgw-db-failure-close");
+        if is_present(&close) {
+            let _ = call0(&event, "preventDefault");
+            let _ = call0(&event, "stopImmediatePropagation");
+            set_property(&by_id(DATABASE_FAILURE_ALERT_ID), "hidden", &JsValue::TRUE);
+            return;
+        }
         let button = closest(
             &target,
             "#settingsDbRefresh,#settingsDbCompact,#settingsDbClearCaches,#settingsDbBackup,#settingsDbRestore,#settingsDbDelete",
@@ -784,6 +1083,26 @@ pub fn install_maintenance() -> Result<(), JsValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_confirmation_requires_exact_action_value() {
+        for value in [None, Some(""), Some("cancel"), Some("restore"), Some("CLEAR"), Some("true")] {
+            assert!(!confirmation_accepted(CLEAR_CACHE_CONFIRM, value));
+        }
+        assert!(confirmation_accepted(CLEAR_CACHE_CONFIRM, Some("clear")));
+        assert!(confirmation_accepted(RESTORE_CONFIRM, Some("restore")));
+        assert!(!confirmation_accepted(RESTORE_CONFIRM, Some("clear")));
+        assert_ne!(RESTORE_CONFIRM.dialog_id, CLEAR_CACHE_CONFIRM.dialog_id);
+    }
+
+    #[test]
+    fn cleared_cache_count_requires_verified_backend_message() {
+        assert_eq!(cleared_cache_count("Cache rows cleared: 3."), Some(3));
+        assert_eq!(cleared_cache_count("Cache rows cleared: 0."), Some(0));
+        for bad in ["", "Cache rows cleared: -1.", "Cache rows cleared: 3", "Cache rows cleared: unknown.", "Other: 3."] {
+            assert_eq!(cleared_cache_count(bad), None);
+        }
+    }
 
     #[test]
     fn modified_sentinels_match_legacy_contract() {

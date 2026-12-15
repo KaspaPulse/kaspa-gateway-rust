@@ -1,6 +1,148 @@
 {
-  "explorerCompact": {"from": "从:","to": "至:","export": "导出:","reset": "重置","fontSize": "字体大小:","address": "Kaspa 地址","transactions": "搜索交易","direction": "方向","type": "类型","csv": "CSV","html": "HTML","pdf": "PDF"},
-
+  "bridgeControl": {
+    "testnet14": "测试网 14",
+    "tn14Prompt": "启用实验性测试网 14？",
+    "tn14Policy": "PQ 测试网。请在节点设置中添加可信的 TN14 对等节点。挖矿不可用。",
+    "tn14Miner": "引擎通过 TN14 测试前，挖矿保持禁用。",
+    "tn14Log": "TN14 没有挖矿会话。",
+    "tn14Monitor": "在桥接监控中查看 RPC 日志。"
+  },
+  "bridgeNative": {
+    "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.": "PQ 测试网。请在节点设置中添加可信的 TN14 对等节点。挖矿不可用。"},
+  "rc21SimpleStartup": {
+    "gui": "登录 Windows 时启动程序",
+    "node": "随电脑启动节点",
+    "bridge": "随电脑启动网桥",
+    "pending": "仅保存首选项；自动启动尚不可用。",
+    "saved": "选择已保存；自动启动尚不可用。",
+    "saving": "正在保存…",
+    "conflict": "冲突：内置节点的网桥不能与同一网络的自动启动节点共用网络。",
+    "modeChanged": "网桥模式已更改。请取消并重新选择启动选项。",
+    "unavailable": "此配置不支持自动启动。",
+    "error": "无法保存启动首选项。请重新打开程序。",
+    "loading": "正在加载启动首选项…",
+    "testnet13": "测试网 13",
+    "bridges": "网桥",
+    "mainnet": "主网",
+    "testnet10": "测试网 10"
+  },
+  "rc21Startup": {
+    "tab": "启动",
+    "heading": "自动启动",
+    "draftHelp": "仅供测试的草稿。保存不会启动任何组件。",
+    "host": "主机",
+    "loginTitle": "Windows 登录时启动界面（隔离测试）",
+    "loginHelp": "明确授权后仅启动界面，不启动节点、网桥或矿工。",
+    "loginEnable": "启用随 Windows 登录启动界面",
+    "loginDisable": "禁用随 Windows 登录启动界面",
+    "loginRefresh": "刷新登录启动状态",
+    "loginChecking": "正在检查 Windows 注册…",
+    "draftGui": "登录时启动（草稿）",
+    "nodes": "节点",
+    "mainnet": "主网",
+    "testnet10": "测试网 10",
+    "mainRetry": "主网恢复",
+    "testRetry": "测试网 10 恢复",
+    "bridgePrefs": "网桥首选项",
+    "bridgeHelp": "草稿标识符；实际网桥身份尚未验证。",
+    "addBridge": "添加网桥首选项",
+    "reload": "重新加载",
+    "saveDraft": "保存草稿",
+    "disableDraft": "禁用草稿",
+    "qaTitle": "隔离测试服务",
+    "qaHelp": "仅限手动测试控制。生产启用仍暂缓。",
+    "qaRefresh": "刷新测试服务",
+    "osTitle": "Windows 和运行状态（只读）",
+    "osRefresh": "刷新实际状态",
+    "notObserved": "尚未检查",
+    "notLoaded": "尚未加载",
+    "bridgeId": "标识符",
+    "network": "网络",
+    "mode": "模式",
+    "external": "外部",
+    "inprocess": "进程内",
+    "enable": "启用",
+    "retry": "失败后重试",
+    "remove": "移除",
+    "checking": "正在检查…",
+    "draftVerified": "草稿已验证；自动启用不可用。",
+    "draftError": "草稿操作失败。请查看技术详情。",
+    "windowsLogin": "Windows 界面登录启动",
+    "active": "活动",
+    "yes": "是",
+    "no": "否",
+    "unknown": "未知",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "conflict": "冲突",
+    "unavailable": "不可用",
+    "missing": "未安装",
+    "stopped": "已停止",
+    "running": "正在运行",
+    "startPending": "正在启动",
+    "stopPending": "正在停止",
+    "paused": "已暂停",
+    "pausePending": "正在暂停",
+    "continuePending": "正在恢复",
+    "loginActive": "仅界面已注册并启用。",
+    "loginDisabled": "登录时启动界面已禁用。",
+    "loginConflict": "注册不同；保持不变。",
+    "loginMismatch": "注册与授权不匹配；暂缓启动。",
+    "loginUnavailable": "需要隔离测试安装。",
+    "loginError": "状态未知。再次更改前请刷新。",
+    "mainNode": "主网节点",
+    "testNode": "测试网 10 节点",
+    "mainBridge": "主网外部网桥",
+    "testBridge": "测试网 10 外部网桥",
+    "bindingOk": "绑定已验证",
+    "bindingHeld": "绑定不可用",
+    "parentPid": "服务进程 PID",
+    "workerPid": "工作进程 PID",
+    "startQa": "启动测试",
+    "stopQa": "安全停止",
+    "checkingServices": "正在检查 Windows 服务状态…",
+    "startRequested": "已请求启动",
+    "stopRequested": "已请求停止",
+    "requestSubmitted": "请求已提交；请查看上方实际状态。",
+    "servicesRefreshed": "服务状态已刷新。生产启用仍暂缓。",
+    "servicesError": "状态未知或操作被拒绝。请查看技术详情。",
+    "serviceMissing": "隔离测试服务未安装；无可用操作。",
+    "startAvailable": "已验证，可手动启动测试。",
+    "stopAvailable": "测试服务所有者已验证；可安全停止。",
+    "transition": "服务正在转换状态或未验证；控制暂缓。",
+    "dependent": "请先停止已验证的依赖网桥。",
+    "dependentNode": "依赖测试节点未运行。",
+    "unsynced": "节点同步未完成；暂缓启动网桥。",
+    "ownerUnverified": "无法验证服务所有者或监听端口。",
+    "bindingInvalid": "无法验证已安装服务的授权或绑定。",
+    "accessDenied": "Windows 服务权限不足。",
+    "portUnavailable": "所需本地端口不可用。",
+    "technical": "技术详情（原文）",
+    "checkingOs": "正在检查 Windows 和自有运行组件…",
+    "osError": "检查失败；状态未知。",
+    "osScope": "只读：生产服务与本界面所属工作进程。不假定外部节点已停止。",
+    "nodeRole": "节点",
+    "bridgeRole": "网桥",
+    "notOwned": "未验证到本界面所属的运行工作进程。",
+    "observedRunning": "所属工作进程报告正在运行。",
+    "osConflict": "现有注册属于其他可执行文件；保持不变。",
+    "exitCode": "Windows 退出代码",
+    "osLogin": "Windows 登录"
+  },
+  "explorerCompact": {
+    "from": "从:",
+    "to": "至:",
+    "export": "导出:",
+    "reset": "重置",
+    "fontSize": "字体大小:",
+    "address": "Kaspa 地址",
+    "transactions": "搜索交易",
+    "direction": "方向",
+    "type": "类型",
+    "csv": "CSV",
+    "html": "HTML",
+    "pdf": "PDF"
+  },
   "kgwExplorerKcvNav": {
     "sections": "浏览器分区",
     "blocksTransactions": "区块与交易",
@@ -10,6 +152,7 @@
     "title": "契约验证",
     "tagline": "找到交易不代表契约已获证明。请单独验证相关声明。",
     "search": "搜索 Kaspa 数据",
+    "inputPlaceholder": "Kaspa 地址 / 交易或 Covenant ID",
     "searchNote": "仅在请求时使用 KGW 中配置的 API。结果不构成证明。",
     "type": "搜索类型",
     "address": "Kaspa 地址",
@@ -46,8 +189,10 @@
     "authorizedOutputs": "已授权输出（JSON数组）",
     "verifyClaim": "验证提交的声明"
   },
-  "kgwSettingsNav": {"filesLogs": "文件与日志"},
-"actions": {
+  "kgwSettingsNav": {
+    "filesLogs": "文件与日志"
+  },
+  "actions": {
     "add": "添加",
     "backup": "备份",
     "browse": "浏览...",
@@ -158,13 +303,6 @@
       }
     }
   },
-  "analysis.counterparties": "Counterparties",
-  "analysis.counterparty": "Counterparty",
-  "analysis.incoming": "Incoming",
-  "analysis.net": "Net",
-  "analysis.noCounterpartyRowsAvailable": "No counterparty rows available.",
-  "analysis.outgoing": "Outgoing",
-  "analysis.transactions": "Transactions",
   "app": {
     "title": "Kaspa Gateway"
   },
@@ -1777,7 +1915,12 @@
     "working": {
       "directory": "工作目录"
     },
-    "general": "常规"
+    "general": "常规",
+    "feedback": {
+      "restored": "已恢复",
+      "saved": "已保存",
+      "setAsDefaults": "设为默认值"
+    }
   },
   "settings.language": "语言",
   "settings.logDiagnostics": "Log & Diagnostics",
@@ -1831,7 +1974,6 @@
     "kaspaBridge": "Kaspa 桥接",
     "topAddresses": "热门地址"
   },
-  "tabs.analysis": "分析",
   "tabs.explorer": "浏览器",
   "tabs.log": "日志",
   "tabs.settings": "设置",
@@ -2128,7 +2270,7 @@
             "tabs": "API and performance tabs"
           }
         },
-        "key": "api_key"
+        "key": "API 密钥"
       },
       "english": {
         "en": "English (en)"
@@ -2226,7 +2368,7 @@
           "endpoints": "⊟ Kaspa API Endpoints"
         },
         "address": {
-          "sort": "Kaspa Address ↕"
+          "sort": "Kaspa 地址 ↕"
         }
       },
       "local": {
@@ -2295,7 +2437,7 @@
         "list": "Refresh List"
       },
       "name": {
-        "sort": "Name ↕"
+        "sort": "名称 ↕"
       },
       "add": {
         "edit": {
@@ -2306,15 +2448,15 @@
         "address": "Delete Address"
       },
       "last": {
-        "updated": "Last Updated: —"
+        "updated": "最后更新：—"
       },
       "known": {
         "name": {
-          "sort": "Known Name ↕"
+          "sort": "已知名称 ↕"
         }
       },
       "balance": {
-        "sort": "Balance ↕"
+        "sort": "余额 ↕"
       },
       "loading": {
         "database": {
@@ -2331,6 +2473,11 @@
       },
       "managed": {
         "addresses": "Managed addresses"
+      },
+      "database": {
+        "scope": {
+          "help": "备份和恢复涵盖全部四个数据库，包括 Transactions.sqlite。删除仅重新初始化选定的 DuckDB 数据库；SQLite 账本受到保护，不会被删除。"
+        }
       }
     },
     "top": {
@@ -2363,11 +2510,6 @@
       }
     }
   },
-  "ui.analysis.net": "Net",
-  "ui.analysis.reset.filter": "重置筛选器",
-  "ui.analysis.save.as.csv": "另存为 CSV",
-  "ui.analysis.save.as.html": "另存为 HTML",
-  "ui.analysis.save.as.pdf": "另存为 PDF",
   "ui.explorer.amount.kas.sort": "金额 (KAS) ↕",
   "ui.explorer.balance": "余额：",
   "ui.explorer.date.time.sort": "日期/时间 ↕",
@@ -2433,12 +2575,6 @@
   "common.search": "搜索",
   "common.autoScroll": "自动滚动",
   "common.all": "全部",
-  "ui.analysis.address": "地址",
-  "ui.analysis.counterparty": "交易对手",
-  "ui.analysis.loadAddressPrompt": "加载地址以查看分析。",
-  "ui.analysis.last30Days": "最近30天",
-  "ui.analysis.last90Days": "最近90天",
-  "ui.analysis.lastYear": "去年",
   "ui.explorer.noSavedAddresses": "没有已保存的地址",
   "bridge.inprocessNodeSettings.title": "In-Process Node Settings",
   "bridge.inprocessNodeSettings.description": "These node arguments are used only when Bridge Node Mode is In-Process. They are appended after the -- separator.",
@@ -2485,5 +2621,29 @@
   "bridge.autofixPorts.failedButton": "Auto Fix Failed",
   "bridge.autofixPorts.disabledButton": "Auto Fix Ports",
   "bridge.autofixPorts.title": "自动修复端口",
-  "bridge.autofixPorts.changedPrefix": "已更改的端口"
+  "bridge.autofixPorts.changedPrefix": "已更改的端口",
+  "qa11": {
+    "databaseNav": {
+      "files": "数据库文件",
+      "actions": "操作"
+    }
+  },
+  "calendar.close": "关闭",
+  "explorer.export.modal.cancelButton": "取消",
+  "explorer.export.modal.closeButton": "关闭",
+  "explorer.export.modal.openButton": "打开文件",
+  "explorer.export.modal.pathLabel": "文件路径",
+  "explorer.export.modal.pdfPending": "PDF 导出将在第 2 阶段提供。",
+  "explorer.export.modal.saveButton": "保存",
+  "explorer.export.modal.saveMessage": "请选择文件保存位置。",
+  "explorer.export.modal.saveTitle": "保存导出",
+  "explorer.export.modal.savedMessage": "已保存。是否打开文件？",
+  "explorer.export.modal.savedTitle": "已保存",
+  "qa11.databaseRestore.confirm": "是否恢复最新的数据库备份？当前数据将保存在安全备份中。",
+  "qa11.databaseClear.confirm": "清除应用缓存记录？已保存的地址和交易历史不会被删除。",
+  "qa11.databaseClear.cancelled": "已取消清除缓存。数据未更改。",
+  "qa11.databaseClear.running": "正在清除应用缓存…",
+  "qa11.databaseClear.completed": "已清除 {count} 条缓存记录。",
+  "qa11.databaseClear.unverified": "无法验证清除结果，请刷新数据库列表。",
+  "qa11.databaseClear.failed": "清除缓存失败"
 }

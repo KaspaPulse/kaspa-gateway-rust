@@ -11,6 +11,7 @@ struct AddressState {
     price_usd: f64,
     loading: bool,
     restore_epoch: u64,
+    refresh_generation: u64,
 }
 
 thread_local! {
@@ -172,7 +173,9 @@ fn format_number(value: f64, digits: u32) -> String {
     if !value.is_finite() {
         return "--".to_owned();
     }
+    // All Settings amounts must have stable Latin digits independent of Windows locale.
     let locales = Array::new();
+    locales.push(&JsValue::from_str("en-US-u-nu-latn"));
     let options = Object::new();
     set_property(
         options.as_ref(),
@@ -193,10 +196,46 @@ fn format_number(value: f64, digits: u32) -> String {
         .unwrap_or_else(|| format!("{value:.digits$}", digits = digits as usize))
 }
 
+// Keep the status payload separate from its translated label. Language
+// changes must never invent a refresh timestamp or overwrite an actual error.
+fn localize_address_status(message: &str, prefix: &str) -> String {
+    match message.strip_prefix("Last Updated:") {
+        Some(rest) if !prefix.trim().is_empty() => {
+            let suffix = rest.trim_start();
+            format!("{}: {}", prefix.trim_end_matches([':', '：']), suffix)
+        }
+        _ => message.to_owned(),
+    }
+}
+
+pub(crate) fn reapply_status_locale(dict: &JsValue) -> bool {
+    let status = by_id("settingsAddressLastUpdated");
+    if !is_present(&status) {
+        return false;
+    }
+    let data = property(&status, "dataset");
+    let raw = property(&data, "kgwAddressStatusRaw");
+    let Some(message) = raw.as_string() else { return false; };
+    let prefix = property(dict, "common.last.updated")
+        .as_string()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Last Updated".to_owned());
+    let rendered = localize_address_status(&message, &prefix);
+    if text(&property(&status, "textContent")) != rendered {
+        set_property(&status, "textContent", &JsValue::from_str(&rendered));
+    }
+    true
+}
+
 fn set_status(message: &str, state: &str) {
     let (_, _, _, last_updated, _) = address_elements();
     if is_present(&last_updated) {
-        set_property(&last_updated, "textContent", &JsValue::from_str(message));
+        let data = property(&last_updated, "dataset");
+        set_property(&data, "kgwAddressStatusRaw", &JsValue::from_str(message));
+        let dict = property(&window(), "__kgwI18nDictR107");
+        if !reapply_status_locale(&dict) {
+            set_property(&last_updated, "textContent", &JsValue::from_str(message));
+        }
     }
     let _ = crate::apply_status_tone_js(last_updated, JsValue::from_str(state));
     let console = property(&global(), "console");
@@ -453,6 +492,15 @@ async fn render_rows_internal(records: JsValue, options: JsValue) -> bool {
     if epoch != STATE.with(|state| state.borrow().restore_epoch) {
         return false;
     }
+    // Out-of-order network enrichment must never overwrite a newer local refresh.
+    let requested_generation = property(&options, "refreshGeneration");
+    if is_present(&requested_generation) {
+        let requested = crate::js_number(&requested_generation);
+        let current = STATE.with(|state| state.borrow().refresh_generation);
+        if !requested.is_finite() || requested < 0.0 || requested as u64 != current {
+            return false;
+        }
+    }
     set_property(&rows_node, "innerHTML", &JsValue::from_str(""));
     if rows.is_empty() {
         let tr = create_element("tr");
@@ -543,10 +591,15 @@ async fn refresh_internal() -> JsValue {
         set_status("Last Updated: Tauri invoke API is not available.", "error");
         return Array::new().into();
     }
-    let epoch = STATE.with(|state| state.borrow().restore_epoch);
-    STATE.with(|state| state.borrow_mut().loading = true);
+    let (epoch, generation) = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.loading = true;
+        state.refresh_generation = state.refresh_generation.wrapping_add(1);
+        (state.restore_epoch, state.refresh_generation)
+    });
     set_status("Last Updated: loading...", "loading");
 
+    // The native address book is authoritative and must render without network I/O.
     let result = invoke_command("get_all_addresses", None).await;
     let output = match result {
         Ok(records) => {
@@ -557,9 +610,34 @@ async fn refresh_internal() -> JsValue {
                     "restoreEpoch",
                     &JsValue::from_f64(epoch as f64),
                 );
+                set_property(
+                    options.as_ref(),
+                    "refreshGeneration",
+                    &JsValue::from_f64(generation as f64),
+                );
+                set_property(options.as_ref(), "localOnly", &JsValue::TRUE);
                 if render_rows_internal(records.clone(), options.into()).await {
                     set_status(&format!("Last Updated: {}", now_text()), "success");
                     refresh_saved_addresses();
+                    // Enrichment is best-effort: offline balance/price endpoints
+                    // may never answer, but must not block Save or display.
+                    if Array::is_array(&records) && Array::from(&records).length() > 0 {
+                        let pending = records.clone();
+                        spawn_local(async move {
+                            let options = Object::new();
+                            set_property(
+                                options.as_ref(),
+                                "restoreEpoch",
+                                &JsValue::from_f64(epoch as f64),
+                            );
+                            set_property(
+                                options.as_ref(),
+                                "refreshGeneration",
+                                &JsValue::from_f64(generation as f64),
+                            );
+                            let _ = render_rows_internal(pending, options.into()).await;
+                        });
+                    }
                     records
                 } else {
                     Array::new().into()
@@ -576,6 +654,12 @@ async fn refresh_internal() -> JsValue {
                     "restoreEpoch",
                     &JsValue::from_f64(epoch as f64),
                 );
+                set_property(
+                    options.as_ref(),
+                    "refreshGeneration",
+                    &JsValue::from_f64(generation as f64),
+                );
+                set_property(options.as_ref(), "localOnly", &JsValue::TRUE);
                 let _ = render_rows_internal(Array::new().into(), options.into()).await;
                 set_status(
                     &format!("Last Updated: failed - {}", error_text(&error)),
@@ -588,6 +672,7 @@ async fn refresh_internal() -> JsValue {
     STATE.with(|state| state.borrow_mut().loading = false);
     output
 }
+
 fn notify_saved_addresses_changed() {
     let constructor = property(&global(), "CustomEvent");
     if let Ok(constructor) = constructor.dyn_into::<Function>() {
@@ -685,6 +770,9 @@ fn stringify(value: &JsValue) -> String {
         .unwrap_or_else(|| "{}".to_owned())
 }
 fn trace_action(event: &JsValue, action: &str, button: &JsValue) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let details = Object::new();
     set_property(
         details.as_ref(),
@@ -1318,6 +1406,25 @@ pub fn install_io() -> Result<(), JsValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn address_status_localization_preserves_payload_and_timestamp() {
+        let raw = "Last Updated: 2026-11-26 11:58:33";
+        assert_eq!(
+            localize_address_status(raw, "آخر تحديث"),
+            "آخر تحديث: 2026-11-26 11:58:33"
+        );
+        assert_eq!(
+            localize_address_status(raw, "Last Updated"),
+            raw
+        );
+        assert_eq!(
+            localize_address_status("Last Updated: failed - native diagnostic", "Zuletzt aktualisiert"),
+            "Zuletzt aktualisiert: failed - native diagnostic"
+        );
+        assert_eq!(localize_address_status("Native error", "آخر تحديث"), "Native error");
+        assert_eq!(localize_address_status(raw, ""), raw);
+    }
 
     #[test]
     fn address_validation_matches_legacy_scope() {

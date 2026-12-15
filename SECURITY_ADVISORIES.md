@@ -23,13 +23,68 @@ Fresh local review on the exact Stage B worktree ran `cargo audit` and `cargo de
 
 ## Current managed findings
 
+### 2026-12-13 — GHSA-g6qg-9j8p-7j87 (RISC Zero)
+
+Status: **CRITICAL — RELEASE HOLD**. This independently verified advisory
+supplements, and does not override, the RustSec scanner result. No ignore
+exception has been added.
+
+The exact local Cargo.lock contains `risc0-circuit-recursion 4.0.4`,
+`risc0-binfmt 3.0.4`, `risc0-core 3.0.1`, and `risc0-zkp 3.0.4`.
+The vendored mainline txscript verifier uses the recursion circuit and its
+control root. The advisory published on 2026-11-11 affects recursion versions
+below 4.1.0. The separate Groth16 SDK packages are not present in this root
+lockfile; the generic Kaspa Groth16 verifier is not itself the affected
+RISC Zero SDK.
+
+- Primary advisory: https://github.com/risc0/risc0/security/advisories/GHSA-g6qg-9j8p-7j87
+- Upstream issue #1173 was closed on 2026-11-23, covered by merged PR #1176:
+  https://github.com/kaspanet/rusty-kaspa/pull/1176 (merge 68bd2e9).
+- Upstream PR #1176 updates the Groth16 SDK and uses
+  `kaspa-r0-recursion-legacy =0.1.0` for native STARK consensus compatibility.
+  It explicitly retains the unsound legacy circuit and deprecates its use
+  for new deployments. Renaming the package does not resolve that risk.
+
+Do not blindly upgrade the verifier circuit, alter the control root, disable
+a consensus opcode, or import the entire upstream master branch. Before
+removing the explicit release hold in `xtask/src/security_advisories.rs`,
+require an upstream-supported, network-compatible resolution of the retained
+verifier risk, reviewed dependency provenance, and positive/negative proof
+verification and network-compatibility evidence. The local release admission
+and draft staging entry points must not trust historical PASS receipts over
+an active hold.
+
+The earlier A6 cargo-audit result (0 reported vulnerabilities, 1 yanked,
+16 unmaintained, 1 unsound; advisory-db 9af89d8) was scanner-specific, not an
+all-source security clearance. The automated review date is intentionally
+unchanged; comprehensive release qualification has not passed.
+
+
+### 2026-12-14 follow-up@ upstream ZK SDK removal
+
+Upstream Rusty Kaspa PR #1196 was merged on 2026-12-11
+(commit eb30fc4). It removes the ZK proof-building SDK and deprecates
+OpZkPrecompile in Rust and WASM due to security concerns about BN254.
+This discourages new use; it is not evidence that the retained native
+legacy STARK verifier is repaired or that existing consensus behavior
+can safely be changed in KGW.
+
+- Primary source: https://github.com/kaspanet/rusty-kaspa/pull/1196
+- The critical GHSA-g6qg-9j8p-7j87 release hold remains active.
+- Local release admission and draft staging were both checked on
+  2026-12-14 and returned SECURITY_RELEASE_HOLD with nonzero exit
+  status. These are gate checks, not a fresh comprehensive dependency
+  scan or proof verification qualification.
+- Do not change TN14 storage, consensus, or mining admission based
+  only on QuHash proposals or the PQAI roadmap.
+
 ### RUSTSEC-2026-0235 — `rkyv` 0.7.x
 
-Status: temporary upstream/transitive exception.
+Status: **historical exception removed on 2026-11-09 (OP612R84)**.
 
-The resolved path is through `workflow-core` / Rusty Kaspa. The fixed `rkyv` line is 0.8.17+, which is a breaking major-version transition from the 0.7 API used by the upstream stack and cannot be safely forced from this application repository.
+The exact Cargo.lock graph inspected on 2026-11-09 contains **no `rkyv` package**. The earlier exception is now removed from `.cargo/audit.toml` and `deny.toml`, so a future reintroduction cannot be silently ignored. The historical dependency note below is retained for provenance only; it is not evidence that a vulnerable `rkyv` remains active.
 
-Action: remove this exception when the stable Rusty Kaspa/workflow dependency stack adopts a compatible fixed `rkyv` line.
+Previously the issue was tracked through `workflow-core` / Rusty Kaspa. An upstream-compatible upgrade would be needed **if `rkyv` 0.7.x returns**. Fresh advisory-db audit and full production qualification are still HOLD.
 
 ## Tracked informational soundness findings
 

@@ -7,7 +7,7 @@ license.workspace = true
 build = "build.rs"
 
 [dependencies]
-rusqlite = { version = "0.37.0", features = ["bundled"] }
+rusqlite = { version = "0.41.0", features = ["bundled"] }
 duckdb.workspace = true
 kaspa-gateway-core = { path = "../kaspa-gateway-core" }
 serde.workspace = true

@@ -211,10 +211,27 @@ fn ensure_runtime_collections() {
 
 fn reset_runtime_collections() {
     let win = window();
+    // Bump the day-request generation whenever Filter or Fetch resets the view.
+    // Without initialization, the async stale-result guard compares NaN to
+    // NaN and silently drops valid SQLite pages, leaving Loading forever.
+    let old_page_epoch = number(&property(&win, "__kgwExplorerDayLoadEpoch"));
+    let next_page_epoch = if old_page_epoch.is_finite() {
+        old_page_epoch + 1.0
+    } else {
+        1.0
+    };
+    set(&win, "__kgwExplorerDayLoadEpoch", &JsValue::from_f64(next_page_epoch));
     let map = Map::new();
     set(&win, "__kgwExplorerDayTransactionCache", map.as_ref());
     let set_value = Set::new(&JsValue::UNDEFINED);
     set(&win, "__kgwExplorerExpandedDateGroups", set_value.as_ref());
+}
+
+// The only source of truth for the application-wide interaction lock.
+ // This is set before asynchronous work starts and cleared only in the
+ // fetch owner's actual completion/failure/cancellation path.
+fn set_engine_owned_fetch_lock(busy: bool) {
+    crate::shell_aux::fetch_interaction_lock::set_engine_busy(busy);
 }
 
 fn set_global_fetch_busy(busy: bool, message: &str) {
@@ -246,13 +263,16 @@ fn format_count(value: &JsValue) -> String {
     format_count_number(number(value))
 }
 
+/// A selected calendar day means one UTC day, matching SQLite's
+/// yyyy-mm-dd UTC grouping used in both daily summaries and day expansion.
 fn parse_range(section: &JsValue) -> (JsValue, JsValue) {
+    let from =
+        crate::normalize_date_input_value(JsValue::from_str(&value(section, "#explorerFromDate")));
+    let to =
+        crate::normalize_date_input_value(JsValue::from_str(&value(section, "#explorerToDate")));
     (
-        crate::parse_date_seconds(
-            JsValue::from_str(&value(section, "#explorerFromDate")),
-            false,
-        ),
-        crate::parse_date_seconds(JsValue::from_str(&value(section, "#explorerToDate")), true),
+        crate::kgw_day_to_epoch_seconds(JsValue::from_str(&from), false),
+        crate::kgw_day_to_epoch_seconds(JsValue::from_str(&to), true),
     )
 }
 
@@ -379,6 +399,7 @@ fn claim_explorer_fetch(section: &JsValue, force: bool) -> bool {
     }
     // Claim ownership before the first async address normalization await.
     set_state("busy", &JsValue::TRUE);
+    set_engine_owned_fetch_lock(true);
     // Local control owner saves each field's original disabled value. It MUST
     // run before the compatibility force-UI owner disables fields, otherwise
     // it records "already disabled" and restores a permanently locked input.
@@ -613,45 +634,31 @@ fn install_events(section: &JsValue) {
                 "r53b3-explorer-reset-filter-click",
                 object(&[("trusted", JsValue::from_bool(event_trusted(&event)))]),
             );
-            let _ = crate::explorer_render::explorer_reset_filters(section.clone());
-            clear_table(&section, "Filters reset. Table cleared.", false);
-        }) as Box<dyn FnMut(JsValue)>);
-        bind_property(&target, "onclick", callback);
-    }
-    for (selector, phase, format) in [
-        (
-            "#explorerExportCsv",
-            "r53b3-explorer-export-csv-click",
-            "csv",
-        ),
-        (
-            "#explorerExportHtml",
-            "r53b3-explorer-export-html-click",
-            "html",
-        ),
-        (
-            "#explorerExportPdf",
-            "r53b3-explorer-export-pdf-click",
-            "pdf",
-        ),
-    ] {
-        let target = query(section, selector);
-        let section = section.clone();
-        let callback = Closure::wrap(Box::new(move |event: JsValue| {
-            event_prevent(&event);
-            trace(
-                "explorer-export",
-                phase,
-                object(&[("trusted", JsValue::from_bool(event_trusted(&event)))]),
-            );
-            match format {
-                "csv" => crate::explorer_export::explorer_export_csv(section.clone()),
-                "html" => crate::explorer_export::explorer_export_html(section.clone()),
-                _ => crate::explorer_export::explorer_export_pdf(section.clone()),
+            // Reset and the subsequent query share one UTC range owner.
+            // Never change the range while an engine-owned fetch is active.
+            if state_bool("busy") {
+                return;
             }
+            if !crate::explorer_calendar::explorer_reset_date_range(section.clone()) {
+                set_status(&section, "Date controls unavailable.", "error");
+                return;
+            }
+            // Reset is a fresh local database query, not a destructive table-clear.
+            // Reuse the generation-guarded filter pipeline to reject stale replies.
+            if let Err(error) = crate::explorer_render::explorer_reset_filters(section.clone()) {
+                set_status(&section, &error_text(&error), "error");
+                return;
+            }
+            let section = section.clone();
+            spawn_local(async move {
+                apply_filter(section).await;
+            });
         }) as Box<dyn FnMut(JsValue)>);
         bind_property(&target, "onclick", callback);
     }
+    // Export clicks are delegated to the single capture owner in explorer_export.
+    // Do not install a second per-button onclick handler here.
+
 }
 
 async fn handle_live_page(event: JsValue) {
@@ -1001,6 +1008,7 @@ async fn fetch_transactions(section: JsValue, force: bool) {
             String::new(),
         );
         let _ = crate::explorer_render::explorer_sync_current_action_state(section);
+        set_engine_owned_fetch_lock(false);
         return;
     };
     let (start_ts, end_ts) = parse_range(&section);
@@ -1153,10 +1161,15 @@ async fn fetch_transactions(section: JsValue, force: bool) {
             "error",
         );
     }
+    set_engine_owned_fetch_lock(false);
 }
 
 async fn apply_filter(section: JsValue) {
     let section = crate::explorer_runtime::explorer_clean2_section(section);
+    // A new local Filter supersedes any older pending SQLite result. Neither
+    // completion order nor old day rows may override the latest user choice.
+    let filter_generation = number(&property(&state(), "filterGeneration")).max(0.0) + 1.0;
+    set_state("filterGeneration", &JsValue::from_f64(filter_generation));
     let initial = {
         let selected = state_text("selectedAddress");
         if selected.is_empty() {
@@ -1200,17 +1213,24 @@ async fn apply_filter(section: JsValue) {
     let Some(address) = canonical_address_or_error(&section, initial).await else {
         return;
     };
+    if number(&property(&state(), "filterGeneration")) != filter_generation {
+        return;
+    }
     let (start_ts, end_ts) = parse_range(&section);
-    set_status(&section, "Applying filter from local database...", "info");
     reset_runtime_collections();
-    match crate::explorer_runtime::explorer_clean2_load_summaries(
+    // Show a genuine pending state instead of stale rows from the last filter.
+    clear_table(&section, "Applying filter from local database...", false);
+    let result = crate::explorer_runtime::explorer_clean2_load_summaries(
         section.clone(),
         JsValue::from_str(&address),
         start_ts,
         end_ts,
     )
-    .await
-    {
+    .await;
+    if number(&property(&state(), "filterGeneration")) != filter_generation {
+        return;
+    }
+    match result {
         Ok(rows) => {
             let count = if Array::is_array(&rows) {
                 Array::from(&rows).length()

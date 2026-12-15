@@ -1,5 +1,26 @@
+pub use kaspa_gateway_core::network_profiles;
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+mod tn14_subscription;
 pub mod kgw_live_exposure_policy;
+#[cfg(windows)]
+mod native_bridge_reservation;
 pub mod observation;
+pub mod independent_miner_control;
+pub mod independent_miner_session;
+pub mod independent_miner_mailbox;
+pub mod independent_miner_inventory;
+pub mod independent_miner_owner;
+pub mod independent_miner_dispatch;
+pub mod independent_miner_ingress;
+pub mod independent_miner_pipe;
+pub mod independent_miner_status_pipe;
+#[cfg(windows)]
+pub mod independent_miner_winpipe;
+#[cfg(all(feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))]
+mod native_miner_owner;
+#[cfg(all(feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))]
+pub use native_miner_owner::{NativeObservation,read_native_observation_v1,read_native_miner_raw_v1};
+pub mod device_status_wire;
 pub use kgw_live_exposure_policy::validate_bridge_live_exposure_v1;
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +39,7 @@ pub enum BridgeRuntimeNetwork {
     Mainnet,
     Testnet10,
     Testnet13,
+    Testnet14,
 }
 
 impl BridgeRuntimeNetwork {
@@ -26,6 +48,7 @@ impl BridgeRuntimeNetwork {
             "mainnet" => Ok(Self::Mainnet),
             "testnet" | "testnet10" => Ok(Self::Testnet10),
             "tn13" | "testnet13" => Ok(Self::Testnet13),
+            "tn14" | "testnet14" | "testnet-14" => Ok(Self::Testnet14),
             _ => Err(BridgeRuntimeError::UnsupportedNetwork(value.to_string())),
         }
     }
@@ -35,6 +58,7 @@ impl BridgeRuntimeNetwork {
             Self::Mainnet => "mainnet",
             Self::Testnet10 => "testnet10",
             Self::Testnet13 => "testnet13",
+            Self::Testnet14 => "testnet14",
         }
     }
 
@@ -42,19 +66,21 @@ impl BridgeRuntimeNetwork {
         match self {
             Self::Mainnet | Self::Testnet10 => "stable",
             Self::Testnet13 => "dagknight",
+            Self::Testnet14 => "pq",
         }
     }
 
     pub fn revision(self) -> &'static str {
         match self {
             Self::Mainnet | Self::Testnet10 => "01b532e8b553523216471682649693af92f0fd16",
-            Self::Testnet13 => "ad45e241e6688a14901fd24dd8dc33c5c9a33f40",
+            Self::Testnet13 => "da829d7c80c097b36560ccebadfb4cc00c5f1eb3",
+            Self::Testnet14 => network_profiles::PQ_REV,
         }
     }
 
     pub fn family(self) -> BridgeRuntimeFamily {
         match self {
-            Self::Mainnet | Self::Testnet10 => BridgeRuntimeFamily::Mainline,
+            Self::Mainnet | Self::Testnet10 | Self::Testnet14 => BridgeRuntimeFamily::Mainline,
             Self::Testnet13 => BridgeRuntimeFamily::Tn13,
         }
     }
@@ -64,11 +90,7 @@ impl BridgeRuntimeNetwork {
     }
 
     pub fn default_rpc(self) -> &'static str {
-        match self {
-            Self::Mainnet => "127.0.0.1:16110",
-            Self::Testnet10 => "127.0.0.1:16210",
-            Self::Testnet13 => "127.0.0.1:16210",
-        }
+        network_profiles::by_key(self.as_str()).expect("registered runtime network").rpc
     }
 
     pub fn default_stratum(self) -> &'static str {
@@ -76,6 +98,7 @@ impl BridgeRuntimeNetwork {
             Self::Mainnet => "127.0.0.1:5555",
             Self::Testnet10 => "127.0.0.1:15555",
             Self::Testnet13 => "127.0.0.1:25555",
+            Self::Testnet14 => "127.0.0.1:35555",
         }
     }
 
@@ -84,6 +107,7 @@ impl BridgeRuntimeNetwork {
             Self::Mainnet => "127.0.0.1:2114",
             Self::Testnet10 => "127.0.0.1:12114",
             Self::Testnet13 => "127.0.0.1:22114",
+            Self::Testnet14 => "127.0.0.1:32114",
         }
     }
 }
@@ -195,6 +219,8 @@ pub struct BridgeInternalCpuMinerSettings {
     pub threads: Option<u16>,
     pub throttle_ms: Option<u64>,
     pub template_poll_ms: Option<u64>,
+    /// None is the backward-compatible CPU backend. CUDA is explicit.
+    pub backend: Option<String>,
 }
 
 impl BridgeInternalCpuMinerSettings {
@@ -207,15 +233,30 @@ impl BridgeInternalCpuMinerSettings {
         }
         let invalid =
             |message: &str| BridgeRuntimeError::InvalidEffectiveBridgeSettings(message.to_string());
+        if network == BridgeRuntimeNetwork::Testnet14 {
+            return Err(invalid("TN14 mining requires independent engine qualification"));
+        }
         if !network.cpu_only() {
             return Err(invalid(
-                "RKStratum internal CPU mining is supported only on Testnet10/Testnet13",
+                "RKStratum internal mining is supported only on Testnet10/Testnet13",
             ));
         }
         if !cfg!(feature = "rkstratum_cpu_miner") {
             return Err(BridgeRuntimeError::FeatureRequired(
                 "rkstratum_cpu_miner is not compiled".to_string(),
             ));
+        }
+        match self.backend.as_deref().unwrap_or("cpu") {
+            "cpu" => {},
+            "cuda" => {
+                if network != BridgeRuntimeNetwork::Testnet10 || !cfg!(all(target_os = "windows", feature = "official-kaspa-runtime-mainline")) {
+                    return Err(invalid("CUDA backend currently requires Windows, mainline Testnet10, and a qualified SM75 GPU"));
+                }
+                if self.threads.is_some_and(|n| n != 1) || self.throttle_ms.is_some() || self.template_poll_ms.unwrap_or(1000) < 1000 {
+                    return Err(invalid("CUDA requires one device worker, no CPU throttle, and template polling >=1000ms"));
+                }
+            },
+            _ => return Err(invalid("Unknown internal miner backend; choose cpu or cuda")),
         }
         let address =
             kaspa_gateway_core::KaspaAddress::parse(self.address.as_deref().unwrap_or(""))
@@ -255,6 +296,8 @@ impl BridgeInternalCpuMinerSettings {
 pub struct BridgeStartOptions {
     pub config_file: Option<String>,
     pub internal_cpu_miner: BridgeInternalCpuMinerSettings,
+    /// Explicit manual controlled bridge opt-in; never enabled by default.
+    pub independent_miner_control: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -558,7 +601,7 @@ impl EffectiveBridgeSettings {
                 vec![EffectiveBridgeInstanceSettings {
                     instance_id: format!("{}-bridge-1", network.as_str()),
                     stratum_listen: network.default_stratum().to_string(),
-                    prometheus_listen: Some(network.default_prometheus().to_string()),
+                    prometheus_listen: (network != BridgeRuntimeNetwork::Testnet14).then(||network.default_prometheus().to_owned()),
                     ..EffectiveBridgeInstanceSettings::default()
                 }]
             },
@@ -575,9 +618,18 @@ impl EffectiveBridgeSettings {
                 "effective Bridge settings version must be 1".to_string(),
             ));
         }
+        if network == BridgeRuntimeNetwork::Testnet14 {
+            let [only] = self.instances.as_slice() else {
+                return Err(BridgeRuntimeError::InvalidEffectiveBridgeSettings("TN14 requires exactly one local Stratum listener".into()));
+            };
+            if only.prometheus_listen.is_some() || self.global.health_check_listen.is_some() || self.global.web_dashboard_listen.is_some() {
+                return Err(BridgeRuntimeError::InvalidEffectiveBridgeSettings("TN14 auxiliary listeners are unavailable".into()));
+            }
+            validate_isolated_bridge_worker_listeners_v1(self, &only.stratum_listen)?;
+        }
         if network.cpu_only() && !self.instances.is_empty() {
             return Err(BridgeRuntimeError::InvalidEffectiveBridgeSettings(
-                "Testnet10/Testnet13 are RKStratum CPU-only; external Stratum instances are forbidden".to_string(),
+                "Testnet bridges use RPC-only mode by default; external Stratum instances are forbidden".to_string(),
             ));
         }
         if !network.cpu_only() && self.instances.is_empty() {
@@ -735,6 +787,9 @@ impl EffectiveBridgeSettings {
         if let Some(owned_rpc_endpoint) = owned_rpc_endpoint {
             validate_rpc_endpoint(owned_rpc_endpoint)?;
             self.global.kaspa_rpc_endpoint = owned_rpc_endpoint.to_string();
+        }
+        if mode != BridgeRuntimeMode::Disabled {
+            self.global.kaspa_rpc_endpoint = local_bridge_endpoint(&self.global.kaspa_rpc_endpoint)?;
         }
         self.validate_for_network(network)?;
         self.reject_unowned_services()?;
@@ -1013,6 +1068,7 @@ const KGW_BRIDGE_PARENT_ATTESTATION_GRACE: Duration =
 pub struct BridgeOwnerRuntimeHandle {
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     owner_thread: JoinHandle<()>,
+    terminal_error: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
 }
 
 impl std::fmt::Debug for BridgeOwnerRuntimeHandle {
@@ -1035,7 +1091,16 @@ impl BridgeOwnerRuntimeHandle {
 
     pub fn join(self) -> std::thread::Result<()> {
         self.request_stop();
-        self.owner_thread.join()
+        self.owner_thread.join()?;
+        if let Some(terminal) = self.terminal_error {
+            let mut terminal = terminal.lock().map_err(|_| -> Box<dyn std::any::Any + Send> {
+                Box::new("bridge terminal outcome lock poisoned".to_string())
+            })?;
+            if let Some(error) = terminal.take() {
+                return Err(Box::new(error));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1049,6 +1114,7 @@ fn expected_rpc_network_id(network: BridgeRuntimeNetwork) -> &'static str {
         BridgeRuntimeNetwork::Mainnet => "mainnet",
         BridgeRuntimeNetwork::Testnet10 => "testnet-10",
         BridgeRuntimeNetwork::Testnet13 => "testnet-13",
+        BridgeRuntimeNetwork::Testnet14 => "testnet-14",
     }
 }
 
@@ -1306,6 +1372,48 @@ fn validate_listen(value: &str) -> Result<(), BridgeRuntimeError> {
     normalized_listener_identity(value).map(|_| ())
 }
 
+/// Stable IPC error. Never interpolate an untrusted endpoint into this message.
+pub const RPC_REQUIRES_MTLS: &str = "KGW_RPC_REQUIRES_MTLS";
+
+/// Only the authenticated transport may cross the host boundary. Parse a
+/// literal once and pass its canonical form to every cleartext RPC client.
+pub fn loopback_rpc_socket_v1(value: &str) -> Result<std::net::SocketAddr, &'static str> {
+    let socket = value
+        .parse::<std::net::SocketAddr>()
+        .map_err(|_| RPC_REQUIRES_MTLS)?;
+    if !socket.ip().is_loopback() || socket.port() == 0 || value.contains('%') {
+        return Err(RPC_REQUIRES_MTLS);
+    }
+    Ok(socket)
+}
+
+/// Legacy node clients also accept the explicit gRPC scheme. This is a local
+/// transport only. Never route authenticated profile URLs through this parser.
+pub fn legacy_rpc_target_v1(value: &str) -> Result<std::net::SocketAddr, &'static str> {
+    let value = value.trim_matches(' ');
+    loopback_rpc_socket_v1(value.strip_prefix("grpc://").unwrap_or(value))
+}
+
+fn local_bridge_endpoint(value: &str) -> Result<String, BridgeRuntimeError> {
+    loopback_rpc_socket_v1(value)
+        .map(|addr| addr.to_string())
+        .map_err(|code| BridgeRuntimeError::InvalidEffectiveBridgeSettings(code.into()))
+}
+
+fn local_bridge_event(mut event: BridgeServiceEvent) -> Result<BridgeServiceEvent, BridgeRuntimeError> {
+    // KaspaApi, readiness and native server config must agree, including
+    // when the public owner API receives a manually constructed event.
+    let endpoint = local_bridge_endpoint(&event.kaspa_rpc_endpoint)?;
+    if endpoint != local_bridge_endpoint(&event.effective_global.kaspa_rpc_endpoint)? {
+        return Err(BridgeRuntimeError::InvalidEffectiveBridgeSettings(
+            "bridge RPC endpoints disagree".into(),
+        ));
+    }
+    event.effective_global.kaspa_rpc_endpoint = endpoint.clone();
+    event.kaspa_rpc_endpoint = endpoint;
+    Ok(event)
+}
+
 fn validate_rpc_endpoint(value: &str) -> Result<(), BridgeRuntimeError> {
     let value = value.trim();
     if value.is_empty()
@@ -1479,7 +1587,7 @@ pub fn effective_bridge_settings_from_yaml_v1(
     content: &str,
 ) -> Result<EffectiveBridgeSettings, BridgeRuntimeError> {
     match network {
-        BridgeRuntimeNetwork::Mainnet | BridgeRuntimeNetwork::Testnet10 => {
+        BridgeRuntimeNetwork::Mainnet | BridgeRuntimeNetwork::Testnet10 | BridgeRuntimeNetwork::Testnet14 => {
             #[cfg(feature = "official-kaspa-runtime-mainline")]
             {
                 let settings = effective_bridge_settings_from_mainline_yaml_v1(content)?;
@@ -1708,7 +1816,7 @@ pub fn bridge_service_event_from_settings_v1(
 
     if !network.cpu_only() {
         validate_listen(&stratum_listen)?;
-        validate_listen(&prometheus_listen)?;
+        if network != BridgeRuntimeNetwork::Testnet14 { validate_listen(&prometheus_listen)?; }
     }
     validate_rpc_endpoint(&kaspa_rpc_endpoint)?;
     settings.internal_cpu_miner.validate_for_network(network)?;
@@ -1717,7 +1825,7 @@ pub fn bridge_service_event_from_settings_v1(
     } else {
         stratum_listen
     };
-    let prometheus_listen = if network.cpu_only() {
+    let prometheus_listen = if network.cpu_only() || network == BridgeRuntimeNetwork::Testnet14 {
         String::new()
     } else {
         prometheus_listen
@@ -1767,6 +1875,11 @@ pub fn official_bridge_plan_from_settings_v1(
 
     let explicit_runtime_opt_in = settings.explicit_runtime_opt_in;
     let event = bridge_service_event_from_settings_v1(settings)?;
+    let event = if event.mode == BridgeRuntimeMode::Disabled {
+        event
+    } else {
+        local_bridge_event(event)?
+    };
     let network = event.network;
 
     let feature_expected = match network.family() {
@@ -1846,6 +1959,7 @@ pub fn start_official_bridge_owner_thread_v1(
         | BridgeServiceEventKind::StartOfficialInProcessNode => {}
     }
 
+    let event = local_bridge_event(event)?;
     match event.family {
         BridgeRuntimeFamily::Mainline => start_mainline_bridge_owner_thread(event),
         BridgeRuntimeFamily::Tn13 => start_tn13_bridge_owner_thread(event),
@@ -1870,9 +1984,299 @@ pub fn start_official_bridge_owner_thread_ready_v1(
         | BridgeServiceEventKind::StartOfficialInProcessNode => {}
     }
 
+    let event = local_bridge_event(event)?;
     match event.family {
         BridgeRuntimeFamily::Mainline => start_mainline_bridge_owner_thread_ready(event),
         BridgeRuntimeFamily::Tn13 => start_tn13_bridge_owner_thread_ready(event),
+    }
+}
+
+
+/// Qualify the remote bridge connection without authorizing mining or opening
+/// a Stratum listener. This is a trusted native API, not a serialized setting.
+/// A failed heartbeat terminates the owner; an explicit fresh Start is needed.
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+fn validate_scoped_testnet10_bridge_only(
+    event: &BridgeServiceEvent,
+    config: &kaspa_grpc_client_mainline::ScopedRpcClientTls,
+) -> Result<(), BridgeRuntimeError> {
+    if event.network != BridgeRuntimeNetwork::Testnet10
+        || event.family != BridgeRuntimeFamily::Mainline
+        || event.kind != BridgeServiceEventKind::StartOfficialExternalNode
+        || event.mode != BridgeRuntimeMode::OfficialExternalNode
+        || event.internal_cpu_miner.enabled
+        || !event.stratum_listen.is_empty()
+        || !event.prometheus_listen.is_empty()
+        || !event.effective_instance.stratum_listen.is_empty()
+        || event.effective_instance.prometheus_listen.is_some()
+        || event.effective_global.health_check_listen.is_some()
+        || event.effective_global.web_dashboard_listen.is_some()
+        || event.effective_global.kaspa_rpc_endpoint != event.kaspa_rpc_endpoint
+        || config.url() != format!("https://{}", event.kaspa_rpc_endpoint)
+    {
+        return Err(BridgeRuntimeError::InvalidEffectiveBridgeSettings(
+            "scoped native bridge requires exact Testnet10 remote endpoint, mining disabled and no external listeners".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+pub fn start_scoped_testnet10_bridge_owner_v1(
+    event: BridgeServiceEvent,
+    config: kaspa_grpc_client_mainline::ScopedRpcClientTls,
+) -> Result<(BridgeOwnerRuntimeHandle, BridgeStartupReadiness), BridgeRuntimeError> {
+    validate_scoped_testnet10_bridge_only(&event, &config)?;
+    let endpoint = config.url();
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    let (startup_tx, startup_rx) = std::sync::mpsc::sync_channel(1);
+    let terminal_error = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let thread_terminal_error = terminal_error.clone();
+    let thread = std::thread::Builder::new().name("kgw-scoped-native-bridge-testnet10".into()).spawn(move || {
+        // Keep the machine reservation on the actual owner thread. Declare it
+        // before the Tokio runtime so it outlives runtime/task destruction.
+        #[cfg(windows)]
+        let _native_bridge_reservation=match native_bridge_reservation::acquire_testnet10(){
+            Ok(guard)=>guard,
+            Err(error)=>{let _=startup_tx.send(BridgeOwnerStartupOutcome::Failed(error));return;}
+        };
+        let runtime = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
+            Ok(runtime) => runtime,
+            Err(_) => {
+                let _ = startup_tx.send(BridgeOwnerStartupOutcome::Failed("scoped bridge runtime unavailable".into()));
+                return;
+            }
+        };
+        runtime.block_on(async move {
+            let api = match tokio::time::timeout(Duration::from_secs(15),
+                kaspa_stratum_bridge_mainline::KaspaApi::new_scoped_bridge_only(
+                    config, "testnet-10", shutdown_rx.clone())).await {
+                Ok(Ok(api)) => api,
+                _ => {
+                    let _ = startup_tx.send(BridgeOwnerStartupOutcome::Failed("scoped native bridge attachment or subscription failed".into()));
+                    return;
+                }
+            };
+            let readiness = match tokio::time::timeout(Duration::from_secs(3), api.scoped_server_info()).await {
+                Ok(Ok((network, _))) if network == "testnet-10" => BridgeStartupReadiness {
+                    network: BridgeRuntimeNetwork::Testnet10,
+                    rpc_endpoint: endpoint,
+                    listener: String::new(),
+                    prometheus_listener: None,
+                    rpc_network: network,
+                },
+                _ => {
+                    let _ = api.stop_scoped_bridge_only().await;
+                    let _ = startup_tx.send(BridgeOwnerStartupOutcome::Failed("scoped bridge attached-client network attestation failed".into()));
+                    return;
+                }
+            };
+            let mut failure = None;
+            if startup_tx.send(BridgeOwnerStartupOutcome::Ready(readiness)).is_ok() {
+                loop {
+                    if *shutdown_rx.borrow() { break; }
+                    tokio::select! {
+                        _ = shutdown_rx.wait_for(|value| *value) => break,
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    }
+                    let heartbeat = tokio::select! {
+                        _ = shutdown_rx.wait_for(|value| *value) => break,
+                        result = tokio::time::timeout(Duration::from_secs(3), api.scoped_server_info()) => result,
+                    };
+                    if !matches!(heartbeat, Ok(Ok((ref network, _))) if network == "testnet-10") {
+                        failure = Some("scoped bridge lost verified native RPC; explicit restart required".to_string());
+                        break;
+                    }
+                }
+            }
+            if api.stop_scoped_bridge_only().await.is_err() {
+                failure = Some("scoped bridge native disconnect not verified".to_string());
+            }
+            if let Some(error) = failure {
+                if let Ok(mut terminal) = thread_terminal_error.lock() {
+                    *terminal = Some(error);
+                }
+            }
+        });
+    }).map_err(|error| BridgeRuntimeError::OwnerThreadStartFailed(error.to_string()))?;
+    let handle = BridgeOwnerRuntimeHandle {
+        shutdown_tx,
+        owner_thread: thread,
+        terminal_error: Some(terminal_error),
+    };
+    match startup_rx.recv_timeout(Duration::from_secs(23)) {
+        Ok(BridgeOwnerStartupOutcome::Ready(readiness)) => Ok((handle, readiness)),
+        Ok(BridgeOwnerStartupOutcome::Failed(error)) => {
+            let _ = handle.join();
+            Err(BridgeRuntimeError::StartupReadinessFailed(error))
+        }
+        Err(_) => {
+            let _ = handle.join();
+            Err(BridgeRuntimeError::StartupReadinessFailed("scoped bridge startup deadline exceeded".into()))
+        }
+    }
+}
+
+
+/// Explicit scoped remote mining owner, distinct from the read-only owner.
+/// Starts no mining engine; only the owner mailbox can request an engine
+/// after the same-client synchronized template admission and fresh gate.
+/// The caller must supply trusted local hardware and approved reward settings.
+/// No public Stratum, Prometheus, metrics, wallet query, or plaintext fallback.
+#[cfg(all(feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))]
+fn validate_scoped_controlled_testnet10_bridge(
+    event:&BridgeServiceEvent,
+    config:&kaspa_grpc_client_mainline::ScopedRpcClientTls,
+)->Result<String,BridgeRuntimeError>{
+    validate_scoped_testnet10_bridge_only(event,config)?;
+    let mut settings=event.internal_cpu_miner.clone();
+    settings.enabled=true;
+    settings.backend=Some("cpu".into());
+    settings.validate_for_network(BridgeRuntimeNetwork::Testnet10)?;
+    settings.address.ok_or_else(||BridgeRuntimeError::InvalidEffectiveBridgeSettings(
+        "explicit approved Testnet10 reward address required".into()))
+}
+
+#[cfg(all(feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))]
+pub fn start_scoped_controlled_testnet10_bridge_owner_v1(
+    event:BridgeServiceEvent,
+    config:kaspa_grpc_client_mainline::ScopedRpcClientTls,
+    scope:independent_miner_session::OwnerScope,
+    hardware:&independent_miner_inventory::ObservedHardware,
+)->Result<(BridgeOwnerRuntimeHandle,BridgeStartupReadiness,
+    independent_miner_mailbox::OperatorMailbox,native_miner_owner::NativeObservation),BridgeRuntimeError>{
+    let reward=validate_scoped_controlled_testnet10_bridge(&event,&config)?;
+    let (bootstrap,operator,view)=native_miner_owner::Bootstrap::prepare(&event,scope,hardware,true)
+        .map_err(BridgeRuntimeError::InvalidEffectiveBridgeSettings)?;
+    let endpoint=config.url();
+    let (shutdown_tx,shutdown_rx)=tokio::sync::watch::channel(false);
+    let (startup_tx,startup_rx)=std::sync::mpsc::sync_channel(1);
+    let terminal_error=std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let thread_terminal_error=terminal_error.clone();
+    let thread=std::thread::Builder::new().name("kgw-scoped-native-controlled-testnet10".into()).spawn(move||{
+        // Keep the machine reservation on the actual owner thread. Declare it
+        // before the Tokio runtime so it outlives runtime/task destruction.
+        #[cfg(windows)]
+        let _native_bridge_reservation=match native_bridge_reservation::acquire_testnet10(){
+            Ok(guard)=>guard,
+            Err(error)=>{let _=startup_tx.send(BridgeOwnerStartupOutcome::Failed(error));return;}
+        };
+        let runtime=match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build(){
+            Ok(rt)=>rt,
+            Err(_)=>{
+                let _=startup_tx.send(BridgeOwnerStartupOutcome::Failed("scoped mining runtime unavailable".into()));
+                return;
+            }
+        };
+        runtime.block_on(async move{
+            let api=match tokio::time::timeout(Duration::from_secs(15),
+                kaspa_stratum_bridge_mainline::KaspaApi::new_scoped_controlled_mining(
+                    config,reward,shutdown_rx.clone())).await{
+                Ok(Ok(api))=>api,
+                _=>{
+                    let _=startup_tx.send(BridgeOwnerStartupOutcome::Failed(
+                        "scoped mining grant, synchronized template or native attachment not verified".into()));
+                    return;
+                }
+            };
+            let readiness=match tokio::time::timeout(Duration::from_secs(3),api.scoped_server_info()).await{
+                Ok(Ok((network,true))) if network=="testnet-10"=>BridgeStartupReadiness{
+                    network:BridgeRuntimeNetwork::Testnet10,rpc_endpoint:endpoint,
+                    listener:String::new(),prometheus_listener:None,rpc_network:network,
+                },
+                _=>{
+                    let _=api.stop_scoped_controlled_mining().await;
+                    let _=startup_tx.send(BridgeOwnerStartupOutcome::Failed(
+                        "same-client synchronized mining identity not verified".into()));
+                    return;
+                }
+            };
+            let result=if startup_tx.send(BridgeOwnerStartupOutcome::Ready(readiness)).is_ok(){
+                bootstrap.run_scoped(api.clone(),shutdown_rx).await
+            }else{Ok(())};
+            let disconnected=api.stop_scoped_controlled_mining().await;
+            let terminal=match (result,disconnected){
+                (Ok(()),Ok(()))=>None,
+                (Err(e),Ok(()))=>Some(e),
+                (Ok(()),Err(_))=>Some("native scoped mining disconnect not verified".into()),
+                (Err(e),Err(_))=>Some(format!("{e}; native scoped mining disconnect not verified")),
+            };
+            if let Some(error)=terminal{
+                if let Ok(mut state)=thread_terminal_error.lock(){*state=Some(error);}
+            }
+        });
+    }).map_err(|e|BridgeRuntimeError::OwnerThreadStartFailed(e.to_string()))?;
+    let handle=BridgeOwnerRuntimeHandle{shutdown_tx,owner_thread:thread,terminal_error:Some(terminal_error)};
+    match startup_rx.recv_timeout(Duration::from_secs(23)){
+        Ok(BridgeOwnerStartupOutcome::Ready(ready))=>Ok((handle,ready,operator,view)),
+        Ok(BridgeOwnerStartupOutcome::Failed(e))=>{
+            let _=handle.join();
+            Err(BridgeRuntimeError::StartupReadinessFailed(e))
+        },
+        Err(_)=>{
+            let _=handle.join();
+            Err(BridgeRuntimeError::StartupReadinessFailed("scoped controlled mining startup deadline exceeded".into()))
+        }
+    }
+}
+
+#[cfg(all(test, feature = "official-kaspa-runtime-mainline"))]
+mod scoped_bridge_only_contract_tests {
+    use super::*;
+    fn config() -> kaspa_grpc_client_mainline::ScopedRpcClientTls {
+        kaspa_grpc_client_mainline::ScopedRpcClientTls::new(
+            "100.64.1.1:36229".parse().unwrap(), "kgw-qa.test".into(),
+            b"qa-ca".to_vec(), b"qa-cert".to_vec(), b"qa-key".to_vec(),
+        ).unwrap()
+    }
+    fn event() -> BridgeServiceEvent {
+        bridge_service_event_from_settings_v1(BridgeRuntimeSettings {
+            network: "testnet10".into(),
+            mode: BridgeRuntimeMode::OfficialExternalNode,
+            stratum_listen: None,
+            prometheus_listen: None,
+            kaspa_rpc_endpoint: Some("100.64.1.1:36229".into()),
+            internal_cpu_miner: Default::default(),
+            explicit_runtime_opt_in: true,
+        }).unwrap()
+    }
+    #[cfg(feature="rkstratum_cpu_miner")]
+    #[test]
+    fn scoped_controlled_mining_requires_explicit_testnet_reward_and_no_legacy_miner(){
+        let mut e=event();
+        assert!(validate_scoped_controlled_testnet10_bridge(&e,&config()).is_err());
+        e.internal_cpu_miner.address=Some("kaspatest:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqhqrxplya".into());
+        assert!(validate_scoped_controlled_testnet10_bridge(&e,&config()).is_ok());
+        e.internal_cpu_miner.enabled=true;
+        assert!(validate_scoped_controlled_testnet10_bridge(&e,&config()).is_err());
+        e.internal_cpu_miner.enabled=false;e.stratum_listen="127.0.0.1:39766".into();
+        assert!(validate_scoped_controlled_testnet10_bridge(&e,&config()).is_err());
+    }
+    #[test]
+    fn exact_scoped_bridge_only_admitted() {
+        assert!(validate_scoped_testnet10_bridge_only(&event(), &config()).is_ok());
+        assert!(local_bridge_event(event()).is_err());
+    }
+    #[test]
+    fn mining_and_unqualified_network_rejected() {
+        let mut e=event(); e.internal_cpu_miner.enabled=true;
+        assert!(validate_scoped_testnet10_bridge_only(&e, &config()).is_err());
+        let mut e=event();e.network=BridgeRuntimeNetwork::Mainnet;
+        assert!(validate_scoped_testnet10_bridge_only(&e,&config()).is_err());
+    }
+    #[test]
+    fn wrong_endpoint_or_mode_rejected() {
+        let mut e=event();e.kaspa_rpc_endpoint="100.64.1.2:36229".into();
+        assert!(validate_scoped_testnet10_bridge_only(&e,&config()).is_err());
+        let mut e=event();e.mode=BridgeRuntimeMode::OfficialInProcessNode;
+        assert!(validate_scoped_testnet10_bridge_only(&e,&config()).is_err());
+    }
+    #[test]
+    fn listeners_and_extra_services_rejected() {
+        let mut e=event();e.stratum_listen="127.0.0.1:39766".into();
+        assert!(validate_scoped_testnet10_bridge_only(&e,&config()).is_err());
+        let mut e=event();e.effective_global.health_check_listen=Some("127.0.0.1:39800".into());
+        assert!(validate_scoped_testnet10_bridge_only(&e,&config()).is_err());
     }
 }
 
@@ -1923,17 +2327,75 @@ fn start_mainline_bridge_owner_thread(
 fn start_mainline_bridge_owner_thread_ready(
     event: BridgeServiceEvent,
 ) -> Result<(BridgeOwnerRuntimeHandle, BridgeStartupReadiness), BridgeRuntimeError> {
+    start_mainline_bridge_owner_thread_with_control(event,None)
+}
+#[cfg(all(feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))]
+type MainlineControl=native_miner_owner::Bootstrap;
+#[cfg(all(feature="official-kaspa-runtime-mainline",not(feature="rkstratum_cpu_miner")))]
+type MainlineControl=();
+
+/// Trusted native caller only. The caller authenticates the actual owner and
+/// hardware inventory before opening this in-process capability. This does not
+/// register an IPC command, start any miner, or alter legacy bridge startup.
+#[cfg(all(feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))]
+pub fn start_controlled_testnet10_bridge_owner_v1(
+    event:BridgeServiceEvent,
+    scope:independent_miner_session::OwnerScope,
+    hardware:&independent_miner_inventory::ObservedHardware,
+)->Result<(BridgeOwnerRuntimeHandle,BridgeStartupReadiness,
+    independent_miner_mailbox::OperatorMailbox,native_miner_owner::NativeObservation),BridgeRuntimeError>{
+    if event.family!=BridgeRuntimeFamily::Mainline||!matches!(event.kind,
+        BridgeServiceEventKind::StartOfficialExternalNode|BridgeServiceEventKind::StartOfficialInProcessNode){
+        return Err(BridgeRuntimeError::UnsupportedBridgeMode("Controlled owner requires a native mainline bridge start".into()));
+    }
+    let event = local_bridge_event(event)?;
+    let (bootstrap,operator,view)=native_miner_owner::Bootstrap::prepare(&event,scope,hardware,false)
+        .map_err(BridgeRuntimeError::InvalidEffectiveBridgeSettings)?;
+    let (handle,ready)=start_mainline_bridge_owner_thread_with_control(event,Some(bootstrap))?;
+    Ok((handle,ready,operator,view))
+}
+#[cfg(feature="official-kaspa-runtime-mainline")]
+fn start_mainline_bridge_owner_thread_with_control(
+    event: BridgeServiceEvent,
+    independent:Option<MainlineControl>,
+) -> Result<(BridgeOwnerRuntimeHandle, BridgeStartupReadiness), BridgeRuntimeError> {
     use kaspa_rpc_core_mainline::api::rpc::RpcApi;
 
+    if event.network == BridgeRuntimeNetwork::Testnet14 {
+        let listener = event.effective_instance.stratum_listen.parse::<std::net::SocketAddr>();
+        if !listener.is_ok_and(|a| a.ip().is_loopback() && a.port() >= 1024)
+            || event.stratum_listen != event.effective_instance.stratum_listen
+            || event.effective_instance.prometheus_listen.is_some() || event.internal_cpu_miner.enabled
+            || event.effective_global.kaspa_rpc_endpoint != event.kaspa_rpc_endpoint
+        {
+            return Err(BridgeRuntimeError::InvalidEffectiveBridgeSettings("TN14 requires one loopback listener and an exact node endpoint".into()));
+        }
+        local_bridge_endpoint(&event.kaspa_rpc_endpoint)?;
+    }
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let thread_shutdown = shutdown_rx.clone();
     let cleanup_shutdown_tx = shutdown_tx.clone();
     let (startup_tx, startup_rx) = std::sync::mpsc::sync_channel(1);
     let event_for_thread = event.clone();
+    let terminal_error = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let thread_terminal_error = std::sync::Arc::clone(&terminal_error);
 
     let owner_thread = std::thread::Builder::new()
         .name(format!("kgw-bridge-{}", event.network.as_str()))
         .spawn(move || {
+            // This path also serves the local worker and SCM bridge dispatch.
+            // A competing controlled or read-only Testnet10 owner is refused
+            // before any RPC attachment or mining engine is started.
+            #[cfg(windows)]
+            let _native_bridge_reservation=if matches!(event_for_thread.network, BridgeRuntimeNetwork::Testnet10 | BridgeRuntimeNetwork::Testnet14) {
+                let reservation=if event_for_thread.network==BridgeRuntimeNetwork::Testnet14 {
+                    native_bridge_reservation::acquire_testnet14()
+                } else { native_bridge_reservation::acquire_testnet10() };
+                match reservation {
+                    Ok(guard)=>Some(guard),
+                    Err(error)=>{let _=startup_tx.send(BridgeOwnerStartupOutcome::Failed(error));return;}
+                }
+            }else{None};
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .thread_name(format!(
                     "kgw-bridge-rt-{}",
@@ -1988,6 +2450,9 @@ fn start_mainline_bridge_owner_thread_ready(
                         kaspa_grpc_client_mainline::GrpcClient::connect(grpc_endpoint(&endpoint))
                             .await
                             .map_err(|error| error.to_string())?;
+                    if event_for_thread.network == BridgeRuntimeNetwork::Testnet14 {
+                        verify_tn14_genesis(&client).await?;
+                    }
                     client
                         .get_server_info()
                         .await
@@ -2038,48 +2503,159 @@ fn start_mainline_bridge_owner_thread_ready(
                 };
 
                 if event_for_thread.network.cpu_only() {
+                    #[cfg(feature = "rkstratum_cpu_miner")]
+                    if let Some(controller)=independent{
+                        let mut ready=readiness;
+                        ready.listener.clear();ready.prometheus_listener=None;
+                        if startup_tx.send(BridgeOwnerStartupOutcome::Ready(ready)).is_ok(){
+                            if let Err(error)=controller.run(kaspa_api,thread_shutdown).await{
+                                if let Ok(mut terminal)=thread_terminal_error.lock(){*terminal=Some(error);}
+                            }
+                        }
+                        return;
+                    }
+                    #[cfg(feature = "rkstratum_cpu_miner")]
+                    let mut cuda_owner = None;
+                    #[cfg(feature = "rkstratum_cpu_miner")]
+                    let mut cpu_owner = None;
+                    #[cfg(feature = "rkstratum_cpu_miner")]
+                    let mut reader_lease = None;
                     // Testnets retain RKStratum RPC/template/mining ownership, without
                     // an external Stratum listener or ASIC sessions.
                     #[cfg(feature = "rkstratum_cpu_miner")]
                     if event_for_thread.internal_cpu_miner.enabled {
+                        // The currently selected legacy engine must not start on
+                        // an unsynchronized attachment. Bridge-only remains available
+                        // with mining disabled. No automatic resume is introduced.
+                        if !rpc_info.is_synced {
+                            let _ = startup_tx.send(BridgeOwnerStartupOutcome::Failed(
+                                "Internal mining requires an explicitly synchronized node; start the bridge with mining disabled while syncing".into()));
+                            return;
+                        }
                         let settings = &event_for_thread.internal_cpu_miner;
                         let config = kaspa_stratum_bridge_mainline::InternalCpuMinerConfig {
                             enabled: true,
                             mining_address: settings.address.clone().unwrap_or_default(),
                             threads: usize::from(settings.threads.unwrap_or(1)),
                             throttle: settings.throttle_ms.map(Duration::from_millis),
-                            template_poll_interval: Duration::from_millis(settings.template_poll_ms.unwrap_or(50)),
+                            template_poll_interval: Duration::from_millis(settings.template_poll_ms.unwrap_or(if settings.backend.as_deref() == Some("cuda") { 1000 } else { 50 })),
                         };
                         kaspa_stratum_bridge_mainline::prom::set_internal_cpu_mining_address(config.mining_address.clone());
-                        match kaspa_stratum_bridge_mainline::spawn_internal_cpu_miner(
+                        if settings.backend.as_deref() == Some("cuda") {
+                            match kaspa_stratum_bridge_mainline::spawn_internal_cuda_miner(std::sync::Arc::clone(&kaspa_api), config, thread_shutdown.clone()) {
+                                Ok(owner) => {
+                                    let observed = std::sync::Arc::clone(&owner.metrics);
+                                    let registration = observation::register_owned_miner_reader(event_for_thread.network, "cuda", std::sync::Arc::new(move || {
+                                        use std::sync::atomic::Ordering;
+                                        (observed.hashes_tried.load(Ordering::Relaxed), observed.blocks_submitted.load(Ordering::Relaxed), observed.blocks_accepted.load(Ordering::Relaxed))
+                                    }));
+                                    match registration {
+                                        Ok(lease) => {
+                                            reader_lease = Some(lease);
+                                            cuda_owner = Some(owner);
+                                        }
+                                        Err(error) => {
+                                            let joined = owner.stop_and_join().await;
+                                            let _ = startup_tx.send(BridgeOwnerStartupOutcome::Failed(
+                                                format!("CUDA observer ownership refused: {error}; local_stop={joined:?}")));
+                                            return;
+                                        }
+                                    }
+                                },
+                                Err(error) => { let _ = startup_tx.send(BridgeOwnerStartupOutcome::Failed(format!("RKStratum CUDA miner failed: {error}"))); return; }
+                            }
+                        } else { match kaspa_stratum_bridge_mainline::spawn_owned_internal_cpu_miner(
                             std::sync::Arc::clone(&kaspa_api), config, thread_shutdown.clone()
                         ) {
-                            Ok(metrics) => {
-                                let observed = std::sync::Arc::clone(&metrics);
-                                observation::set_cpu_reader(event_for_thread.network, std::sync::Arc::new(move || {
+                            Ok(owner) => {
+                                let observed = std::sync::Arc::clone(&owner.metrics);
+                                let registration = observation::register_owned_miner_reader(event_for_thread.network, "cpu", std::sync::Arc::new(move || {
                                     use std::sync::atomic::Ordering;
                                     (observed.hashes_tried.load(Ordering::Relaxed),
                                      observed.blocks_submitted.load(Ordering::Relaxed),
                                      observed.blocks_accepted.load(Ordering::Relaxed))
                                 }));
-                                kaspa_stratum_bridge_mainline::set_rkstratum_cpu_miner_metrics(metrics);
+                                match registration {
+                                    Ok(lease) => {
+                                        reader_lease = Some(lease);
+                                        kaspa_stratum_bridge_mainline::set_rkstratum_cpu_miner_metrics(std::sync::Arc::clone(&owner.metrics));
+                                        cpu_owner = Some(owner);
+                                    }
+                                    Err(error) => {
+                                        let joined = owner.stop_and_join().await;
+                                        let _ = startup_tx.send(BridgeOwnerStartupOutcome::Failed(
+                                            format!("CPU observer ownership refused: {error}; local_stop={joined:?}")));
+                                        return;
+                                    }
+                                }
                             }
                             Err(error) => {
                                 let _ = startup_tx.send(BridgeOwnerStartupOutcome::Failed(format!("RKStratum CPU miner failed: {error}")));
                                 return;
                             }
-                        }
+                        } }
                     }
                     let mut readiness = readiness;
                     readiness.listener.clear();
                     readiness.prometheus_listener = None;
-                    if startup_tx.send(BridgeOwnerStartupOutcome::Ready(readiness)).is_err() { return; }
+                    let announced = startup_tx.send(BridgeOwnerStartupOutcome::Ready(readiness)).is_ok();
                     let mut stop = thread_shutdown;
-                    let _ = stop.wait_for(|value| *value).await;
-                    // Let upstream cancellation tasks observe their shared stop receiver.
-                    tokio::task::yield_now().await;
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    return;
+                    #[cfg(feature = "rkstratum_cpu_miner")]
+                    {
+                        let mut failure = None;
+                        if announced {
+                            loop {
+                                if *stop.borrow() { break; }
+                                if let Some(owner) = cuda_owner.as_ref() {
+                                    if let Some(error) = owner.failure() {
+                                        failure = Some(format!("CUDA worker terminal failure: {error}"));
+                                        break;
+                                    }
+                                    if owner.has_unexpected_worker_exit() {
+                                        failure = Some("CUDA worker exited without a stop request".into());
+                                        break;
+                                    }
+                                }
+                                if cpu_owner.as_ref().is_some_and(|owner| owner.has_unexpected_worker_exit()) {
+                                    failure = Some("CPU worker exited without a stop request".into());
+                                    break;
+                                }
+                                tokio::select! {
+                                    _ = stop.wait_for(|value| *value) => break,
+                                    _ = tokio::time::sleep(Duration::from_millis(200)) => {},
+                                }
+                            }
+                        }
+                        // Owner-specific shutdown proofs replace the old fixed
+                        // sleep and the unawaited CUDA pump abort.
+                        if let Some(owner) = cuda_owner.take() {
+                            if let Err(error) = owner.stop_and_join().await {
+                                failure = Some(format!("CUDA local join failed: {error}"));
+                            }
+                        }
+                        if let Some(owner) = cpu_owner.take() {
+                            let metrics = std::sync::Arc::clone(&owner.metrics);
+                            if let Err(error) = owner.stop_and_join().await {
+                                failure = Some(format!("CPU local join failed: {error}"));
+                            }
+                            let mut registered = kaspa_stratum_bridge_mainline::RKSTRATUM_CPU_MINER_METRICS.lock();
+                            if registered.as_ref().is_some_and(|current| std::sync::Arc::ptr_eq(current, &metrics)) {
+                                *registered = None;
+                            }
+                        }
+                        drop(reader_lease.take());
+                        if let Some(error) = failure {
+                            if let Ok(mut terminal) = thread_terminal_error.lock() {
+                                *terminal = Some(error);
+                            }
+                        }
+                        return;
+                    }
+                    #[cfg(not(feature = "rkstratum_cpu_miner"))]
+                    {
+                        if announced { let _ = stop.wait_for(|value| *value).await; }
+                        return;
+                    }
                 }
 
                 let prometheus_task = readiness.prometheus_listener.as_ref().map(|listen| {
@@ -2095,12 +2671,19 @@ fn start_mainline_bridge_owner_thread_ready(
                     })
                 });
                 let bridge_config = mainline_stratum_config_from_event(&event_for_thread);
-                let listen = kaspa_stratum_bridge_mainline::listen_and_serve_with_shutdown(
-                    bridge_config,
-                    std::sync::Arc::clone(&kaspa_api),
-                    Some(std::sync::Arc::clone(&kaspa_api)),
-                    thread_shutdown,
-                );
+                let listen = async move {
+                    if event_for_thread.network == BridgeRuntimeNetwork::Testnet14 {
+                        // Keep the validated RPC owner alive but never pass it to a work handler.
+                        let _attachment = kaspa_api;
+                        return tn14_subscription::listen(bridge_config.stratum_port, thread_shutdown).await;
+                    }
+                    kaspa_stratum_bridge_mainline::listen_and_serve_with_shutdown(
+                        bridge_config,
+                        std::sync::Arc::clone(&kaspa_api),
+                        Some(kaspa_api),
+                        thread_shutdown,
+                    ).await
+                };
                 attest_listener_and_serve_with_auxiliary_probe(
                     listen,
                     prometheus_task,
@@ -2116,6 +2699,7 @@ fn start_mainline_bridge_owner_thread_ready(
     let mut handle = Some(BridgeOwnerRuntimeHandle {
         shutdown_tx,
         owner_thread,
+        terminal_error: Some(terminal_error),
     });
 
     match startup_rx.recv_timeout(
@@ -2187,6 +2771,9 @@ fn start_tn13_bridge_owner_thread_ready(
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let thread_shutdown = shutdown_rx.clone();
     let cleanup_shutdown_tx = shutdown_tx.clone();
+    let (miner_stop, _miner_shutdown) = tokio::sync::watch::channel(false);
+    let terminal_error = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let thread_terminal_error = terminal_error.clone();
     let (startup_tx, startup_rx) = std::sync::mpsc::sync_channel(1);
     let event_for_thread = event.clone();
 
@@ -2242,15 +2829,16 @@ fn start_tn13_bridge_owner_thread_ready(
                     }
                 };
 
-                let rpc_info = match tokio::time::timeout(KGW_BRIDGE_RPC_ATTESTATION_TIMEOUT, async {
+                let (rpc_info, monitor_client) = match tokio::time::timeout(KGW_BRIDGE_RPC_ATTESTATION_TIMEOUT, async {
                     let client =
                         kaspa_grpc_client_tn13::GrpcClient::connect(grpc_endpoint(&endpoint))
                             .await
                             .map_err(|error| error.to_string())?;
-                    client
-                        .get_server_info()
-                        .await
-                        .map_err(|error| error.to_string())
+                    let info = client.get_server_info().await.map_err(|e| e.to_string())?;
+                    if info.network_id.to_string() == "testnet-13" {
+                        verify_tn13_genesis(&client).await?;
+                    }
+                    Ok::<_, String>((info, client))
                 })
                 .await
                 {
@@ -2302,6 +2890,12 @@ fn start_tn13_bridge_owner_thread_ready(
                     // an external Stratum listener or ASIC sessions.
                     #[cfg(feature = "rkstratum_cpu_miner")]
                     if event_for_thread.internal_cpu_miner.enabled {
+                        if !rpc_info.is_synced {
+                            let _ = startup_tx.send(BridgeOwnerStartupOutcome::Failed(
+                                "TN13 CPU mining requires a synchronized testnet-13 node".into(),
+                            ));
+                            return;
+                        }
                         let settings = &event_for_thread.internal_cpu_miner;
                         let config = kaspa_stratum_bridge_tn13::InternalCpuMinerConfig {
                             enabled: true,
@@ -2312,7 +2906,7 @@ fn start_tn13_bridge_owner_thread_ready(
                         };
                         kaspa_stratum_bridge_tn13::prom::set_internal_cpu_mining_address(config.mining_address.clone());
                         match kaspa_stratum_bridge_tn13::spawn_internal_cpu_miner(
-                            std::sync::Arc::clone(&kaspa_api), config, thread_shutdown.clone()
+                            std::sync::Arc::clone(&kaspa_api), config, _miner_shutdown.clone()
                         ) {
                             Ok(metrics) => {
                                 let observed = std::sync::Arc::clone(&metrics);
@@ -2333,9 +2927,32 @@ fn start_tn13_bridge_owner_thread_ready(
                     let mut readiness = readiness;
                     readiness.listener.clear();
                     readiness.prometheus_listener = None;
-                    if startup_tx.send(BridgeOwnerStartupOutcome::Ready(readiness)).is_err() { return; }
                     let mut stop = thread_shutdown;
-                    let _ = stop.wait_for(|value| *value).await;
+                    let announced = startup_tx.send(BridgeOwnerStartupOutcome::Ready(readiness)).is_ok();
+                    if announced && event_for_thread.internal_cpu_miner.enabled {
+                        // Never silently keep the last job running if the node becomes unavailable.
+                        let mut poll = tokio::time::interval(Duration::from_secs(1));
+                        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                        loop {
+                            let result = tokio::select! {
+                                biased;
+                                _ = stop.wait_for(|value| *value) => break,
+                                result = async {
+                                    poll.tick().await;
+                                    tokio::time::timeout(Duration::from_secs(2), monitor_client.get_server_info()).await
+                                } => result,
+                            };
+                            if !matches!(result, Ok(Ok(ref info)) if info.is_synced && info.network_id.to_string()=="testnet-13") {
+                                if let Ok(mut failure) = thread_terminal_error.lock() {
+                                    *failure = Some("TN13 mining stopped: RPC unavailable, wrong network or sync lost".into());
+                                }
+                                break;
+                            }
+                        }
+                    } else if announced {
+                        let _ = stop.wait_for(|value| *value).await;
+                    }
+                    let _ = miner_stop.send(true);
                     // Let upstream cancellation tasks observe their shared stop receiver.
                     tokio::task::yield_now().await;
                     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -2373,6 +2990,7 @@ fn start_tn13_bridge_owner_thread_ready(
     let mut handle = Some(BridgeOwnerRuntimeHandle {
         shutdown_tx,
         owner_thread,
+        terminal_error: Some(terminal_error),
     });
 
     match startup_rx.recv_timeout(
@@ -2429,7 +3047,7 @@ fn start_tn13_bridge_owner_thread(
 }
 
 pub fn all_parallel_bridge_plans_v1() -> Result<Vec<BridgeRuntimePlan>, BridgeRuntimeError> {
-    ["mainnet", "testnet10", "testnet13"]
+    ["mainnet", "testnet10", "testnet13", "testnet14"]
         .into_iter()
         .map(|network| {
             official_bridge_plan_from_settings_v1(
@@ -2474,7 +3092,7 @@ mod runtime_binding_tests {
     use super::*;
 
     const STABLE_REV: &str = "01b532e8b553523216471682649693af92f0fd16";
-    const TN13_REV: &str = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40";
+    const TN13_REV: &str = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3";
 
     #[cfg(feature = "official-kaspa-runtime-mainline")]
     fn event_from_instance(
@@ -2724,6 +3342,45 @@ instances:
         assert_eq!(network.family(), BridgeRuntimeFamily::Tn13);
         assert_eq!(network.branch(), "dagknight");
         assert_eq!(network.revision(), TN13_REV);
+    }
+
+    #[test]
+    fn cleartext_rpc_accepts_only_literal_loopback_sockets() {
+        for target in ["127.0.0.1:1", "127.25.4.3:65535", "[::1]:19110"] {
+            assert_eq!(loopback_rpc_socket_v1(target).unwrap().to_string(), target);
+        }
+        for target in [
+            "localhost:16110", "node.example:16110", "127.0.0.1.example:16110",
+            "127.1:16110", "127.000.0.1:16110", "0.0.0.0:16110", "192.168.1.1:16110",
+            "100.64.1.1:36229", "203.0.113.1:16110", "[::]:16110", "[::1%0]:16110",
+            "[::ffff:127.0.0.1]:16110", "[2001:db8::1]:16110", "127.0.0.1:0",
+            "127.0.0.1:65536", "127.0.0.1:16110/path", "127.0.0.1:16110\n",
+            "127.0.0.1@192.0.2.1:16110", "https://127.0.0.1:16110",
+        ] {
+            assert_eq!(legacy_rpc_target_v1(target), Err(RPC_REQUIRES_MTLS), "{target:?}");
+        }
+    }
+
+    #[test]
+    fn native_bridge_checks_both_endpoints_on_every_network_before_start() {
+        for network in ["mainnet", "testnet10", "testnet13", "testnet14"] {
+            let event = bridge_service_event_from_settings_v1(BridgeRuntimeSettings {
+                network: network.into(),
+                mode: BridgeRuntimeMode::OfficialExternalNode,
+                ..Default::default()
+            }).unwrap();
+            assert!(local_bridge_event(event.clone()).is_ok());
+            let mut inconsistent = event.clone();
+            inconsistent.effective_global.kaspa_rpc_endpoint = "127.0.0.2:19110".into();
+            assert!(local_bridge_event(inconsistent).is_err());
+            let mut remote = event;
+            remote.kaspa_rpc_endpoint = "192.0.2.8:16110".into();
+            remote.effective_global.kaspa_rpc_endpoint = remote.kaspa_rpc_endpoint.clone();
+            assert!(matches!(
+                start_official_bridge_owner_thread_ready_v1(remote),
+                Err(BridgeRuntimeError::InvalidEffectiveBridgeSettings(code)) if code == RPC_REQUIRES_MTLS
+            ));
+        }
     }
 
     #[test]
@@ -3077,6 +3734,7 @@ instances:
                 BridgeOwnerRuntimeHandle {
                     shutdown_tx,
                     owner_thread,
+                    terminal_error: None,
                 },
                 readiness,
             ))
@@ -3104,6 +3762,7 @@ instances:
         let handle = BridgeOwnerRuntimeHandle {
             shutdown_tx,
             owner_thread,
+            terminal_error: None,
         };
 
         handle.join().expect("Bridge owner must join after Stop");
@@ -3113,11 +3772,25 @@ instances:
     }
 
     #[test]
+    fn bridge_handle_propagates_explicit_terminal_failure_after_thread_join() {
+        let (shutdown_tx, _shutdown_rx) = tokio::sync::watch::channel(false);
+        let handle = BridgeOwnerRuntimeHandle {
+            shutdown_tx,
+            owner_thread: std::thread::spawn(|| {}),
+            terminal_error: Some(std::sync::Arc::new(std::sync::Mutex::new(
+                Some("fixture owner join failed".to_string())))),
+        };
+        let result = handle.join().unwrap_err();
+        assert_eq!(result.downcast_ref::<String>().map(String::as_str), Some("fixture owner join failed"));
+    }
+
+    #[test]
     fn bridge_handle_reports_unexpected_owner_terminality() {
         let (shutdown_tx, _shutdown_rx) = tokio::sync::watch::channel(false);
         let handle = BridgeOwnerRuntimeHandle {
             shutdown_tx,
             owner_thread: std::thread::spawn(|| {}),
+            terminal_error: None,
         };
         while !handle.is_finished() {
             std::thread::yield_now();
@@ -3144,6 +3817,7 @@ instances:
             handles.push(BridgeOwnerRuntimeHandle {
                 shutdown_tx,
                 owner_thread,
+                terminal_error: None,
             });
             addresses.push(address);
         }
@@ -3196,5 +3870,78 @@ instances:
         assert!(text.contains(&endpoint));
         assert!(text.contains("timeout_ms=750"));
         assert!(started_at.elapsed() < Duration::from_secs(5));
+    }
+}
+
+#[cfg(all(test, feature = "rkstratum_cpu_miner", feature = "official-kaspa-runtime-mainline", target_os = "windows"))]
+mod integrated_mining_policy_tests {
+    use super::*;
+    fn cfg(backend: &str) -> BridgeInternalCpuMinerSettings {
+        BridgeInternalCpuMinerSettings {
+            enabled: true,
+            address: Some("kaspatest:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqhqrxplya".into()),
+            threads: Some(1), throttle_ms: None, template_poll_ms: Some(1000), backend: Some(backend.into()),
+        }
+    }
+    #[test] fn cpu_and_cuda_validate_on_testnet10() {
+        assert!(cfg("cpu").validate_for_network(BridgeRuntimeNetwork::Testnet10).is_ok());
+        assert!(cfg("cuda").validate_for_network(BridgeRuntimeNetwork::Testnet10).is_ok());
+    }
+    #[test] fn unknown_and_unsupported_backend_fail_closed() {
+        for network in [BridgeRuntimeNetwork::Mainnet, BridgeRuntimeNetwork::Testnet13] {
+            assert!(cfg("cuda").validate_for_network(network).is_err());
+        }
+        assert!(cfg("unknown").validate_for_network(BridgeRuntimeNetwork::Testnet10).is_err());
+    }
+    #[test] fn cuda_rejects_cpu_throttle_and_excess_worker_count_and_fast_poll() {
+        let mut c=cfg("cuda"); c.threads=Some(2); assert!(c.validate_for_network(BridgeRuntimeNetwork::Testnet10).is_err());
+        let mut c=cfg("cuda"); c.throttle_ms=Some(1); assert!(c.validate_for_network(BridgeRuntimeNetwork::Testnet10).is_err());
+        let mut c=cfg("cuda"); c.template_poll_ms=Some(50); assert!(c.validate_for_network(BridgeRuntimeNetwork::Testnet10).is_err());
+    }
+}
+
+pub const TN13_GENESIS: &str = "cbc663fa4380a189b16ccbfceb94acce9025b9d641db968582e857b2f4c95a69";
+
+/// Verify the chain, including on endpoints that use a shared testnet address prefix.
+#[cfg(feature = "official-kaspa-runtime-tn13")]
+pub async fn verify_tn13_genesis(client: &kaspa_grpc_client_tn13::GrpcClient) -> Result<(), String> {
+    use kaspa_rpc_core_tn13::api::rpc::RpcApi;
+    let hash = TN13_GENESIS.parse().map_err(|_| "invalid TN13 genesis constant")?;
+    let header = client.get_block(hash, false).await.map_err(|_| "TN13 genesis unavailable or wrong network")?.header;
+    if header.hash != hash || header.daa_score != 0 {
+        return Err("unexpected TN13 genesis header".into());
+    }
+    Ok(())
+}
+
+/// Read the genesis header on the selected endpoint. Never trust a shared testnet prefix.
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+pub async fn verify_tn14_genesis(client: &kaspa_grpc_client_mainline::GrpcClient) -> Result<(), String> {
+    use kaspa_rpc_core_mainline::api::rpc::RpcApi;
+    let hash = network_profiles::TN14_GENESIS.parse().map_err(|_| "invalid TN14 genesis constant")?;
+    let header = client.get_block(hash, false).await.map_err(|_| "TN14 genesis unavailable or wrong network")?.header;
+    if header.hash != hash || header.daa_score != 0 {return Err("unexpected TN14 genesis header".into());}
+    Ok(())
+}
+
+#[cfg(test)]
+mod pq_network_tests {
+    use super::*;
+    #[test]
+    fn testnet14_has_no_implicit_mining_or_public_stratum() {
+        let net = BridgeRuntimeNetwork::parse("testnet14").unwrap();
+        assert_eq!(net.default_rpc(), "127.0.0.1:16810");
+        assert_eq!(net.branch(), "pq");
+        assert!(!net.cpu_only());
+        let mut settings = EffectiveBridgeSettings::for_network(net);
+        assert!(settings.validate_for_network(net).is_ok());
+        for denied in ["0.0.0.0:35555","[::]:35555","127.0.0.1:80","192.0.2.1:35555"] {
+            settings.instances[0].stratum_listen=denied.into();
+            assert!(settings.validate_for_network(net).is_err());
+        }
+        let mut m = BridgeInternalCpuMinerSettings::default();
+        m.enabled = true;
+        assert!(m.validate_for_network(net).is_err());
+        assert_ne!(net.default_rpc(), BridgeRuntimeNetwork::Testnet13.default_rpc());
     }
 }

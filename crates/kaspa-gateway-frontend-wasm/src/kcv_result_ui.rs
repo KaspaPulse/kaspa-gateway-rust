@@ -56,12 +56,6 @@ fn show_transactions() {
 fn show_outputs() {
     show_panel("Outputs");
 }
-fn show_covenants() {
-    show_panel("Covenants");
-}
-fn show_raw() {
-    show_panel("Raw");
-}
 
 fn toggle_search(collapse: bool) {
     toggle_hidden("kcvSearchCompact", !collapse);
@@ -88,11 +82,18 @@ fn expand_search() {
 }
 
 pub(super) fn on_lookup_started() {
+    super::export_ui::reset();
+    toggle_hidden("kcvRefreshExternal", true);
     show_panel("Summary");
     display("kcvCopyStatus", "");
     super::relation_ui::clear_results();
     super::subtab_ui::reset();
-    display("kcvVerificationResult", "Awaiting inputs.");
+    put(&element("kcvCoverageWarning"), "hidden", &JsValue::TRUE);
+    display("kcvCoverageWarning", "");
+    display(
+        "kcvVerificationResult",
+        super::ui_text("Waiting for independent evidence.", "بانتظار أدلة مستقلة."),
+    );
     display("kcvLookupTransactions", "No transaction data loaded.");
     display("kcvLookupOutputs", "No output data loaded.");
     display(
@@ -108,16 +109,81 @@ pub(super) fn on_lookup_completed(result: &JsValue) {
         set_value("kcvLookupKind", &kind);
     }
     let status = get(result, "status").as_string().unwrap_or_default();
+    // Only saved, source-reconciled local snapshots offer manual refresh.
+    toggle_hidden("kcvRefreshExternal", status != "FOUND_LOCAL_ARCHIVE");
+    put(&element("kcvRefreshExternal"), "disabled", &JsValue::FALSE);
     let source = get(result, "source").as_string().unwrap_or_default();
     let coverage = get(result, "coverage").as_string().unwrap_or_default();
     let verification = get(result, "verification_status")
         .as_string()
         .unwrap_or_else(|| "NOT_VERIFIED".to_string());
-    display(
-        "kcvLookupResults",
-        &format!("Source: {source}\nCoverage: {coverage}\nVerification: {verification}"),
-    );
+    let message = match status.as_str() {
+        "FOUND_SOURCE_DATA" => super::ui_text(
+            "Source information loaded. It is not an independent covenant proof.",
+            "تم جلب المعلومات من المصدر؛ ليست إثباتًا مستقلًا للعهد.",
+        ),
+        "PARTIAL_SOURCE_DATA" => super::ui_text(
+            "Partial information: the transaction page is unavailable or incomplete.",
+            "المعلومات جزئية: صفحة المعاملات غير متاحة أو غير مكتملة.",
+        ),
+        "FOUND_LOCAL_ARCHIVE" => super::ui_text(
+            "Saved local covenant history opened without contacting public sources. Snapshot is not live.",
+            "فُتح سجل العهد المحفوظ محليًا دون الاتصال بمصادر خارجية. هذه لقطة وليست حالة لحظية.",
+        ),
+        "FOUND_PARTIAL_FALLBACK" => super::ui_text(
+            "KaspaCom free fallback: partial indexed actions and active outputs only. History is NOT complete.",
+            "مصدر KaspaCom المجاني الاحتياطي: إجراءات مفهرسة ومخرجات نشطة جزئية فقط؛ التاريخ ليس مكتملًا.",
+        ),
+        "FOUND_EXTERNAL_INDEX_DATA" => super::ui_text(
+            "Public indexer record found. The indexer's claims are not independently verified.",
+            "وجد الفهرس العام سجلًا. ادعاءات الفهرس لم تُتحقق بصورة مستقلة.",
+        ),
+        "EXTERNAL_INDEX_NO_RECORD" => super::ui_text(
+            "No public record found. This does not prove that the covenant is absent.",
+            "لم يجد الفهرس سجلًا. هذا لا يثبت عدم وجود العهد.",
+        ),
+        "COVENANT_INDEX_NOT_CONFIGURED" => super::ui_text(
+            "External search is off. To search a covenant ID, enable it under Data source & privacy.",
+            "البحث الخارجي معطل. للبحث بمعرّف عهد، فعّله من «مصدر البيانات والخصوصية».",
+        ),
+        _ => super::ui_text(
+            "Search complete. Check the source and coverage.",
+            "اكتمل البحث؛ راجع المصدر ونطاق البيانات.",
+        ),
+    };
+    display("kcvLookupSummary", message);
+    if kind == "covenant" {
+        let id = get(result, "query").as_string().unwrap_or_default();
+        if super::hex64(&id) {
+            super::set_value("kcvExpectedId", &id);
+        }
+        // Do not guess the authorizing outpoint or script list from indexer metadata.
+    }
     let payload = get(result, "payload");
+    let events_total = get(&payload, "event_count").as_f64();
+    let outputs_total = get(&payload, "utxo_count").as_f64();
+    let event_count_loaded = get(&payload, "events");
+    let output_count_loaded = get(&payload, "utxos");
+    let events_loaded = if js_sys::Array::is_array(&event_count_loaded) {
+        Some(js_sys::Array::from(&event_count_loaded).length())
+    } else {
+        None
+    };
+    let outputs_loaded = if js_sys::Array::is_array(&output_count_loaded) {
+        Some(js_sys::Array::from(&output_count_loaded).length())
+    } else {
+        None
+    };
+    let truncated_events = get(&payload, "events_truncated").as_bool() == Some(true);
+    let truncated_outputs = get(&payload, "utxos_truncated").as_bool() == Some(true);
+    let snapshot_daa = get(&payload, "snapshot_last_activity_daa")
+        .as_f64()
+        .filter(|n| n.is_finite() && *n >= 0.0)
+        .map(|n| n as u64);
+    let source_details = format!(
+        "Source: {source}\nCoverage: {coverage}\nVerification: {verification}\nSaved snapshot DAA: {snapshot_daa:?} (not live)\nEvents/actions in response: {events_loaded:?} / reported {events_total:?}, truncated={truncated_events}\nOutputs in response: {outputs_loaded:?} / reported {outputs_total:?}, truncated={truncated_outputs}\nSource claims are not independent proof of consensus or full lineage."
+    );
+    display("kcvLookupResults", &source_details);
     if kind == "address" {
         let transactions = get(&payload, "transactions");
         if !transactions.is_undefined() && !transactions.is_null() {
@@ -125,8 +191,14 @@ pub(super) fn on_lookup_completed(result: &JsValue) {
         }
     } else if kind == "transaction" {
         display("kcvLookupTransactions", &pretty(&payload));
+    } else if kind == "covenant" {
+        display("kcvLookupTransactions", &pretty(&get(&payload, "events")));
     }
-    let outputs = get(&payload, "outputs");
+    let outputs = if kind == "covenant" {
+        get(&payload, "utxos")
+    } else {
+        get(&payload, "outputs")
+    };
     if !outputs.is_undefined() && !outputs.is_null() {
         display("kcvLookupOutputs", &pretty(&outputs));
     } else {
@@ -146,14 +218,19 @@ pub(super) fn on_lookup_completed(result: &JsValue) {
     show_panel("Summary");
     toggle_search(false);
     super::relation_ui::render(result);
+    super::export_ui::accept(result);
 }
 
 pub(super) fn on_lookup_error() {
+    super::export_ui::reset();
+    toggle_hidden("kcvRefreshExternal", true);
     // Keep the form available for correction; no misleading success or automatic retries.
     toggle_search(false);
     show_panel("Summary");
     super::relation_ui::clear_results();
     super::subtab_ui::reset();
+    put(&element("kcvCoverageWarning"), "hidden", &JsValue::TRUE);
+    display("kcvCoverageWarning", "");
 }
 
 fn copy_section(id: &str, label: &str) {

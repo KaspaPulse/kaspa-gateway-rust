@@ -7,6 +7,14 @@ use crate::{BridgeRuntimeError, EffectiveBridgeSettings};
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
+// SECURITY HOLD (OP612R80): upstream Stratum read timeouts are retried without
+// disconnecting idle peers, and malformed JSON emits full raw+hex log lines.
+// Even owner-approved LAN/Tailscale bind must remain disabled until native
+// connection/idle/log budgets are fixed and independently stress-qualified.
+// This hardcoded false cannot be bypassed by an environment variable or an
+// unsafe runtime UI setting.
+const NONLOOPBACK_STRATUM_RESOURCE_HARDENING_VERIFIED: bool = false;
+
 fn invalid(reason: &str) -> BridgeRuntimeError {
     BridgeRuntimeError::InvalidEffectiveBridgeSettings(reason.to_string())
 }
@@ -60,6 +68,11 @@ pub fn validate_bridge_live_exposure_v1(
             return Err(invalid(&format!("{name} must bind loopback only")));
         }
         if !metrics && !address.ip().is_loopback() {
+            if !NONLOOPBACK_STRATUM_RESOURCE_HARDENING_VERIFIED {
+                return Err(invalid(
+                    "STRATUM_NONLOOPBACK_DISABLED_UPSTREAM_RESOURCE_SECURITY_HOLD",
+                ));
+            }
             if !allowed_private_or_tailnet(address.ip())
                 || approved_stratum_bind_ip != Some(address.ip())
             {
@@ -124,7 +137,7 @@ mod tests {
         }
     }
     #[test]
-    fn exact_private_bind_requires_explicit_per_ip_approval() {
+    fn even_exact_owner_approved_lan_bind_fails_during_security_hold() {
         let x = settings("192.168.8.3:19766", "127.0.0.1:2213");
         assert!(validate_bridge_live_exposure_v1(&x, "192.168.8.3:19766", None).is_err());
         assert!(
@@ -141,14 +154,24 @@ mod tests {
                 "192.168.8.3:19766",
                 Some(IpAddr::V4(Ipv4Addr::new(192, 168, 8, 3)))
             )
-            .is_ok()
+            .is_err()
         );
     }
     #[test]
+    fn tailnet_stratum_exact_approval_is_still_blocked() {
+        let x = settings("100.64.0.33:19766", "127.0.0.1:2213");
+        let granted = Some(IpAddr::V4(Ipv4Addr::new(100, 75, 231, 72)));
+        let reason = validate_bridge_live_exposure_v1(&x, "100.64.0.33:19766", granted)
+            .unwrap_err()
+            .to_string();
+        assert!(reason.contains("STRATUM_NONLOOPBACK_DISABLED_UPSTREAM_RESOURCE_SECURITY_HOLD"));
+    }
+
+    #[test]
     fn metrics_remains_loopback_with_lan_or_tailnet_approval() {
-        let x = settings("100.75.231.72:19766", "100.75.231.72:2213");
+        let x = settings("100.64.0.33:19766", "100.64.0.33:2213");
         let approved = Some(IpAddr::V4(Ipv4Addr::new(100, 75, 231, 72)));
-        assert!(validate_bridge_live_exposure_v1(&x, "100.75.231.72:19766", approved).is_err());
+        assert!(validate_bridge_live_exposure_v1(&x, "100.64.0.33:19766", approved).is_err());
     }
     #[test]
     fn duplicate_and_cli_mismatch_denied() {

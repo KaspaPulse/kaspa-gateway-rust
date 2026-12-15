@@ -83,6 +83,27 @@ const TESTNET13: PortProfile = PortProfile {
     },
 };
 
+const TESTNET14: PortProfile = PortProfile {
+    stratum: PortRange {
+        min: 35500,
+        max: 35599,
+        preferred: 35555,
+        instance_start: Some(35556),
+    },
+    prom: PortRange {
+        min: 2400,
+        max: 2499,
+        preferred: 2412,
+        instance_start: Some(2413),
+    },
+    dashboard: PortRange {
+        min: 3300,
+        max: 3399,
+        preferred: 3340,
+        instance_start: None,
+    },
+};
+
 fn present(value: &JsValue) -> bool {
     !value.is_null() && !value.is_undefined()
 }
@@ -102,6 +123,7 @@ fn static_profile(net: &str) -> PortProfile {
     match net {
         "testnet10" => TESTNET10,
         "testnet13" => TESTNET13,
+        "testnet14" => TESTNET14,
         _ => MAINNET,
     }
 }
@@ -1245,6 +1267,7 @@ pub fn bridge_port_profiles_r35b() -> JsValue {
     set(output.as_ref(), "mainnet", &profile_object(MAINNET));
     set(output.as_ref(), "testnet10", &profile_object(TESTNET10));
     set(output.as_ref(), "testnet13", &profile_object(TESTNET13));
+    set(output.as_ref(), "testnet14", &profile_object(TESTNET14));
     output.into()
 }
 

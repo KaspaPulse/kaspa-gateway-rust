@@ -9,7 +9,8 @@ const LOG_STORAGE_KEY: &str = "kgw-log-viewer-state";
 thread_local! {
     static LOG_LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static FILTERED_LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    static POLL_TIMER: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    static POLL_TICK: JsValue = Closure::<dyn FnMut()>::new(request_read).into_js_value();
+    static POLL: RefCell<LogPoll> = RefCell::new(LogPoll::default());
     static COPY_STATUS_TIMER: RefCell<Option<JsValue>> = const { RefCell::new(None) };
 }
 
@@ -204,7 +205,7 @@ fn save_state() -> Result<(), JsValue> {
     set_property(
         state.as_ref(),
         "fontSize",
-        &JsValue::from_str(&field_value("#logFontSize", "9")),
+        &JsValue::from_str(&field_value("#logFontSize", "14")),
     )?;
     let encoded = JSON::stringify(state.as_ref())?;
     let _ = call_method2(
@@ -273,6 +274,10 @@ fn take_spaces(bytes: &[u8], index: &mut usize) -> bool {
 }
 
 fn parse_native_level(text: &str) -> Option<String> {
+    native_level_range(text).map(|span| text[span].to_ascii_uppercase())
+}
+
+fn native_level_range(text: &str) -> Option<std::ops::Range<usize>> {
     let bytes = text.as_bytes();
     let mut index = 0usize;
     if !take_digits(bytes, &mut index, 4)
@@ -313,7 +318,8 @@ fn parse_native_level(text: &str) -> Option<String> {
     while bytes.get(index).is_some_and(u8::is_ascii_alphabetic) {
         index += 1;
     }
-    let level = text[level_start..index].to_ascii_uppercase();
+    let level_end = index;
+    let level = text[level_start..level_end].to_ascii_uppercase();
     if !matches!(
         level.as_str(),
         "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR"
@@ -336,7 +342,7 @@ fn parse_native_level(text: &str) -> Option<String> {
     {
         return None;
     }
-    Some(level)
+    Some(level_start..level_end)
 }
 
 fn parse_log_level_text(text: &str) -> String {
@@ -384,9 +390,26 @@ fn escape_html(value: &str) -> String {
 }
 
 fn highlight_line(line: &str) -> String {
-    // Preserve the legacy ordering exactly. Its attribute-highlighting expressions
-    // operate after ampersand escaping, so raw structured log quotes remain plain.
-    escape_html(line)
+    // Only style a validated native prefix. Never interpolate arbitrary text into attributes.
+    let Some(range) = native_level_range(line) else {
+        return escape_html(line);
+    };
+    let level = &line[range.clone()];
+    format!(
+        r#"<span class="log-prefix">{}</span><span class="log-level log-{}">{}</span>{}"#,
+        escape_html(&line[..range.start]),
+        level.to_ascii_lowercase(),
+        escape_html(level),
+        escape_html(&line[range.end..])
+    )
+}
+
+fn font_choice(value: &str) -> &str {
+    match value {
+        "10" | "11" | "12" | "13" | "14" | "16" | "18" | "20" => value,
+        // The old viewer saved 9 automatically, even when the user never chose it.
+        _ => "14",
+    }
 }
 
 fn render() -> Result<(), JsValue> {
@@ -410,10 +433,16 @@ fn render() -> Result<(), JsValue> {
         .map(|line| highlight_line(line))
         .collect::<Vec<_>>()
         .join("\n");
+    let total = LOG_LINES.with_borrow(Vec::len);
+    set_if_present(
+        "#logCount",
+        "textContent",
+        &JsValue::from_str(&format!("{} / {total}", filtered.len())),
+    )?;
     FILTERED_LINES.with(|lines| *lines.borrow_mut() = filtered);
 
     set_property(&output, "innerHTML", &JsValue::from_str(&rendered))?;
-    let font_size = field_value("#logFontSize", "9");
+    let font_size = field_value("#logFontSize", "14");
     let style = optional_property(&output, "style");
     set_property(
         &style,
@@ -426,7 +455,8 @@ fn render() -> Result<(), JsValue> {
         set_property(&output, "scrollTop", &height)?;
     }
 
-    save_state()
+    POLL.with_borrow_mut(|p| p.painted = true);
+    Ok(())
 }
 
 async fn await_value(value: JsValue) -> Result<JsValue, JsValue> {
@@ -446,10 +476,130 @@ fn error_text(error: &JsValue) -> String {
     }
 }
 
-async fn refresh_log() -> Result<(), JsValue> {
+// The shell can reopen the same panel while a previous Tauri read is pending.
+// Retire the result, but keep its slot until IPC has actually settled.
+#[derive(Default)]
+struct LogPoll {
+    installed: bool,
+    painted: bool,
+    suspended: bool,
+    timer: Option<JsValue>,
+    epoch: u32,
+    reading: bool,
+    clearing: bool,
+}
+
+fn visible_output() -> Option<JsValue> {
+    let doc = document();
+    let panel = root();
+    if Object::is(&panel, &doc)
+        || js_boolean(&optional_property(&doc, "hidden"))
+        || js_boolean(&optional_property(&panel, "hidden"))
+        || optional_property(&panel, "isConnected").as_bool() == Some(false)
+    {
+        return None;
+    }
+    let output = query_selector(&panel, "#logOutput");
+    js_boolean(&output).then_some(output)
+}
+
+fn pause_poll() {
+    let id = POLL.with_borrow_mut(|p| {
+        p.epoch = p.epoch.wrapping_add(1);
+        p.painted = false;
+        p.timer.take()
+    });
+    if let Some(id) = id {
+        let _ = call_method1(&global(), "clearInterval", &id);
+    }
+}
+
+fn request_read() {
+    let Some(output) = visible_output() else {
+        pause_poll();
+        return;
+    };
+    let epoch = POLL.with_borrow_mut(|p| {
+        if p.reading || p.clearing || p.suspended || p.timer.is_none() {
+            return None;
+        }
+        p.reading = true;
+        Some(p.epoch)
+    });
+    if let Some(epoch) = epoch {
+        spawn_local(async move {
+            if is_current(epoch, &output) {
+                let _ = refresh_log(epoch, &output).await;
+            }
+            let retry = POLL.with_borrow_mut(|p| {
+                p.reading = false;
+                p.timer.is_some() && p.epoch != epoch
+            });
+            if retry {
+                request_read();
+            }
+        });
+    }
+}
+
+fn is_current(epoch: u32, output: &JsValue) -> bool {
+    POLL.with_borrow(|p| p.epoch == epoch && !p.clearing && p.timer.is_some())
+        && visible_output().is_some_and(|node| Object::is(&node, output))
+}
+
+pub(crate) fn sync_log_poll() {
+    if !POLL.with_borrow(|p| p.installed) {
+        return;
+    }
+    if POLL.with_borrow(|p| p.suspended) || visible_output().is_none() {
+        pause_poll();
+        return;
+    }
+    if POLL.with_borrow(|p| p.timer.is_some()) {
+        return;
+    }
+    let tick = POLL_TICK.with(Clone::clone);
+    if let Ok(id) = call_method2(&global(), "setInterval", &tick, &JsValue::from_f64(1200.0)) {
+        POLL.with_borrow_mut(|p| p.timer = Some(id));
+        request_read();
+    }
+}
+
+fn install_poll() -> Result<(), JsValue> {
+    if !POLL.with_borrow(|p| p.installed) {
+        for (target, name, suspended) in [
+            (document(), "visibilitychange", None),
+            (window(), "pagehide", Some(true)),
+            (window(), "pageshow", Some(false)),
+        ] {
+            let handler = Closure::<dyn FnMut()>::new(move || {
+                if let Some(value) = suspended {
+                    POLL.with_borrow_mut(|p| p.suspended = value);
+                }
+                sync_log_poll();
+            });
+            call_method2(
+                &target,
+                "addEventListener",
+                &JsValue::from_str(name),
+                &handler.into_js_value(),
+            )?;
+        }
+        POLL.with_borrow_mut(|p| p.installed = true);
+    }
     let output = qs("#logOutput");
+    if js_boolean(&output) && !js_boolean(&optional_property(&output, "__kgwLogMounted")) {
+        set_property(&output, "__kgwLogMounted", &JsValue::TRUE)?;
+        pause_poll();
+    }
+    sync_log_poll();
+    Ok(())
+}
+
+async fn refresh_log(epoch: u32, output: &JsValue) -> Result<(), JsValue> {
     let Some(call) = invoke_function() else {
-        if js_boolean(&output) {
+        POLL.with_borrow_mut(|p| p.painted = false);
+        if js_boolean(output) {
             let translate = optional_property(&window(), "kgwT");
             let text = if let Some(function) = translate.dyn_ref::<Function>() {
                 function
@@ -462,7 +612,7 @@ async fn refresh_log() -> Result<(), JsValue> {
             } else {
                 "Tauri invoke API is not available.".to_owned()
             };
-            set_property(&output, "textContent", &JsValue::from_str(&text))?;
+            set_property(output, "textContent", &JsValue::from_str(&text))?;
         }
         return Ok(());
     };
@@ -474,37 +624,36 @@ async fn refresh_log() -> Result<(), JsValue> {
         &JsValue::from_str("kgw_log_read"),
         args.as_ref(),
     );
+    let result = match result {
+        Ok(value) => await_value(value).await,
+        Err(error) => Err(error),
+    };
+    if !is_current(epoch, output) {
+        return Ok(());
+    }
     match result {
-        Ok(value) => match await_value(value).await {
-            Ok(value) => {
-                let array = Array::from(&value);
-                let lines = array
-                    .iter()
-                    .map(|value| raw_string(&value))
-                    .collect::<Vec<_>>();
-                LOG_LINES.with(|stored| *stored.borrow_mut() = lines);
-                render()
+        Ok(value) => {
+            let array = Array::from(&value);
+            let lines = array
+                .iter()
+                .map(|value| raw_string(&value))
+                .collect::<Vec<_>>();
+            // Skip identical IPC snapshots so polling does not destroy text selections
+            // or scroll position. A remount, a clear, or an error invalidates this shortcut.
+            if POLL.with_borrow(|p| p.painted) && LOG_LINES.with_borrow(|stored| stored == &lines) {
+                return Ok(());
             }
-            Err(error) => {
-                if js_boolean(&output) {
-                    set_property(
-                        &output,
-                        "textContent",
-                        &JsValue::from_str(&format!("Failed to read log: {}", error_text(&error))),
-                    )?;
-                }
-                Ok(())
-            }
-        },
+            LOG_LINES.with(|stored| *stored.borrow_mut() = lines);
+            render()
+        }
         Err(error) => {
-            if js_boolean(&output) {
-                set_property(
-                    &output,
-                    "textContent",
-                    &JsValue::from_str(&format!("Failed to read log: {}", error_text(&error))),
-                )?;
-            }
-            Ok(())
+            POLL.with_borrow_mut(|p| p.painted = false);
+            set_if_present("#logCount", "textContent", &JsValue::from_str("-"))?;
+            set_property(
+                output,
+                "textContent",
+                &JsValue::from_str(&format!("Failed to read log: {}", error_text(&error))),
+            )
         }
     }
 }
@@ -513,9 +662,32 @@ async fn clear_log() -> Result<(), JsValue> {
     let Some(call) = invoke_function() else {
         return Ok(());
     };
-    let value = call.call1(&JsValue::UNDEFINED, &JsValue::from_str("kgw_log_clear"))?;
-    let _ = await_value(value).await?;
-    refresh_log().await
+    let started = POLL.with_borrow_mut(|p| {
+        if p.clearing {
+            return false;
+        }
+        p.clearing = true;
+        p.epoch = p.epoch.wrapping_add(1);
+        true
+    });
+    if !started {
+        return Ok(());
+    }
+    let result = match call.call1(&JsValue::UNDEFINED, &JsValue::from_str("kgw_log_clear")) {
+        Ok(value) => await_value(value).await,
+        Err(error) => Err(error),
+    };
+    POLL.with_borrow_mut(|p| p.clearing = false);
+    if result.is_ok() {
+        POLL.with_borrow_mut(|p| p.painted = false);
+        LOG_LINES.with_borrow_mut(Vec::clear);
+        FILTERED_LINES.with_borrow_mut(Vec::clear);
+        if visible_output().is_some() {
+            let _ = render();
+        }
+    }
+    request_read();
+    result.map(|_| ())
 }
 
 fn show_copy_status(message: &str, success: bool) -> Result<(), JsValue> {
@@ -783,10 +955,12 @@ fn apply_initial_state() -> Result<(), JsValue> {
         "checked",
         &JsValue::from_bool(auto_scroll.as_bool() != Some(false)),
     )?;
-    let font_size = optional_property(&state, "fontSize");
-    if js_boolean(&font_size) {
-        set_if_present("#logFontSize", "value", &font_size)?;
-    }
+    let requested = truthy_text(&optional_property(&state, "fontSize"));
+    set_if_present(
+        "#logFontSize",
+        "value",
+        &JsValue::from_str(font_choice(&requested)),
+    )?;
     Ok(())
 }
 
@@ -799,6 +973,9 @@ fn event_details(entries: &[(&str, JsValue)]) -> JsValue {
 }
 
 fn ui_trace(action: &str, phase: &str, details: JsValue) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let Some(call) = invoke_function() else {
         return;
     };
@@ -855,17 +1032,16 @@ fn add_listener(
     callback: Closure<dyn FnMut(JsValue)>,
 ) -> Result<(), JsValue> {
     let element = qs(selector);
-    if !js_boolean(&element) {
+    if !js_boolean(&element) || js_boolean(&optional_property(&element, "__kgwLogBound")) {
         return Ok(());
     }
-    let _ = call_method2(
+    call_method2(
         &element,
         "addEventListener",
         &JsValue::from_str(event_name),
-        callback.as_ref().unchecked_ref(),
+        &callback.into_js_value(),
     )?;
-    callback.forget();
-    Ok(())
+    set_property(&element, "__kgwLogBound", &JsValue::TRUE)
 }
 
 #[wasm_bindgen(js_name = kgwLogInitTab)]
@@ -885,6 +1061,7 @@ pub fn init_log_tab() -> Result<(), JsValue> {
                 ]),
             );
             let _ = render();
+            let _ = save_state();
         }) as Box<dyn FnMut(JsValue)>),
     )?;
 
@@ -902,6 +1079,7 @@ pub fn init_log_tab() -> Result<(), JsValue> {
                 ]),
             );
             let _ = render();
+            let _ = save_state();
         }) as Box<dyn FnMut(JsValue)>),
     )?;
 
@@ -937,6 +1115,7 @@ pub fn init_log_tab() -> Result<(), JsValue> {
                 ]),
             );
             let _ = render();
+            let _ = save_state();
         }) as Box<dyn FnMut(JsValue)>),
     )?;
 
@@ -984,40 +1163,24 @@ pub fn init_log_tab() -> Result<(), JsValue> {
         }) as Box<dyn FnMut(JsValue)>),
     )?;
 
-    let global = global();
-    POLL_TIMER.with(|timer| {
-        if let Some(id) = timer.borrow_mut().take()
-            && let Some(clear_interval) =
-                optional_property(&global, "clearInterval").dyn_ref::<Function>()
-        {
-            let _ = clear_interval.call1(&global, &id);
-        }
-    });
-
-    spawn_local(async {
-        let _ = refresh_log().await;
-    });
-
-    let callback = Closure::wrap(Box::new(move || {
-        spawn_local(async {
-            let _ = refresh_log().await;
-        });
-    }) as Box<dyn FnMut()>);
-    if let Some(set_interval) = optional_property(&global, "setInterval").dyn_ref::<Function>() {
-        let id = set_interval.call2(
-            &global,
-            callback.as_ref().unchecked_ref(),
-            &JsValue::from_f64(1200.0),
-        )?;
-        POLL_TIMER.with(|timer| *timer.borrow_mut() = Some(id));
-        callback.forget();
-    }
-    Ok(())
+    install_poll()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_display_only_decorates_validated_native_prefixes() {
+        let styled = highlight_line("2026-12-15 09:00:00 - WARN - [Main] - <script>&");
+        assert!(styled.contains(r#"class="log-level log-warn">WARN</span>"#));
+        assert!(styled.ends_with("[Main] - &lt;script&gt;&amp;"));
+        assert_eq!(highlight_line("not a record <b>"), "not a record &lt;b&gt;");
+        assert_eq!(font_choice("9"), "14");
+        assert_eq!(font_choice(""), "14");
+        assert_eq!(font_choice("16"), "16");
+        assert_eq!(font_choice("200;"), "14");
+    }
 
     #[test]
     fn log_level_parsing_matches_legacy_contract() {

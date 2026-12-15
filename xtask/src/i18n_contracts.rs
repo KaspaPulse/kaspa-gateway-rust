@@ -11,7 +11,6 @@ const CRITICAL_KEYS: &[&str] = &[
     "settings.currency",
     "settings.theme",
     "tabs.explorer",
-    "tabs.analysis",
     "tabs.log",
     "tabs.settings",
     "status.ready",
@@ -24,10 +23,6 @@ const CRITICAL_KEYS: &[&str] = &[
     "actions.fetch",
     "actions.cancel",
     "actions.export.results",
-    "ui.analysis.reset.filter",
-    "ui.analysis.save.as.csv",
-    "ui.analysis.save.as.html",
-    "ui.analysis.save.as.pdf",
     "ui.explorer.select.saved.address",
     "ui.explorer.balance",
     "ui.explorer.date.time.sort",
@@ -578,7 +573,7 @@ mod tests {
         let value = json!({
             "settings": {"language": "Language"},
             "tabs.explorer": "Explorer",
-            "ui": {"analysis.reset.filter": "Reset"}
+            "ui": {"example.reset.filter": "Reset"}
         });
         let flat = flatten_dictionary(&value);
         assert_eq!(
@@ -590,7 +585,7 @@ mod tests {
             Some("Explorer")
         );
         assert_eq!(
-            flat.get("analysis.reset.filter").and_then(Value::as_str),
+            flat.get("example.reset.filter").and_then(Value::as_str),
             Some("Reset")
         );
     }
@@ -639,7 +634,7 @@ mod tests {
             t("common.loading");
             node.dataset.i18n = "actions.fetch";
             node.setAttribute("data-i18n", "actions.cancel");
-            const html = '<span data-i18n="tabs.analysis"></span>';
+            const html = '<span data-i18n="tabs.explorer"></span>';
             const escaped = "data-i18n=\"tabs.log\"";
         "#;
         let refs: BTreeSet<_> = extract_js_refs(js).into_iter().collect();
@@ -649,7 +644,6 @@ mod tests {
             "common.loading",
             "actions.fetch",
             "actions.cancel",
-            "tabs.analysis",
             "tabs.log",
         ] {
             assert!(refs.contains(expected), "{expected}");

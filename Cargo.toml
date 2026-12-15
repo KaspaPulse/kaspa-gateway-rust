@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+exclude = ["vendor/rusty-kaspa-mainline-hardened", "vendor/kaspa-stratum-bridge-tn13"]
 members = [
     "crates/kaspa-gateway-core",
     "crates/kaspa-gateway-config",
@@ -128,3 +129,68 @@ debug = 0
 opt-level = 1
 codegen-units = 64
 debug = 0
+
+# KGW OP612R117B: pinned upstream source hardening; all stable packages patched coherently
+[patch."https://github.com/kaspanet/rusty-kaspa.git"]
+kaspa-addresses = { path = "vendor/rusty-kaspa-mainline-hardened/crypto/addresses" }
+kaspa-addressmanager = { path = "vendor/rusty-kaspa-mainline-hardened/components/addressmanager" }
+kaspa-alloc = { path = "vendor/rusty-kaspa-mainline-hardened/utils/alloc" }
+kaspa-build-info = { path = "vendor/rusty-kaspa-mainline-hardened/build-info" }
+kaspa-connectionmanager = { path = "vendor/rusty-kaspa-mainline-hardened/components/connectionmanager" }
+kaspa-consensus = { path = "vendor/rusty-kaspa-mainline-hardened/consensus" }
+kaspa-consensus-client = { path = "vendor/rusty-kaspa-mainline-hardened/consensus/client" }
+kaspa-consensus-core = { path = "vendor/rusty-kaspa-mainline-hardened/consensus/core" }
+kaspa-consensus-notify = { path = "vendor/rusty-kaspa-mainline-hardened/consensus/notify" }
+kaspa-consensus-wasm = { path = "vendor/rusty-kaspa-mainline-hardened/consensus/wasm" }
+kaspa-consensusmanager = { path = "vendor/rusty-kaspa-mainline-hardened/components/consensusmanager" }
+kaspa-core = { path = "vendor/rusty-kaspa-mainline-hardened/core" }
+kaspa-database = { path = "vendor/rusty-kaspa-mainline-hardened/database" }
+kaspa-grpc-client = { path = "vendor/rusty-kaspa-mainline-hardened/rpc/grpc/client" }
+kaspa-grpc-core = { path = "vendor/rusty-kaspa-mainline-hardened/rpc/grpc/core" }
+kaspa-grpc-server = { path = "vendor/rusty-kaspa-mainline-hardened/rpc/grpc/server" }
+kaspa-hashes = { path = "vendor/rusty-kaspa-mainline-hardened/crypto/hashes" }
+kaspa-index-core = { path = "vendor/rusty-kaspa-mainline-hardened/indexes/core" }
+kaspa-index-processor = { path = "vendor/rusty-kaspa-mainline-hardened/indexes/processor" }
+kaspa-math = { path = "vendor/rusty-kaspa-mainline-hardened/math" }
+kaspa-merkle = { path = "vendor/rusty-kaspa-mainline-hardened/crypto/merkle" }
+kaspa-mining = { path = "vendor/rusty-kaspa-mainline-hardened/mining" }
+kaspa-mining-errors = { path = "vendor/rusty-kaspa-mainline-hardened/mining/errors" }
+kaspa-muhash = { path = "vendor/rusty-kaspa-mainline-hardened/crypto/muhash" }
+kaspa-notify = { path = "vendor/rusty-kaspa-mainline-hardened/notify" }
+kaspa-p2p-flows = { path = "vendor/rusty-kaspa-mainline-hardened/protocol/flows" }
+kaspa-p2p-lib = { path = "vendor/rusty-kaspa-mainline-hardened/protocol/p2p" }
+kaspa-p2p-mining = { path = "vendor/rusty-kaspa-mainline-hardened/protocol/mining" }
+kaspa-perf-monitor = { path = "vendor/rusty-kaspa-mainline-hardened/metrics/perf_monitor" }
+kaspa-pow = { path = "vendor/rusty-kaspa-mainline-hardened/consensus/pow" }
+kaspa-rpc-core = { path = "vendor/rusty-kaspa-mainline-hardened/rpc/core" }
+kaspa-rpc-macros = { path = "vendor/rusty-kaspa-mainline-hardened/rpc/macros" }
+kaspa-rpc-service = { path = "vendor/rusty-kaspa-mainline-hardened/rpc/service" }
+kaspa-seq-commit = { path = "vendor/rusty-kaspa-mainline-hardened/consensus/seq-commit" }
+kaspa-smt = { path = "vendor/rusty-kaspa-mainline-hardened/crypto/smt" }
+kaspa-smt-store = { path = "vendor/rusty-kaspa-mainline-hardened/consensus/smt-store" }
+kaspa-stratum-bridge = { path = "vendor/rusty-kaspa-mainline-hardened/bridge" }
+kaspa-stratum-bridge-tn13 = { package = "kaspa-stratum-bridge", path = "vendor/kaspa-stratum-bridge-tn13" }
+kaspa-system-info = { path = "vendor/rusty-kaspa-mainline-hardened/system-info" }
+kaspa-txscript = { path = "vendor/rusty-kaspa-mainline-hardened/crypto/txscript" }
+kaspa-txscript-errors = { path = "vendor/rusty-kaspa-mainline-hardened/crypto/txscript/errors" }
+kaspa-utils = { path = "vendor/rusty-kaspa-mainline-hardened/utils" }
+kaspa-utils-tower = { path = "vendor/rusty-kaspa-mainline-hardened/utils/tower" }
+kaspa-utxoindex = { path = "vendor/rusty-kaspa-mainline-hardened/indexes/utxoindex" }
+kaspa-wasm-core = { path = "vendor/rusty-kaspa-mainline-hardened/wasm/core" }
+kaspa-wrpc-server = { path = "vendor/rusty-kaspa-mainline-hardened/rpc/wrpc/server" }
+kaspad = { path = "vendor/rusty-kaspa-mainline-hardened/kaspad" }
+
+# KGW OP612R121B native pre-JSON IPC input ceiling for Tauri 2.11.6
+[patch.crates-io]
+tauri = { path = "vendor/tauri-2.11.6-kgw-ipc" }
+
+# KGW OP612R147C: std::io::IsTerminal avoids atty unsound Windows pointer read
+hexplay = { path = "vendor/hexplay-0.3.0-no-atty" }
+
+# OP612R183B: compatibility safety backport for RUSTSEC-2026-0306.
+# Uses upstream 0.10.1 AVX2 length guard; locked 0.9.0 API for old Kaspa/workflow dependencies.
+faster-hex = { path = "vendor/faster-hex-0.9.0-safety-backport" }
+
+# OP612R202: refuse non-app-origin Win32 WebView2 IPC before COM string materialization.
+wry = { path = "vendor/wry-0.55.1-kgw-ipc-origin" }
+libduckdb-sys = { path = "vendor/libduckdb-sys-1.10506.1-kgw-prebuilt-attested" }

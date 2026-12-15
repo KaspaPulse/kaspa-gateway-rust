@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+kaspa-gateway-config = { path = "../kaspa-gateway-config" }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

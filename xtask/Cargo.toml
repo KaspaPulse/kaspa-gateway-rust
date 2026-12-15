@@ -21,7 +21,7 @@ ksss = ["dep:flate2", "dep:pyo3", "dep:tar", "time/parsing"]
 xml-rs = "=0.8.29"
 kaspa-gateway-e2e-wasm = { path = "../crates/kaspa-gateway-e2e-wasm" }
 kaspa-gateway-db = { path = "../crates/kaspa-gateway-db", optional = true }
-rusqlite = { version = "0.37.0", features = ["bundled"] }
+rusqlite = { version = "0.41.0", features = ["bundled"] }
 regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true

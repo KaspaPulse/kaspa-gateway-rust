@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 const OFFICIAL_REPO: &str = "https://github.com/kaspanet/rusty-kaspa.git";
-const EXPECTED_NETWORKS: [&str; 3] = ["mainnet", "testnet10", "testnet13"];
+const EXPECTED_NETWORKS: [&str; 4] = ["mainnet", "testnet10", "testnet13", "testnet14"];
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Options {
@@ -66,7 +66,7 @@ pub fn run_cli(
             "--strict" => options.strict = true,
             "--online" | "--fresh" => options.online = true,
             "--offline" => options.offline = true,
-            _ => {}
+            _ => return Err(format!("unknown runtime binding gate argument: {argument}")),
         }
     }
 
@@ -97,9 +97,11 @@ fn files() -> Value {
     })
 }
 
-fn required_files() -> [&'static str; 8] {
+fn required_files() -> [&'static str; 10] {
     [
         "config/runtime-repository-bindings.json",
+        "Cargo.toml",
+        "crates/kaspa-gateway-core/src/network_profiles.rs",
         "crates/kaspa-gateway-rk-node/Cargo.toml",
         "crates/kaspa-gateway-rk-bridge/Cargo.toml",
         "apps/kaspa-gateway-cli/Cargo.toml",
@@ -339,7 +341,68 @@ fn remote_head(repo: &str, branch: &str) -> Value {
         }),
     }
 }
+// Production CLI always verifies actual vendor bytes after structural checks.
+// Mutation tests can isolate the structural verifier without copying a whole tree.
 fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
+    let mut report = evaluate_structure(root, options)?;
+    if report["ok"] != json!(true) {
+        report["vendorVerification"] = json!({"status":"not-run-structural-drift"});
+        report["registryPatchVerification"] = json!({"status":"not-run-structural-drift"});
+        return Ok(report);
+    }
+    let manifest = load_manifest(root)?;
+    let paths = crate::runtime_vendor_inventory::paths(&manifest, &read(root, "Cargo.toml")?)?;
+    match crate::runtime_vendor_inventory::verify(root, &manifest, &paths) {
+        Ok((count, digest)) => {
+            report["vendorVerification"] = json!({"status":"source-inventory-match","files":count,"sha256":digest,"packages":paths.len(),"releaseQualified":false});
+        }
+        Err(error) => {
+            report["ok"] = json!(false);
+            report["verdict"] = json!("KGW_RUNTIME_REPOSITORY_BINDING_GATE_R21C_FAILED");
+            report["errorCount"] = json!(report["errorCount"].as_u64().unwrap_or(0) + 1);
+            report["findings"]
+                .as_array_mut()
+                .ok_or("missing findings array")?
+                .push(json!({"level":"error","issue":"vendor-source-integrity","detail":error}));
+            report["vendorVerification"] = json!({"status":"failed","releaseQualified":false});
+        }
+    }
+    match crate::runtime_vendor_inventory::verify_tn13_bridge(root, &manifest) {
+        Ok(value) => report["tn13BridgeVerification"] = value,
+        Err(error) => {
+            report["ok"] = json!(false);
+            report["verdict"] = json!("KGW_RUNTIME_REPOSITORY_BINDING_GATE_R21C_FAILED");
+            report["errorCount"] = json!(report["errorCount"].as_u64().unwrap_or(0) + 1);
+            report["findings"]
+                .as_array_mut()
+                .ok_or("missing findings array")?
+                .push(
+                    json!({"level":"error","issue":"tn13-bridge-source-integrity","detail":error}),
+                );
+            report["tn13BridgeVerification"] = json!({"status":"failed","releaseQualified":false});
+        }
+    }
+    match crate::runtime_vendor_inventory::verify_registry(
+        root,
+        &manifest,
+        &read(root, "Cargo.toml")?,
+        &read(root, "Cargo.lock")?,
+    ) {
+        Ok(registry) => report["registryPatchVerification"] = registry,
+        Err(error) => {
+            report["ok"] = json!(false);
+            report["verdict"] = json!("KGW_RUNTIME_REPOSITORY_BINDING_GATE_R21C_FAILED");
+            report["errorCount"] = json!(report["errorCount"].as_u64().unwrap_or(0) + 1);
+            report["findings"].as_array_mut().ok_or("missing findings array")?
+                .push(json!({"level":"error","issue":"registry-patch-source-integrity","detail":error}));
+            report["registryPatchVerification"] =
+                json!({"status":"failed","releaseQualified":false});
+        }
+    }
+    Ok(report)
+}
+
+fn evaluate_structure(root: &Path, options: Options) -> Result<Value, String> {
     let mut findings = Vec::new();
     let file_map = files();
 
@@ -363,6 +426,15 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
+    }
+
+    if manifest.get("schemaVersion").and_then(Value::as_u64) != Some(2) {
+        add(
+            &mut findings,
+            "error",
+            "unsupported-runtime-binding-schema",
+            std::iter::empty(),
+        );
     }
 
     for name in EXPECTED_NETWORKS {
@@ -398,6 +470,28 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
                 "error",
                 "missing-or-invalid-rev",
                 [("net", json!(name)), ("rev", json!(rev))],
+            );
+        }
+        let expected_source = match name {
+            "mainnet" | "testnet10" => "vendored-patch",
+            "testnet13" => "git",
+            "testnet14" => "vendored-backport",
+            _ => unreachable!(),
+        };
+        if string(binding, "sourceKind") != expected_source {
+            add(
+                &mut findings,
+                "error",
+                "runtime-source-kind-mismatch",
+                [("net", json!(name))],
+            );
+        }
+        if string(binding, "qualificationStatus") != "candidate-not-qualified" {
+            add(
+                &mut findings,
+                "error",
+                "unverified-release-qualification-claim",
+                [("net", json!(name))],
             );
         }
         if string(binding, "family").is_empty() {
@@ -525,11 +619,50 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
         }
     }
 
+    if let Some(tn14) = network(&networks, "testnet14") {
+        let main_rev = network(&networks, "mainnet")
+            .map(|v| string(v, "rev"))
+            .unwrap_or("");
+        if string(tn14, "repo") != OFFICIAL_REPO
+            || string(tn14, "branch") != "pq"
+            || string(tn14, "family") != "mainline"
+            || string(tn14, "feature") != "official-kaspa-runtime-mainline"
+            || string(tn14, "baseRev") != main_rev
+            || string(tn14, "rev") == main_rev
+            || tn14.get("experimental") != Some(&Value::Bool(true))
+            || tn14.get("enabledByDefault") != Some(&Value::Bool(false))
+            || string(tn14, "genesis").len() != 64
+            || !string(tn14, "genesis")
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
+        {
+            add(
+                &mut findings,
+                "error",
+                "testnet14-backport-binding-invalid",
+                std::iter::empty(),
+            );
+        }
+    }
+
     let mut cargo_aliases = Vec::new();
     let mut lock_sources = Vec::new();
     let mut remote_checks = Vec::new();
 
     if !has_errors(&findings) {
+        let workspace = read(root, "Cargo.toml")?;
+        let vendor_paths = match crate::runtime_vendor_inventory::paths(&manifest, &workspace) {
+            Ok(paths) => paths,
+            Err(error) => {
+                add(
+                    &mut findings,
+                    "error",
+                    "vendor-patch-inventory-mismatch",
+                    [("detail", json!(error))],
+                );
+                BTreeMap::new()
+            }
+        };
         let node_cargo = read(root, "crates/kaspa-gateway-rk-node/Cargo.toml")?;
         let bridge_cargo = read(root, "crates/kaspa-gateway-rk-bridge/Cargo.toml")?;
         let cli_cargo = read(root, "apps/kaspa-gateway-cli/Cargo.toml")?;
@@ -604,6 +737,21 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
             let Some(binding) = network(&networks, network_name) else {
                 continue;
             };
+            if expected_package == "kaspa-stratum-bridge" {
+                let version = if network_name == "testnet13" {
+                    "=2.0.1"
+                } else {
+                    "=2.1.0"
+                };
+                if quoted_field(&parsed.line, "version") != version {
+                    add(
+                        &mut findings,
+                        "error",
+                        "bridge-version-pin-mismatch",
+                        [("alias", json!(alias))],
+                    );
+                }
+            }
             if parsed.package != expected_package {
                 add(
                     &mut findings,
@@ -781,13 +929,13 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
                 (
                     "official_kaspa_runtime.rs",
                     official_runtime.as_str(),
-                    "Self::Mainnet | Self::Testnet10 => KaspaRuntimeFamily::Mainline".to_owned(),
+                    "Self::Mainnet | Self::Testnet10 | Self::Testnet14 => KaspaRuntimeFamily::Mainline".to_owned(),
                     "stable node family",
                 ),
                 (
                     "src/lib.rs bridge runtime",
                     bridge_runtime.as_str(),
-                    "Self::Mainnet | Self::Testnet10 => BridgeRuntimeFamily::Mainline".to_owned(),
+                    "Self::Mainnet | Self::Testnet10 | Self::Testnet14 => BridgeRuntimeFamily::Mainline".to_owned(),
                     "stable bridge family",
                 ),
             ] {
@@ -851,9 +999,71 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
             }
         }
 
+        if let Some(tn14) = network(&networks, "testnet14") {
+            let profiles = read(root, "crates/kaspa-gateway-core/src/network_profiles.rs")?;
+            for (needle, description) in [
+                (
+                    format!(r#"pub const PQ_REV: &str = "{}";"#, string(tn14, "rev")),
+                    "TN14 upstream identity",
+                ),
+                (
+                    format!(
+                        r#"pub const TN14_GENESIS: &str = "{}";"#,
+                        string(tn14, "genesis")
+                    ),
+                    "TN14 genesis identity",
+                ),
+                (r#"key: "testnet14","#.to_owned(), "TN14 isolated profile"),
+            ] {
+                require_contains(
+                    &mut findings,
+                    "network_profiles.rs",
+                    &profiles,
+                    needle,
+                    description,
+                );
+            }
+            for (label, source) in [
+                ("kgw_service_controller.rs", service_controller.as_str()),
+                ("official_kaspa_runtime.rs", official_runtime.as_str()),
+                ("src/lib.rs bridge runtime", bridge_runtime.as_str()),
+            ] {
+                require_contains(
+                    &mut findings,
+                    label,
+                    source,
+                    r#"Self::Testnet14 => "pq""#.to_owned(),
+                    "TN14 branch",
+                );
+                require_contains(
+                    &mut findings,
+                    label,
+                    source,
+                    "Self::Testnet14 => network_profiles::PQ_REV".to_owned(),
+                    "TN14 revision",
+                );
+            }
+        }
+
         let lock_path = root.join("Cargo.lock");
-        if lock_path.is_file() {
-            lock_sources = parse_lock_git_sources(&read(root, "Cargo.lock")?);
+        let lock_text = if lock_path.is_file() {
+            let text = read(root, "Cargo.lock")?;
+            lock_sources = parse_lock_git_sources(&text);
+            if let Some(tn13) = network(&networks, "testnet13") {
+                if let Err(error) = crate::runtime_vendor_inventory::local_lock_packages(
+                    &text,
+                    &vendor_paths,
+                    string(tn13, "rev"),
+                ) {
+                    add(
+                        &mut findings,
+                        "error",
+                        "runtime-lock-pair-mismatch",
+                        [("detail", json!(error))],
+                    );
+                }
+            }
+            text
         } else {
             add(
                 &mut findings,
@@ -861,7 +1071,8 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
                 "cargo-lock-required",
                 std::iter::empty(),
             );
-        }
+            String::new()
+        };
         for row in &cargo_aliases {
             let Some(network_name) = row.get("network").and_then(Value::as_str) else {
                 continue;
@@ -876,11 +1087,29 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
                 .unwrap_or_default();
             let expected_rev = string(binding, "rev");
             let repo_url = string(binding, "repo");
-            if !lock_sources.iter().any(|source| {
-                source.name == package
-                    && normalize_repo(&source.url) == normalize_repo(repo_url)
-                    && source.rev == expected_rev
-            }) {
+            let local_tn13 = network_name == "testnet13" && package == "kaspa-stratum-bridge";
+            let resolved = if local_tn13 || string(binding, "sourceKind") == "vendored-patch" {
+                let version = if local_tn13 { "2.0.1" } else { "2.1.0" };
+                vendor_paths.contains_key(package)
+                    && lock_text.split("[[package]]").skip(1).any(|block| {
+                        block
+                            .lines()
+                            .any(|line| line.trim() == format!("name = \"{package}\""))
+                            && block
+                                .lines()
+                                .any(|line| line.trim() == format!("version = \"{version}\""))
+                            && !block
+                                .lines()
+                                .any(|line| line.trim_start().starts_with("source = "))
+                    })
+            } else {
+                lock_sources.iter().any(|source| {
+                    source.name == package
+                        && normalize_repo(&source.url) == normalize_repo(repo_url)
+                        && source.rev == expected_rev
+                })
+            };
+            if !resolved {
                 add(
                     &mut findings,
                     "error",
@@ -918,6 +1147,9 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
                 let Some(binding) = network(&networks, network_name) else {
                     continue;
                 };
+                if string(binding, "sourceKind") != "git" {
+                    continue;
+                }
                 let repo_url = string(binding, "repo");
                 let expected_rev = string(binding, "rev");
                 let matches: Vec<&LockSource> = lock_sources
@@ -1058,7 +1290,8 @@ fn evaluate(root: &Path, options: Options) -> Result<Value, String> {
         "remoteChecks": remote_checks,
         "findings": findings.iter().map(Finding::to_value).collect::<Vec<_>>(),
         "errorCount": error_count,
-        "warningCount": warning_count
+        "warningCount": warning_count,
+        "releaseQualified": false
     }))
 }
 
@@ -1086,6 +1319,16 @@ fn render(output: &Value, json_mode: bool) -> Result<String, String> {
             .and_then(Value::as_u64)
             .unwrap_or(0)
     ));
+    if let Some(tn13) = output.get("tn13BridgeVerification") {
+        text.push_str(&format!("\ntn13BridgeVerification: {tn13}"));
+    }
+    if let Some(vendor) = output.get("vendorVerification") {
+        text.push_str(&format!("\nvendorVerification: {vendor}"));
+    }
+    if let Some(registry) = output.get("registryPatchVerification") {
+        text.push_str(&format!("\nregistryPatchVerification: {registry}"));
+    }
+    text.push_str("\nreleaseQualified: false");
     if let Some(findings) = output.get("findings").and_then(Value::as_array) {
         for finding in findings {
             let level = finding
@@ -1111,6 +1354,8 @@ mod tests {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
     const FIXTURE_FILES: &[&str] = &[
+        "Cargo.toml",
+        "crates/kaspa-gateway-core/src/network_profiles.rs",
         "config/runtime-repository-bindings.json",
         "crates/kaspa-gateway-rk-node/Cargo.toml",
         "crates/kaspa-gateway-rk-bridge/Cargo.toml",
@@ -1155,7 +1400,7 @@ mod tests {
     }
 
     fn offline_strict(root: &Path) -> Value {
-        evaluate(
+        evaluate_structure(
             root,
             Options {
                 strict: true,
@@ -1251,10 +1496,46 @@ mod tests {
 
     #[test]
     fn aligned_official_source_passes() {
-        let fixture = fixture();
-        let output = offline_strict(&fixture.root);
-        assert_eq!(output.get("ok"), Some(&Value::Bool(true)));
+        let output = evaluate(
+            &repository_root(),
+            Options {
+                strict: true,
+                offline: true,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            output.get("ok"),
+            Some(&Value::Bool(true)),
+            "{}",
+            output["findings"]
+        );
         assert_eq!(output["errorCount"], json!(0));
+        assert_eq!(
+            output["tn13BridgeVerification"]["status"],
+            json!("source-inventory-match")
+        );
+        assert_eq!(
+            output["vendorVerification"]["status"],
+            json!("source-inventory-match")
+        );
+        assert_eq!(
+            output["registryPatchVerification"]["status"],
+            json!("source-inventory-match")
+        );
+        assert_eq!(
+            output["registryPatchVerification"]["packages"]
+                .as_object()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(
+            output["registryPatchVerification"]["releaseQualified"],
+            json!(false)
+        );
+        assert_eq!(output["releaseQualified"], json!(false));
     }
 
     #[test]
@@ -1340,7 +1621,7 @@ mod tests {
                     continue;
                 }
                 let is_target =
-                    block.contains(r#"name = "kaspa-rpc-core""#) && block.contains("ad45e241");
+                    block.contains(r#"name = "kaspa-rpc-core""#) && block.contains("da829d7c");
                 if !is_target {
                     output.push_str("[[package]]");
                     output.push_str(block);
@@ -1350,6 +1631,56 @@ mod tests {
         });
         reject(&fixture.root, "cargo-lock-runtime-package-drift");
     }
+    #[test]
+    fn wrong_tn13_patch_location_is_rejected() {
+        let fixture = fixture();
+        mutate_text(&fixture.root, "Cargo.toml", |s| {
+            s.replace("vendor/kaspa-stratum-bridge-tn13", "vendor/wrong-bridge")
+        });
+        reject(&fixture.root, "vendor-patch-inventory-mismatch");
+    }
+
+    #[test]
+    fn bridge_versions_cannot_cross_families() {
+        let fixture = fixture();
+        mutate_alias_field(
+            &fixture.root,
+            "crates/kaspa-gateway-rk-bridge/Cargo.toml",
+            "kaspa-stratum-bridge-tn13",
+            "version",
+            "=2.1.0",
+        );
+        reject(&fixture.root, "bridge-version-pin-mismatch");
+    }
+
+    #[test]
+    fn changed_vendor_patch_mapping_is_rejected() {
+        let fixture = fixture();
+        mutate_text(&fixture.root, "Cargo.toml", |s| {
+            s.replace(
+                "vendor/rusty-kaspa-mainline-hardened/rpc/core",
+                "vendor/rusty-kaspa-mainline-hardened/rpc/service",
+            )
+        });
+        reject(&fixture.root, "vendor-patch-inventory-mismatch");
+    }
+
+    #[test]
+    fn tn14_genesis_drift_is_rejected() {
+        let fixture = fixture();
+        mutate_text(
+            &fixture.root,
+            "crates/kaspa-gateway-core/src/network_profiles.rs",
+            |s| {
+                s.replace(
+                    "c3633cf1f03578ac0a097a2f89c4b7fefd6ced24828586f950815e8f6162e068",
+                    &"0".repeat(64),
+                )
+            },
+        );
+        reject(&fixture.root, "rust-mapping-missing");
+    }
+
     #[test]
     fn missing_lockfile_is_rejected() {
         let fixture = fixture();

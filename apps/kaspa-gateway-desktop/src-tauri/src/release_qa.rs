@@ -57,13 +57,13 @@ pub fn final_release_qa_report() -> FinalReleaseQaReport {
         ),
         policy_check(
             "Workspace tests",
-            "pass",
-            "cargo test --workspace --all-targets is the required local release gate.",
+            "warning",
+            "Required test results for the exact release artifact have not been verified by this report.",
         ),
         policy_check(
             "Clippy",
-            "pass",
-            "cargo clippy --workspace --all-targets -- -D warnings is the required lint gate.",
+            "warning",
+            "Required lint results have not been verified by this report.",
         ),
         policy_check(
             "Code Signing",
@@ -77,22 +77,35 @@ pub fn final_release_qa_report() -> FinalReleaseQaReport {
         ),
         policy_check(
             "Security",
-            "pass",
-            "Security hardening, secret scan, and recovery manifest commands are available.",
+            "warning",
+            "Current advisory, security and consensus-compatibility evidence has not been verified by this report.",
+        ),
+        policy_check(
+            "Release admission",
+            "warning",
+            "This report does not verify a source-bound and artifact-bound release receipt. Run the authoritative local release-admission gate before release.",
         ),
     ];
 
+    summarize_checks(checks)
+}
+
+fn summarize_checks(checks: Vec<QaCheck>) -> FinalReleaseQaReport {
     let passed = checks.iter().filter(|check| check.status == "pass").count();
     let failed = checks.iter().filter(|check| check.status == "fail").count();
     let warnings = checks
         .iter()
-        .filter(|check| check.status == "warning")
+        .filter(|check| check.status != "pass" && check.status != "fail")
         .count();
 
     FinalReleaseQaReport {
         product: "Kaspa Gateway".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        ready_for_release: failed == 0,
+        // Neither missing evidence nor an unrecognized status is a pass.
+        // The desktop report always includes unverified release admission
+        // until a verified receipt reader is implemented. File presence
+        // alone cannot authorize release.
+        ready_for_release: !checks.is_empty() && passed == checks.len(),
         passed,
         failed,
         warnings,
@@ -105,7 +118,7 @@ fn file_check(name: &str, path: &str, required: bool) -> QaCheck {
         QaCheck {
             name: name.to_string(),
             status: "pass".to_string(),
-            details: format!("Found: {path}"),
+            details: format!("Present (inventory only, not release evidence): {path}"),
         }
     } else {
         QaCheck {
@@ -121,5 +134,41 @@ fn policy_check(name: &str, status: &str, details: &str) -> QaCheck {
         name: name.to_string(),
         status: status.to_string(),
         details: details.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_does_not_claim_unverified_policy_results() {
+        let report = final_release_qa_report();
+        assert!(!report.ready_for_release);
+        for name in ["Workspace tests", "Clippy", "Security", "Release admission"] {
+            let check = report.checks.iter().find(|c| c.name == name).unwrap();
+            assert_eq!(check.status, "warning", "{name}");
+        }
+        assert_eq!(report.passed + report.failed + report.warnings, report.checks.len());
+    }
+
+    #[test]
+    fn missing_and_unknown_evidence_never_authorize_release() {
+        for status in ["warning", "fail", "pending", ""] {
+            let report = summarize_checks(vec![
+                policy_check("Known", "pass", "fixture"),
+                policy_check("Required", status, "fixture"),
+            ]);
+            assert!(!report.ready_for_release, "{status}");
+            assert_eq!(report.passed + report.failed + report.warnings, 2);
+        }
+        assert!(!summarize_checks(vec![]).ready_for_release);
+    }
+
+    #[test]
+    fn verified_fixture_is_counted_consistently() {
+        let report = summarize_checks(vec![policy_check("Verified fixture", "pass", "fixture")]);
+        assert!(report.ready_for_release);
+        assert_eq!((report.passed, report.failed, report.warnings), (1, 0, 0));
     }
 }

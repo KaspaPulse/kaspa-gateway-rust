@@ -12,6 +12,12 @@ use thiserror::Error;
 
 use crate::kgw_service_controller::{BridgeNodeKind, KaspadNodeKind, KgwNetwork, NodeSettings};
 
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+pub use kaspad_lib_mainline::args::{
+    PeerGrant, ScopedRpcServerConfig, ScopedRpcObservation, ScopedRpcListenerStatus,
+    ScopedRpcListenerPhase, ScopedRpcListenerFailure,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KgwRuntimeStartPolicy {
     Disabled,
@@ -43,7 +49,7 @@ pub struct KgwRuntimeFeatureStatus {
 impl KgwRuntimeFeatureStatus {
     pub fn for_network(network: KgwNetwork) -> Self {
         let (required_runtime_feature, runtime_feature_enabled) = match network {
-            KgwNetwork::Mainnet | KgwNetwork::Testnet10 => (
+            KgwNetwork::Mainnet | KgwNetwork::Testnet10 | KgwNetwork::Testnet14 => (
                 "official-kaspa-runtime-mainline",
                 cfg!(feature = "official-kaspa-runtime-mainline"),
             ),
@@ -168,6 +174,12 @@ struct RuntimeSession {
     shutdown_in_progress: bool,
 }
 
+// Typed trusted-owner configuration; deliberately not serialized through UI settings.
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+type ScopedNodeRpcConfig = Option<kaspad_lib_mainline::args::ScopedRpcServerConfig>;
+#[cfg(not(feature = "official-kaspa-runtime-mainline"))]
+type ScopedNodeRpcConfig = Option<()>;
+
 type OfficialCoreOwnerThread = (
     JoinHandle<()>,
     std::sync::mpsc::SyncSender<()>,
@@ -254,6 +266,7 @@ impl KgwRealOwnerRuntime {
             KgwNetwork::Mainnet,
             KgwNetwork::Testnet10,
             KgwNetwork::Testnet13,
+            KgwNetwork::Testnet14,
         ] {
             sessions.insert(network, RuntimeSession::new(network));
         }
@@ -315,6 +328,9 @@ impl KgwRealOwnerRuntime {
         &self,
         settings: &NodeSettings,
     ) -> Result<String, KgwRealOwnerError> {
+        // Refused input is not a terminal owner failure. Leave a healthy
+        // session and its one-shot completion receiver untouched.
+        kgw_validate_remote_rpc_target_v1(&settings.rpc_endpoint)?;
         let mut core_terminal_outcome = {
             let mut sessions = self
                 .inner
@@ -347,7 +363,7 @@ impl KgwRealOwnerRuntime {
         };
 
         let readiness = match settings.network {
-            KgwNetwork::Mainnet | KgwNetwork::Testnet10 => {
+            KgwNetwork::Mainnet | KgwNetwork::Testnet10 | KgwNetwork::Testnet14 => {
                 attest_mainline_node_rpc_readiness(settings, &mut core_terminal_outcome)
             }
             KgwNetwork::Testnet13 => {
@@ -399,9 +415,56 @@ impl KgwRealOwnerRuntime {
         &self,
         settings: &NodeSettings,
     ) -> Result<KgwRuntimeSessionStatus, KgwRealOwnerError> {
+        self.start_node_owner_session_with_transport(settings, None)
+    }
+
+    /// Explicit trusted native caller only. This returns local node readiness;
+    /// the authenticated private endpoint must be attested separately.
+    #[cfg(feature = "official-kaspa-runtime-mainline")]
+    pub fn start_node_owner_session_scoped(
+        &self,
+        settings: &NodeSettings,
+        scoped: kaspad_lib_mainline::args::ScopedRpcServerConfig,
+    ) -> Result<KgwRuntimeSessionStatus, KgwRealOwnerError> {
+        if matches!(settings.network, KgwNetwork::Testnet13 | KgwNetwork::Testnet14)
+            || settings.node_kind != KaspadNodeKind::IntegratedInProc
+            || settings.effective_node.unsafe_rpc
+            || settings.effective_node.disable_grpc
+            || !settings.rpc_endpoint.parse::<std::net::SocketAddr>()
+                .is_ok_and(|address| address.ip().is_loopback())
+        {
+            return Err(KgwRealOwnerError::InvalidEffectiveNodeSettings(
+                "scoped RPC requires a fresh mainline in-process owner and safe loopback primary".into()));
+        }
+        self.start_node_owner_session_with_transport(settings, Some(scoped))
+    }
+
+    /// Called only inside the same-executable, parent-validated node worker.
+    /// The caller must independently validate its approved DB and sealed provider
+    /// enrollment. This preserves the actual daemon mode and its existing owner
+    /// lifecycle; it does not reinterpret a daemon as an in-process GUI session.
+    ///
+    /// Returns local node readiness. Read scoped.observation() separately to
+    /// report the private listener's actual lifecycle; it is not mining proof.
+    #[cfg(feature = "official-kaspa-runtime-mainline")]
+    pub fn start_node_owner_session_scoped_supervised(
+        &self,
+        settings: &NodeSettings,
+        scoped: ScopedRpcServerConfig,
+    ) -> Result<KgwRuntimeSessionStatus, KgwRealOwnerError> {
+        validate_scoped_supervised_node_settings(settings, &scoped)?;
+        self.start_node_owner_session_with_transport(settings, Some(scoped))
+    }
+
+    fn start_node_owner_session_with_transport(
+        &self,
+        settings: &NodeSettings,
+        scoped: ScopedNodeRpcConfig,
+    ) -> Result<KgwRuntimeSessionStatus, KgwRealOwnerError> {
         if settings.node_kind == KaspadNodeKind::Disable {
             return self.stop_network(settings.network);
         }
+        validate_local_rpc_bindings(settings)?;
 
         if settings.bridge_kind == BridgeNodeKind::OfficialInProcessNode
             && settings.node_kind != KaspadNodeKind::IntegratedInProc
@@ -423,6 +486,11 @@ impl KgwRealOwnerRuntime {
                 return Err(KgwRealOwnerError::ShutdownInProgress(
                     settings.network.as_str().to_string(),
                 ));
+            }
+
+            if scoped.is_some() && session.owner_thread.is_some() {
+                return Err(KgwRealOwnerError::InvalidEffectiveNodeSettings(
+                    "scoped RPC cannot alter an active node owner".into()));
             }
 
             session.status.feature_status = KgwRuntimeFeatureStatus::for_network(settings.network);
@@ -449,7 +517,7 @@ impl KgwRealOwnerRuntime {
 
             if session.owner_thread.is_none() {
                 let (owner_thread, core_shutdown_tx, core_terminal_outcome) =
-                    spawn_official_core_thread(settings.clone())?;
+                    spawn_official_core_thread(settings.clone(), scoped)?;
                 session.owner_thread = Some(owner_thread);
                 session.core_shutdown_tx = Some(core_shutdown_tx);
                 session.core_terminal_outcome = Some(core_terminal_outcome);
@@ -686,6 +754,7 @@ fn expected_rpc_network_id(network: KgwNetwork) -> &'static str {
         KgwNetwork::Mainnet => "mainnet",
         KgwNetwork::Testnet10 => "testnet-10",
         KgwNetwork::Testnet13 => "testnet-13",
+        KgwNetwork::Testnet14 => "testnet-14",
     }
 }
 
@@ -711,33 +780,81 @@ pub struct KgwRemoteRpcProbeReceiptV1 {
     pub observed_network_id: String,
     pub endpoint: String,
     pub server_version: String,
+    pub is_synced: bool,
+    pub virtual_daa_score: u64,
     pub verified_at_ms: u128,
     pub attestation_scope: &'static str,
     pub persistent_connection: bool,
     pub local_core_started: bool,
 }
 
-pub(crate) fn kgw_validate_remote_rpc_target_v1(value: &str) -> Result<String, KgwRealOwnerError> {
-    let target = value.trim().strip_prefix("grpc://").unwrap_or(value.trim());
-    let (host, port_text) = target.rsplit_once(':').ok_or_else(|| {
-        KgwRealOwnerError::InvalidRpcEndpoint("remote endpoint must be host:port".into())
-    })?;
-    if host.is_empty()
-        || host.contains(['/', '\\', ' ', '\0', '\n', '\r'])
-        || !port_text.parse::<u16>().is_ok_and(|p| p > 0)
-    {
-        return Err(KgwRealOwnerError::InvalidRpcEndpoint(
-            "remote endpoint must be a numeric TCP port and a valid host".into(),
-        ));
+/// Additional read-only diagnostic, never used to relax readiness or the sync gate.
+#[derive(Debug, Clone, Serialize)]
+pub struct KgwQaPeerObservationV1 {
+    pub observed_network_id: String,
+    pub is_synced: bool,
+    pub virtual_daa_score: u64,
+    pub connected_peers: usize,
+    pub outbound_peers: usize,
+    pub ibd_peers: usize,
+    pub endpoint: String,
+}
+pub fn kgw_qa_peer_observation_v1(network: KgwNetwork, endpoint: &str) -> Result<KgwQaPeerObservationV1,KgwRealOwnerError> {
+    let expected = match network { KgwNetwork::Mainnet => "127.0.0.1:36110", KgwNetwork::Testnet10 => "127.0.0.1:36210", _ => "" };
+    if endpoint != expected || expected.is_empty() {
+        return Err(KgwRealOwnerError::InvalidRpcEndpoint("Peer diagnostic is limited to exact QA node loopback ports".into()));
     }
-    Ok(target.to_string())
+    #[cfg(feature="official-kaspa-runtime-mainline")]
+    {
+        use kaspa_rpc_core_mainline::api::rpc::RpcApi;
+        let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build()
+            .map_err(|e|KgwRealOwnerError::OwnerThreadStartFailed(e.to_string()))?;
+        let uri=grpc_endpoint(endpoint);
+        let result=runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(6),async {
+                let client=kaspa_grpc_client_mainline::GrpcClient::connect(uri).await
+                    .map_err(|e|KgwRealOwnerError::NodeRpcReadinessFailed(e.to_string()))?;
+                let info=client.get_server_info().await.map_err(|e|KgwRealOwnerError::NodeRpcReadinessFailed(e.to_string()))?;
+                validate_rpc_network_identity(network, endpoint, &info.network_id.to_string())?;
+                let peers=client.get_connected_peer_info().await.map_err(|e|KgwRealOwnerError::NodeRpcReadinessFailed(e.to_string()))?.peer_info;
+                Ok::<_,KgwRealOwnerError>(KgwQaPeerObservationV1{
+                    observed_network_id:info.network_id.to_string(),is_synced:info.is_synced,virtual_daa_score:info.virtual_daa_score,
+                    connected_peers:peers.len(),outbound_peers:peers.iter().filter(|p|p.is_outbound).count(),
+                    ibd_peers:peers.iter().filter(|p|p.is_ibd_peer).count(),endpoint:endpoint.into()})
+            }).await.map_err(|_|KgwRealOwnerError::NodeRpcReadinessFailed("QA peer diagnostic timed out".into()))?
+        });
+        return result;
+    }
+    #[cfg(not(feature="official-kaspa-runtime-mainline"))]
+    Err(KgwRealOwnerError::FeatureRequired("QA peer diagnostic requires official mainline client".into()))
+}
+
+pub(crate) fn kgw_validate_remote_rpc_target_v1(
+    value: &str,
+) -> Result<std::net::SocketAddr, KgwRealOwnerError> {
+    kaspa_gateway_rk_bridge::legacy_rpc_target_v1(value)
+        .map_err(|code| KgwRealOwnerError::InvalidRpcEndpoint(code.into()))
+}
+
+// A scoped mTLS listener is configured separately. Neither it nor unsafe_rpc
+// grants permission to expose any primary plaintext listener.
+fn validate_local_rpc_bindings(settings: &NodeSettings) -> Result<(), KgwRealOwnerError> {
+    for endpoint in [
+        Some(settings.rpc_endpoint.as_str()),
+        settings.effective_node.rpc_listen_borsh.as_deref(),
+        settings.effective_node.rpc_listen_json.as_deref(),
+    ].into_iter().flatten() {
+        kaspa_gateway_rk_bridge::loopback_rpc_socket_v1(endpoint)
+            .map_err(|code| KgwRealOwnerError::InvalidRpcEndpoint(code.into()))?;
+    }
+    Ok(())
 }
 
 pub fn kgw_probe_remote_rpc_once_v1(
     network: KgwNetwork,
     endpoint: &str,
 ) -> Result<KgwRemoteRpcProbeReceiptV1, KgwRealOwnerError> {
-    let target = kgw_validate_remote_rpc_target_v1(endpoint)?;
+    let socket = kgw_validate_remote_rpc_target_v1(endpoint)?;
     if network == KgwNetwork::Testnet13 {
         return Err(KgwRealOwnerError::FeatureRequired(
             "Testnet13 Remote probe requires a separately qualified experimental client".into(),
@@ -756,37 +873,42 @@ pub fn kgw_probe_remote_rpc_once_v1(
         // requested. Cancel Tokio's nonblocking connect at the deadline
         // BEFORE constructing the official gRPC client. Reachability alone
         // is never a remote Kaspa network-identity attestation.
-        if let Ok(socket) = target.parse::<std::net::SocketAddr>() {
-            runtime.block_on(async {
-                let connected = tokio::time::timeout(
-                    Duration::from_millis(2_000),
-                    tokio::net::TcpStream::connect(socket),
-                )
-                .await
-                .map_err(|_| KgwRealOwnerError::NodeRpcReadinessFailed(
-                    format!("remote RPC numeric TCP connect exceeded 2 seconds;endpoint={target}"),
-                ))?
-                .map_err(|error| KgwRealOwnerError::NodeRpcReadinessFailed(
-                    format!("remote RPC numeric TCP endpoint unavailable;endpoint={target};error={error}"),
-                ))?;
-                drop(connected);
-                Ok::<_, KgwRealOwnerError>(())
-            })?;
-        }
+        let target = socket.to_string();
+        runtime.block_on(async {
+            let connected = tokio::time::timeout(
+                Duration::from_millis(2_000),
+                tokio::net::TcpStream::connect(socket),
+            )
+            .await
+            .map_err(|_| KgwRealOwnerError::NodeRpcReadinessFailed(
+                format!("remote RPC numeric TCP connect exceeded 2 seconds;endpoint={target}"),
+            ))?
+            .map_err(|error| KgwRealOwnerError::NodeRpcReadinessFailed(
+                format!("remote RPC numeric TCP endpoint unavailable;endpoint={target};error={error}"),
+            ))?;
+            drop(connected);
+            Ok::<_, KgwRealOwnerError>(())
+        })?;
         let grpc_uri = grpc_endpoint(&target);
-        let (actual, version): (String, String) = runtime.block_on(async move {
+        let (actual, version, is_synced, virtual_daa_score): (String, String, bool, u64) = runtime.block_on(async move {
             tokio::time::timeout(Duration::from_secs(5), async {
                 let client = kaspa_grpc_client_mainline::GrpcClient::connect(grpc_uri)
                     .await
                     .map_err(|error| {
                         KgwRealOwnerError::NodeRpcReadinessFailed(error.to_string())
                     })?;
+                if network == KgwNetwork::Testnet14 {
+                    kaspa_gateway_rk_bridge::verify_tn14_genesis(&client).await
+                        .map_err(KgwRealOwnerError::NodeRpcReadinessFailed)?;
+                }
                 let info = client.get_server_info().await.map_err(|error| {
                     KgwRealOwnerError::NodeRpcReadinessFailed(error.to_string())
                 })?;
                 Ok::<_, KgwRealOwnerError>((
                     info.network_id.to_string(),
                     info.server_version.to_string(),
+                    info.is_synced,
+                    info.virtual_daa_score,
                 ))
             })
             .await
@@ -803,6 +925,8 @@ pub fn kgw_probe_remote_rpc_once_v1(
             observed_network_id: actual,
             endpoint: target,
             server_version: version,
+            is_synced,
+            virtual_daa_score,
             verified_at_ms: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -814,11 +938,52 @@ pub fn kgw_probe_remote_rpc_once_v1(
     }
     #[cfg(not(feature = "official-kaspa-runtime-mainline"))]
     {
-        let _ = target;
+        let _ = socket;
         Err(KgwRealOwnerError::FeatureRequired(
             "official-kaspa-runtime-mainline is required for the Remote RPC probe".into(),
         ))
     }
+}
+
+/// Authenticated one-shot remote RPC probe. No local node, wallet or miner is started.
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+pub fn kgw_probe_scoped_remote_rpc_once_v1(
+    network: KgwNetwork,
+    config: kaspa_grpc_client_mainline::ScopedRpcClientTls,
+) -> Result<KgwRemoteRpcProbeReceiptV1, KgwRealOwnerError> {
+    use kaspa_rpc_core_mainline::api::rpc::RpcApi;
+    if matches!(network,KgwNetwork::Testnet13 | KgwNetwork::Testnet14) {
+        return Err(KgwRealOwnerError::FeatureRequired(
+            "scoped experimental RPC requires separate qualification".into()));
+    }
+    let target = config.url();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all().build()
+        .map_err(|_| KgwRealOwnerError::OwnerThreadStartFailed("scoped RPC runtime unavailable".into()))?;
+    let (actual, version, is_synced, virtual_daa_score) = runtime.block_on(async {
+        let client = tokio::time::timeout(Duration::from_secs(5),
+            kaspa_grpc_client_mainline::GrpcClient::connect_scoped(config))
+            .await.map_err(|_| KgwRealOwnerError::NodeRpcReadinessFailed("scoped mTLS connection timed out".into()))?
+            .map_err(|_| KgwRealOwnerError::NodeRpcReadinessFailed("scoped mTLS connection refused".into()))?;
+        let result = tokio::time::timeout(Duration::from_secs(5), client.get_server_info()).await;
+        let cleanup = tokio::time::timeout(Duration::from_secs(3), client.disconnect()).await;
+        if !matches!(cleanup, Ok(Ok(()))) {
+            return Err(KgwRealOwnerError::NodeRpcReadinessFailed("scoped RPC disconnect not verified".into()));
+        }
+        let info = result.map_err(|_| KgwRealOwnerError::NodeRpcReadinessFailed("scoped get_server_info timed out".into()))?
+            .map_err(|_| KgwRealOwnerError::NodeRpcReadinessFailed("scoped get_server_info refused".into()))?;
+        Ok::<_, KgwRealOwnerError>((info.network_id.to_string(),info.server_version.to_string(),
+            info.is_synced, info.virtual_daa_score))
+    })?;
+    validate_rpc_network_identity(network, &target, &actual)?;
+    Ok(KgwRemoteRpcProbeReceiptV1 {
+        network, expected_network_id: expected_rpc_network_id(network).to_string(),
+        observed_network_id: actual, endpoint: target, server_version: version,
+        is_synced, virtual_daa_score, verified_at_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH).unwrap_or_default().as_millis(),
+        attestation_scope: "scoped-mtls-one-shot-read-only",
+        persistent_connection: false, local_core_started: false,
+    })
 }
 
 #[cfg(test)]
@@ -828,17 +993,48 @@ mod remote_rpc_probe_input_contract_tests {
     #[test]
     fn valid_ipv4_ipv6_and_explicit_grpc_endpoints_normalize() {
         assert_eq!(
-            kgw_validate_remote_rpc_target_v1("127.0.0.1:19110").unwrap(),
+            kgw_validate_remote_rpc_target_v1("127.0.0.1:19110").unwrap().to_string(),
             "127.0.0.1:19110"
         );
         assert_eq!(
-            kgw_validate_remote_rpc_target_v1(" grpc://127.0.0.1:19110 ").unwrap(),
+            kgw_validate_remote_rpc_target_v1(" grpc://127.0.0.1:19110 ").unwrap().to_string(),
             "127.0.0.1:19110"
         );
         assert_eq!(
-            kgw_validate_remote_rpc_target_v1("[::1]:16110").unwrap(),
+            kgw_validate_remote_rpc_target_v1("[::1]:16110").unwrap().to_string(),
             "[::1]:16110"
         );
+    }
+
+    #[test]
+    fn probe_rejects_untrusted_remote_without_echoing_endpoint() {
+        let result = kgw_probe_remote_rpc_once_v1(KgwNetwork::Testnet10, "grpc://192.0.2.8:16110");
+        assert!(matches!(
+            result,
+            Err(KgwRealOwnerError::InvalidRpcEndpoint(code)) if code == kaspa_gateway_rk_bridge::RPC_REQUIRES_MTLS
+        ));
+    }
+
+    #[test]
+    fn unsafe_rpc_cannot_open_any_plaintext_listener_off_host() {
+        let mut settings = NodeSettings::from_strings(
+            "testnet10".into(), "integrated-inproc".into(), "disable".into(),
+        ).unwrap();
+        settings.effective_node.unsafe_rpc = true;
+        settings.effective_node.rpc_listen_json = Some("[::1]:18110".into());
+        assert!(validate_local_rpc_bindings(&settings).is_ok());
+        settings.effective_node.rpc_listen_borsh = Some("0.0.0.0:17110".into());
+        assert!(validate_local_rpc_bindings(&settings).is_err());
+        settings.effective_node.rpc_listen_borsh = None;
+        settings.effective_node.rpc_listen_json = Some("[::]:18110".into());
+        assert!(validate_local_rpc_bindings(&settings).is_err());
+        settings.effective_node.rpc_listen_json = None;
+        settings.rpc_endpoint = "192.0.2.1:16110".into();
+        assert!(validate_local_rpc_bindings(&settings).is_err());
+        assert!(matches!(
+            KgwRealOwnerRuntime::new().attest_node_rpc_readiness(&settings),
+            Err(KgwRealOwnerError::InvalidRpcEndpoint(_))
+        ));
     }
 
     #[test]
@@ -905,7 +1101,7 @@ fn attest_mainline_node_rpc_readiness(
 ) -> Result<String, KgwRealOwnerError> {
     use kaspa_rpc_core_mainline::api::rpc::RpcApi;
 
-    let endpoint = settings.rpc_endpoint.clone();
+    let endpoint = kgw_validate_remote_rpc_target_v1(&settings.rpc_endpoint)?.to_string();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -932,6 +1128,9 @@ fn attest_mainline_node_rpc_readiness(
                 let client = kaspa_grpc_client_mainline::GrpcClient::connect(grpc_endpoint(&endpoint))
                     .await
                     .map_err(|error| error.to_string())?;
+                if settings.network == KgwNetwork::Testnet14 {
+                    kaspa_gateway_rk_bridge::verify_tn14_genesis(&client).await?;
+                }
                 client
                     .get_server_info()
                     .await
@@ -976,7 +1175,7 @@ fn attest_tn13_node_rpc_readiness(
 ) -> Result<String, KgwRealOwnerError> {
     use kaspa_rpc_core_tn13::api::rpc::RpcApi;
 
-    let endpoint = settings.rpc_endpoint.clone();
+    let endpoint = kgw_validate_remote_rpc_target_v1(&settings.rpc_endpoint)?.to_string();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1003,10 +1202,11 @@ fn attest_tn13_node_rpc_readiness(
                 let client = kaspa_grpc_client_tn13::GrpcClient::connect(grpc_endpoint(&endpoint))
                     .await
                     .map_err(|error| error.to_string())?;
-                client
-                    .get_server_info()
-                    .await
-                    .map_err(|error| error.to_string())
+                let info = client.get_server_info().await.map_err(|error| error.to_string())?;
+                if info.network_id.to_string() == "testnet-13" {
+                    kaspa_gateway_rk_bridge::verify_tn13_genesis(&client).await?;
+                }
+                Ok::<_, String>(info)
             })
             .await;
 
@@ -1101,10 +1301,16 @@ fn kgw_runtime_appdir_root_string() -> String {
 }
 fn spawn_official_core_thread(
     settings: NodeSettings,
+    scoped: ScopedNodeRpcConfig,
 ) -> Result<OfficialCoreOwnerThread, KgwRealOwnerError> {
     match settings.network {
-        KgwNetwork::Mainnet | KgwNetwork::Testnet10 => spawn_mainline_core_thread(settings),
-        KgwNetwork::Testnet13 => spawn_tn13_core_thread(settings),
+        KgwNetwork::Mainnet | KgwNetwork::Testnet10 | KgwNetwork::Testnet14 => spawn_mainline_core_thread(settings, scoped),
+        KgwNetwork::Testnet13 => {
+            if scoped.is_some() {
+                return Err(KgwRealOwnerError::UnsupportedCombination);
+            }
+            spawn_tn13_core_thread(settings)
+        }
     }
 }
 
@@ -1198,9 +1404,9 @@ fn build_mainline_args(
         ..Default::default()
     };
 
-    if settings.network == KgwNetwork::Testnet10 {
+    if matches!(settings.network, KgwNetwork::Testnet10 | KgwNetwork::Testnet14) {
         args.testnet = true;
-        args.testnet_suffix = 10;
+        args.testnet_suffix = if settings.network == KgwNetwork::Testnet14 { 14 } else { 10 };
     }
 
     args.listen = settings
@@ -1255,8 +1461,10 @@ fn build_mainline_args(
 #[cfg(feature = "official-kaspa-runtime-mainline")]
 fn spawn_mainline_core_thread(
     settings: NodeSettings,
+    scoped: ScopedNodeRpcConfig,
 ) -> Result<OfficialCoreOwnerThread, KgwRealOwnerError> {
-    let args = build_mainline_args(&settings)?;
+    let mut args = build_mainline_args(&settings)?;
+    args.kgw_scoped_rpc = scoped;
     let fd_total_budget = kgw_embedded_core_fd_budget(
         kaspa_utils_mainline::fd_budget::limit(),
         args.rpc_max_clients as i32,
@@ -1312,6 +1520,7 @@ fn spawn_mainline_core_thread(
 #[cfg(not(feature = "official-kaspa-runtime-mainline"))]
 fn spawn_mainline_core_thread(
     settings: NodeSettings,
+    _scoped: ScopedNodeRpcConfig,
 ) -> Result<OfficialCoreOwnerThread, KgwRealOwnerError> {
     Err(KgwRealOwnerError::FeatureRequired(format!(
         "{} requires official-kaspa-runtime-mainline",
@@ -1401,6 +1610,7 @@ fn build_tn13_args(
     args.testnet_suffix = match settings.network {
         KgwNetwork::Testnet10 => 10,
         KgwNetwork::Testnet13 => 13,
+        KgwNetwork::Testnet14 => 14,
         KgwNetwork::Mainnet => args.testnet_suffix,
     };
 
@@ -1603,6 +1813,7 @@ fn start_bridge_owner_if_requested(
         kaspa_rpc_endpoint: Some(settings.rpc_endpoint.clone()),
         internal_cpu_miner: kaspa_gateway_rk_bridge::BridgeInternalCpuMinerSettings {
             enabled: settings.bridge_internal_cpu_miner,
+            backend: settings.bridge_internal_miner_backend.clone(),
             address: settings.bridge_internal_cpu_miner_address.clone(),
             threads: settings.bridge_internal_cpu_miner_threads,
             throttle_ms: settings.bridge_internal_cpu_miner_throttle_ms,
@@ -1643,11 +1854,52 @@ fn default_prometheus_for_network(network: KgwNetwork) -> &'static str {
         KgwNetwork::Mainnet => "127.0.0.1:2114",
         KgwNetwork::Testnet10 => "127.0.0.1:12114",
         KgwNetwork::Testnet13 => "127.0.0.1:22114",
+        KgwNetwork::Testnet14 => "127.0.0.1:32114",
     }
 }
 
 pub fn real_owner_runtime_summary_v1() -> &'static str {
     "R18 real KGW owner runtime: requests enter NodeSettings -> KaspadServiceEvents::from_node_settings -> service_events.sender -> controller -> owner runtime session -> official Rusty Kaspa create_core -> Core::start -> drop RpcCoreService -> Shutdown::shutdown -> Core::join; bridge uses KaspaApi -> listen_and_serve_with_shutdown -> BridgeOwnerRuntimeHandle::join."
+}
+
+/// Read-only admission check for a trusted supervised provider descriptor.
+/// Does not bind a listener, touch a database, start a core, or consume credentials.
+/// A caller may reject this optional provider before starting its ordinary local node.
+#[cfg(feature = "official-kaspa-runtime-mainline")]
+pub fn validate_scoped_supervised_node_settings(
+    settings: &NodeSettings,
+    scoped: &ScopedRpcServerConfig,
+) -> Result<(), KgwRealOwnerError> {
+    let invalid = || KgwRealOwnerError::InvalidEffectiveNodeSettings(
+        "scoped supervised mining requires a fresh Testnet10 daemon owner, explicit mining grants and an unchanged safe loopback primary".into());
+    if settings.network != KgwNetwork::Testnet10
+        || settings.node_kind != KaspadNodeKind::IntegratedAsDaemon
+        || settings.bridge_kind != BridgeNodeKind::Disable
+        || settings.bridge_internal_cpu_miner
+        || settings.effective_node.unsafe_rpc
+        || settings.effective_node.enable_unsynced_mining
+        || settings.effective_node.disable_grpc
+        || settings.effective_node.reset_db
+        || settings.effective_node.override_params_file.is_some()
+        || settings.effective_node.rocksdb_wal_dir.is_some()
+        || !scoped.has_testnet10_mining_grants()
+    {
+        return Err(invalid());
+    }
+    let primary = settings.rpc_endpoint.parse::<std::net::SocketAddr>()
+        .map_err(|_| invalid())?;
+    let observed = scoped.observation().snapshot();
+    if !primary.ip().is_loopback()
+        || primary.port() < 1024
+        || observed.primary != primary
+        || observed.phase != ScopedRpcListenerPhase::Configured
+        || !settings.effective_node.rpc_listen.parse::<std::net::SocketAddr>()
+            .is_ok_and(|effective| effective == primary)
+    {
+        return Err(invalid());
+    }
+    settings.effective_node.validate()
+        .map_err(|error| KgwRealOwnerError::InvalidEffectiveNodeSettings(error.to_string()))
 }
 
 fn timestamp_ms() -> u128 {
@@ -1973,5 +2225,94 @@ mod kgw_runtime_fd_budget_tests {
         let text = error.to_string();
         assert!(text.contains("expected_network=testnet-10"));
         assert!(text.contains("actual_network=mainnet"));
+    }
+}
+
+#[cfg(all(test, feature = "official-kaspa-runtime-mainline"))]
+mod scoped_supervised_provider_tests {
+    use super::*;
+
+    fn config(mining: bool) -> ScopedRpcServerConfig {
+        let primary = "127.0.0.1:16210".parse().unwrap();
+        let private = "100.64.1.1:36210".parse().unwrap();
+        let peer = PeerGrant { ip: "100.64.1.2".parse().unwrap(), certificate_sha256: [1;32] };
+        // Deliberately invalid TLS: these pure admission tests must not bind or
+        // create credentials, and can never become a usable provider fixture.
+        let pem = b"not-a-certificate".to_vec();
+        if mining {
+            ScopedRpcServerConfig::new_testnet10_mining(primary, private, vec![], vec![peer], pem.clone(), pem.clone(), pem).unwrap()
+        } else {
+            ScopedRpcServerConfig::new(primary, private, vec![peer], pem.clone(), pem.clone(), pem).unwrap()
+        }
+    }
+    fn settings() -> NodeSettings {
+        NodeSettings::from_strings("testnet10".into(), "integrated-as-daemon".into(), "disable".into()).unwrap()
+    }
+
+    #[test]
+    fn scoped_supervised_admission_preserves_daemon_mode_and_db_without_starting() {
+        let settings = settings();
+        let original = settings.clone();
+        let config = config(true);
+        validate_scoped_supervised_node_settings(&settings, &config).unwrap();
+        assert_eq!(settings.node_kind, KaspadNodeKind::IntegratedAsDaemon);
+        assert_eq!(settings.app_dir_name, original.app_dir_name);
+        assert_eq!(settings.effective_node, original.effective_node);
+        assert_eq!(config.observation().snapshot().phase, ScopedRpcListenerPhase::Configured);
+    }
+
+    #[test]
+    fn scoped_supervised_cannot_replace_an_existing_owner() {
+        let runtime = KgwRealOwnerRuntime::new();
+        {
+            let mut sessions = runtime.inner.lock().unwrap();
+            let session = sessions.get_mut(&KgwNetwork::Testnet10).unwrap();
+            // A harmless thread stands in for an already-owned core. No node,
+            // database, credentials or transport are created by this test.
+            session.owner_thread = Some(std::thread::spawn(|| {}));
+        }
+        let error = runtime.start_node_owner_session_scoped_supervised(&settings(), config(true)).unwrap_err();
+        assert!(error.to_string().contains("cannot alter an active node owner"));
+        runtime.inner.lock().unwrap().get_mut(&KgwNetwork::Testnet10).unwrap()
+            .owner_thread.take().unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn scoped_supervised_rejects_wrong_network_mode_or_bridge() {
+        for network in [KgwNetwork::Mainnet, KgwNetwork::Testnet13] {
+            let mut s = settings();
+            s.network = network;
+            assert!(validate_scoped_supervised_node_settings(&s, &config(true)).is_err());
+        }
+        for mode in [KaspadNodeKind::IntegratedInProc, KaspadNodeKind::IntegratedAsPassiveSync,
+                     KaspadNodeKind::Remote, KaspadNodeKind::Disable] {
+            let mut s = settings();
+            s.node_kind = mode;
+            assert!(validate_scoped_supervised_node_settings(&s, &config(true)).is_err());
+        }
+        for bridge in [BridgeNodeKind::OfficialExternalNode, BridgeNodeKind::OfficialInProcessNode] {
+            let mut s = settings();
+            s.bridge_kind = bridge;
+            assert!(validate_scoped_supervised_node_settings(&s, &config(true)).is_err());
+        }
+        assert!(validate_scoped_supervised_node_settings(&settings(), &config(false)).is_err());
+    }
+
+    #[test]
+    fn scoped_supervised_rejects_changed_primary_and_unsafe_or_destructive_settings() {
+        let mut cases = Vec::new();
+        let mut s = settings(); s.rpc_endpoint = "100.64.1.1:16210".into(); cases.push(s);
+        let mut s = settings(); s.rpc_endpoint = "127.0.0.1:26210".into(); cases.push(s);
+        let mut s = settings(); s.effective_node.rpc_listen = "127.0.0.1:26210".into(); cases.push(s);
+        let mut s = settings(); s.effective_node.unsafe_rpc = true; cases.push(s);
+        let mut s = settings(); s.effective_node.enable_unsynced_mining = true; cases.push(s);
+        let mut s = settings(); s.effective_node.disable_grpc = true; cases.push(s);
+        let mut s = settings(); s.effective_node.reset_db = true; cases.push(s);
+        let mut s = settings(); s.effective_node.override_params_file = Some("override.json".into()); cases.push(s);
+        let mut s = settings(); s.effective_node.rocksdb_wal_dir = Some("elsewhere".into()); cases.push(s);
+        let mut s = settings(); s.bridge_internal_cpu_miner = true; cases.push(s);
+        for s in cases {
+            assert!(validate_scoped_supervised_node_settings(&s, &config(true)).is_err());
+        }
     }
 }

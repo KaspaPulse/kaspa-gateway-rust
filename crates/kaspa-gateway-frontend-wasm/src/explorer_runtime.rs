@@ -165,6 +165,7 @@ fn set_status_impl(section: &JsValue, message: &JsValue, state: &JsValue) -> boo
             &JsValue::from_str(live),
         );
     }
+    crate::shell_aux::publish_explorer_status(&clean_message, &state_text);
     let win = window();
     if let Some(progress) = function(&win, "kgwSetGlobalFetchProgressText") {
         let _ = progress.call1(&win, &JsValue::from_str(&clean_message));
@@ -238,6 +239,9 @@ fn extract_rows_impl(result: JsValue) -> Result<JsValue, JsValue> {
 }
 
 async fn ui_trace_impl(action: JsValue, phase: JsValue, details: JsValue) -> JsValue {
+    if !crate::ui_trace_enabled() {
+        return JsValue::FALSE;
+    }
     let Some(invoke) = invoke_api() else {
         return JsValue::FALSE;
     };

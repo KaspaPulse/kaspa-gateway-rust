@@ -614,7 +614,7 @@ fn validate_base_url(value: &str) -> Result<(), String> {
         return Err("Base URL contains unsafe characters.".to_string());
     }
 
-    Ok(())
+    crate::settings::validate_public_api_url(value)
 }
 
 fn validate_endpoint_path(value: &str) -> Result<(), String> {
@@ -635,7 +635,7 @@ fn validate_endpoint_path(value: &str) -> Result<(), String> {
         return Err("Endpoint path contains unsafe characters.".to_string());
     }
 
-    Ok(())
+    crate::settings::validate_public_api_endpoint(value)
 }
 
 fn find_value<'a>(value: &'a Value, dotted_path: &str) -> Option<&'a Value> {

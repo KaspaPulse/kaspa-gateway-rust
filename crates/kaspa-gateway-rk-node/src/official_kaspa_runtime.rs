@@ -1,3 +1,4 @@
+use kaspa_gateway_rk_bridge::network_profiles;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use thiserror::Error;
@@ -7,6 +8,7 @@ pub enum KaspaRuntimeNetwork {
     Mainnet,
     Testnet10,
     Testnet13,
+    Testnet14,
 }
 
 impl KaspaRuntimeNetwork {
@@ -15,6 +17,7 @@ impl KaspaRuntimeNetwork {
             "mainnet" => Ok(Self::Mainnet),
             "testnet" | "testnet10" => Ok(Self::Testnet10),
             "testnet13" | "tn13" => Ok(Self::Testnet13),
+            "tn14" | "testnet14" | "testnet-14" => Ok(Self::Testnet14),
             _ => Err(KaspaRuntimeError::UnsupportedNetwork(value.to_string())),
         }
     }
@@ -24,6 +27,7 @@ impl KaspaRuntimeNetwork {
             Self::Mainnet => "mainnet",
             Self::Testnet10 => "testnet10",
             Self::Testnet13 => "testnet13",
+            Self::Testnet14 => "testnet14",
         }
     }
 
@@ -31,29 +35,27 @@ impl KaspaRuntimeNetwork {
         match self {
             Self::Mainnet | Self::Testnet10 => "stable",
             Self::Testnet13 => "dagknight",
+            Self::Testnet14 => "pq",
         }
     }
 
     pub fn revision(self) -> &'static str {
         match self {
             Self::Mainnet | Self::Testnet10 => "01b532e8b553523216471682649693af92f0fd16",
-            Self::Testnet13 => "ad45e241e6688a14901fd24dd8dc33c5c9a33f40",
+            Self::Testnet13 => "da829d7c80c097b36560ccebadfb4cc00c5f1eb3",
+            Self::Testnet14 => network_profiles::PQ_REV,
         }
     }
 
     pub fn family(self) -> KaspaRuntimeFamily {
         match self {
-            Self::Mainnet | Self::Testnet10 => KaspaRuntimeFamily::Mainline,
+            Self::Mainnet | Self::Testnet10 | Self::Testnet14 => KaspaRuntimeFamily::Mainline,
             Self::Testnet13 => KaspaRuntimeFamily::Tn13,
         }
     }
 
     pub fn default_rpc(self) -> &'static str {
-        match self {
-            Self::Mainnet => "127.0.0.1:16110",
-            Self::Testnet10 => "127.0.0.1:16210",
-            Self::Testnet13 => "127.0.0.1:16210",
-        }
+        network_profiles::by_key(self.as_str()).expect("registered runtime network").rpc
     }
 
     pub fn default_stratum(self) -> &'static str {
@@ -61,6 +63,7 @@ impl KaspaRuntimeNetwork {
             Self::Mainnet => "127.0.0.1:5555",
             Self::Testnet10 => "127.0.0.1:15555",
             Self::Testnet13 => "127.0.0.1:25555",
+            Self::Testnet14 => "127.0.0.1:35555",
         }
     }
 }
@@ -528,7 +531,7 @@ pub fn build_official_kaspa_runtime_plan_v1(
 }
 
 pub fn all_parallel_runtime_plans_v1() -> Result<Vec<KaspaRuntimePlan>, KaspaRuntimeError> {
-    ["mainnet", "testnet10", "testnet13"]
+    ["mainnet", "testnet10", "testnet13", "testnet14"]
         .into_iter()
         .map(|network| {
             build_official_kaspa_runtime_plan_v1(KaspaRuntimeSettings {
@@ -576,7 +579,7 @@ mod runtime_binding_tests {
     use super::{KaspaRuntimeFamily, KaspaRuntimeNetwork};
 
     const STABLE_REV: &str = "01b532e8b553523216471682649693af92f0fd16";
-    const TN13_REV: &str = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40";
+    const TN13_REV: &str = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3";
 
     #[test]
     fn mainnet_and_testnet10_share_the_official_stable_runtime() {

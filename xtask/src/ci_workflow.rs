@@ -388,8 +388,19 @@ fn run_quality(root: &Path) -> Result<(), String> {
         ],
     )?;
     xtask(root, &["frontend-template-codegen", "check"])?;
-    xtask(root, &["frontend-wasm-codegen", "check"])?;
+    xtask(root, &["frontend-wasm-codegen", "materialize"])?;
     xtask(root, &["e2e-wasm-codegen", "check"])?;
+    xtask(root, &["hermetic-regressions", "explorer-date"])?;
+    xtask(root, &["hermetic-regressions", "database-alert"])?;
+    xtask(root, &["hermetic-regressions", "chain-links"])?;
+    xtask(root, &["hermetic-regressions", "header-evidence"])?;
+    xtask(root, &["hermetic-regressions", "fetch-lock"])?;
+    xtask(root, &["hermetic-regressions", "bootstrap"])?;
+    xtask(root, &["hermetic-regressions", "memory-evidence"])?;
+    xtask(root, &["hermetic-regressions", "raw-log-evidence"])?;
+    xtask(root, &["hermetic-regressions", "scoped-startup-evidence"])?;
+    xtask(root, &["hermetic-regressions", "frontend"])?;
+    xtask(root, &["hermetic-regressions", "e2e"])?;
     xtask(root, &["e2e-config-codegen", "check"])?;
     xtask(root, &["language-policy", "check"])?;
     xtask(root, &["settings-contract-regressions"])?;
@@ -434,7 +445,7 @@ fn run_quality(root: &Path) -> Result<(), String> {
     status(
         &desktop,
         "node",
-        &["node_modules/eslint/bin/eslint.js", "frontend/**/*.js"],
+        &["node_modules/eslint/bin/eslint.js", "frontend/**/*.js", "--max-warnings", "0"],
     )?;
 
     for args in [
@@ -551,10 +562,11 @@ fn run_node_current(root: &Path) -> Result<(), String> {
     let e2e = root.join("e2e");
     status(&desktop, "npm", &["ci", "--ignore-scripts"])?;
     status(&e2e, "npm", &["ci", "--ignore-scripts"])?;
+    xtask(root, &["hermetic-regressions", "frontend"])?;
     status(
         &desktop,
         "node",
-        &["node_modules/eslint/bin/eslint.js", "frontend/**/*.js"],
+        &["node_modules/eslint/bin/eslint.js", "frontend/**/*.js", "--max-warnings", "0"],
     )?;
     status(&e2e, "node", &["node_modules/eslint/bin/eslint.js", "."])?;
     for file in [

@@ -132,13 +132,16 @@ fn date_time_from_timestamp(value: &JsValue) -> String {
     if date.get_time().is_nan() {
         return String::new();
     }
+    // Daily group keys, date filters and export timestamps are UTC.
+    // Rendering device-local hours here previously pushed Riyadh-midnight
+    // transactions into the next visible day inside the prior UTC group.
     format_date_parts(
-        date.get_full_year(),
-        date.get_month(),
-        date.get_date(),
-        date.get_hours(),
-        date.get_minutes(),
-        date.get_seconds(),
+        date.get_utc_full_year(),
+        date.get_utc_month(),
+        date.get_utc_date(),
+        date.get_utc_hours(),
+        date.get_utc_minutes(),
+        date.get_utc_seconds(),
     )
 }
 

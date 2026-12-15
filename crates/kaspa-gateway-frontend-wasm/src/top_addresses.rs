@@ -406,6 +406,7 @@ fn set_last_updated(text: &str) {
     let value = if text.is_empty() { "--" } else { text };
     STATE.with(|state| state.borrow_mut().last_updated_text = value.to_owned());
     let explicit = first_query(&[
+        "#taLastUpdated",
         "#topAddressesLastUpdated",
         "#topAddressesLastUpdatedValue",
         "[data-top-addresses-last-updated]",
@@ -444,6 +445,7 @@ fn format_date_time(date: &Date) -> String {
 fn format_number(value: f64, digits: u32) -> String {
     let value = if value.is_finite() { value } else { 0.0 };
     let locales = Array::new();
+    locales.push(&JsValue::from_str("en-US"));
     let options = Object::new();
     let _ = set_property(
         options.as_ref(),
@@ -1138,35 +1140,6 @@ fn current_prompt_locale() -> String {
     }
 }
 
-fn ensure_prompt_style() {
-    let id = "kgw-export-centered-open-prompt-v10-style";
-    let existing =
-        call1(&document(), "getElementById", &JsValue::from_str(id)).unwrap_or(JsValue::UNDEFINED);
-    if is_present(&existing) {
-        return;
-    }
-    let style = create_element("style");
-    let _ = set_property(&style, "id", &JsValue::from_str(id));
-    let css = r#"
-.kgw-export-open-prompt-v10-backdrop{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.28);box-sizing:border-box}
-.kgw-export-open-prompt-v10-card{width:min(440px,calc(100vw - 48px));min-height:132px;border-radius:14px;border:1px solid rgba(124,171,255,.28);background:#101827;color:#f8fbff;box-shadow:0 22px 70px rgba(0,0,0,.45);overflow:hidden;font-family:inherit}
-.kgw-export-open-prompt-v10-card[dir="rtl"]{text-align:right}
-.kgw-export-open-prompt-v10-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 18px 10px;border-bottom:1px solid rgba(255,255,255,.08);font-weight:800;letter-spacing:.01em}
-.kgw-export-open-prompt-v10-close{width:30px;height:30px;border:0;border-radius:10px;background:transparent;color:#d7e7ff;font-size:22px;line-height:1;cursor:pointer}
-.kgw-export-open-prompt-v10-close:hover{background:rgba(255,255,255,.10)}
-.kgw-export-open-prompt-v10-body{padding:18px;color:#e7eefb;font-size:14px;line-height:1.6}
-.kgw-export-open-prompt-v10-actions{display:flex;justify-content:flex-end;gap:10px;padding:0 18px 18px}
-.kgw-export-open-prompt-v10-card[dir="rtl"] .kgw-export-open-prompt-v10-actions{justify-content:flex-start}
-.kgw-export-open-prompt-v10-button{min-width:94px;height:34px;border-radius:10px;border:1px solid rgba(124,171,255,.26);background:rgba(255,255,255,.08);color:#f8fbff;font-weight:700;cursor:pointer}
-.kgw-export-open-prompt-v10-button:hover{background:rgba(255,255,255,.13)}
-.kgw-export-open-prompt-v10-primary{border-color:rgba(112,180,255,.65);background:#4f88d9;color:#fff}
-.kgw-export-open-prompt-v10-primary:hover{background:#5b96ee}
-"#;
-    let _ = set_property(&style, "textContent", &JsValue::from_str(css));
-    let head = property(&document(), "head");
-    append_child(&head, &style);
-}
-
 fn finish_prompt(
     backdrop: &JsValue,
     previous_active: &JsValue,
@@ -1209,7 +1182,6 @@ fn bind_prompt_click(
 }
 
 pub(crate) async fn centered_open_prompt() -> Result<bool, JsValue> {
-    ensure_prompt_style();
     let labels = prompt_text(&current_prompt_locale());
     let previous_active = property(&document(), "activeElement");
     let backdrop = create_element("div");
@@ -1450,7 +1422,55 @@ async fn ask_open(final_path: &str) -> Result<bool, JsValue> {
     Ok(true)
 }
 
+// Mirror the authoritative native PDF row bound for a useful pre-dialog check.
+const TOP_PDF_MAX_ROWS: usize = 1_200;
+
+fn pdf_row_limit_message(row_count: Option<usize>) -> String {
+    let language = locale().to_lowercase();
+    if language.starts_with("ar") {
+        let count = row_count
+            .map(|count| format!("تحتوي النتائج المحددة على {count} صفًا. "))
+            .unwrap_or_default();
+        format!("يدعم PDF حتى 1,200 صف. {count}قلّل النتائج بالتصفية، أو صدّرها كاملة بصيغة CSV أو HTML.")
+    } else if language.starts_with("de") {
+        let count = row_count
+            .map(|count| format!("Die Auswahl enthält {count} Zeilen. "))
+            .unwrap_or_default();
+        format!("PDF unterstützt bis zu 1.200 Zeilen. {count}Filtern Sie die Ergebnisse oder exportieren Sie die vollständige Auswahl als CSV oder HTML.")
+    } else if language.starts_with("es") {
+        let count = row_count
+            .map(|count| format!("La selección contiene {count} filas. "))
+            .unwrap_or_default();
+        format!("PDF admite hasta 1.200 filas. {count}Filtra los resultados o exporta la selección completa como CSV o HTML.")
+    } else if language.starts_with("fr") {
+        let count = row_count
+            .map(|count| format!("La sélection contient {count} lignes. "))
+            .unwrap_or_default();
+        format!("PDF accepte jusqu’à 1 200 lignes. {count}Filtrez les résultats ou exportez la sélection complète au format CSV ou HTML.")
+    } else {
+        let count = row_count
+            .map(|count| format!("Your selection contains {count} rows. "))
+            .unwrap_or_default();
+        format!("PDF supports up to 1,200 rows. {count}Filter the results, or export the complete selection as CSV or HTML.")
+    }
+}
+
+fn export_error_text(error: &JsValue) -> String {
+    let message = error_text(error);
+    if message.trim() == "EXPORT_CLIENT_PDF_ROW_LIMIT_USE_CSV_OR_HTML" {
+        pdf_row_limit_message(None)
+    } else {
+        message
+    }
+}
+
 async fn export_backend(format: &str) -> Result<(), JsValue> {
+    // Capture one selection before any await so validation and saving use the same rows.
+    let table = client_table()?;
+    let row_count = Array::from(&property(&table, "rows")).length() as usize;
+    if format.eq_ignore_ascii_case("pdf") && row_count > TOP_PDF_MAX_ROWS {
+        return Err(js_error(pdf_row_limit_message(Some(row_count))));
+    }
     let default_args = Object::new();
     let _ = set_property(
         default_args.as_ref(),
@@ -1480,7 +1500,6 @@ async fn export_backend(format: &str) -> Result<(), JsValue> {
     let _ = set_property(request.as_ref(), "timeRange", &JsValue::from_str("all"));
     let _ = set_property(request.as_ref(), "limit", &JsValue::from_f64(100000.0));
     let _ = set_property(request.as_ref(), "locale", &JsValue::from_str(&locale()));
-    let table = client_table()?;
     let _ = set_property(request.as_ref(), "clientTable", &table);
     let args = Object::new();
     let _ = set_property(args.as_ref(), "request", request.as_ref());
@@ -1502,7 +1521,7 @@ async fn export_backend(format: &str) -> Result<(), JsValue> {
 fn spawn_export(format: &'static str) {
     spawn_local(async move {
         if let Err(error) = export_backend(format).await {
-            set_status(&error_text(&error), "info");
+            set_status(&export_error_text(&error), "error");
         }
     });
 }
@@ -1593,6 +1612,9 @@ fn stringify(value: &JsValue) -> String {
 }
 
 fn trace_ui(action: &str, phase: &str, details: &JsValue) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let safe_action = if action.is_empty() {
         "top-addresses-ui"
     } else {

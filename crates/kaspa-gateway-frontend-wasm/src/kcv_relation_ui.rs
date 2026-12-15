@@ -62,6 +62,9 @@ fn rows(value: &JsValue, possible_keys: &[&str]) -> Option<Vec<JsValue>> {
 fn cell(row: &JsValue, value: &str) {
     let td = create("td");
     text(&td, value);
+    if value.chars().count() > 30 {
+        attr(&td, "title", value);
+    }
     append(row, &td);
 }
 fn linked(row: &JsValue, label: &str, kind: &str, value: &str) {
@@ -172,16 +175,20 @@ pub(super) fn render(result: &JsValue) {
     let payload = get(result, "payload");
     let txs = if kind == "transaction" {
         Some(vec![payload.clone()])
+    } else if kind == "covenant" {
+        rows(&payload, &["events"])
     } else {
         rows(
             &get(&payload, "transactions"),
             &["transactions", "items", "results", "data"],
         )
     };
-    let outputs = rows(
-        &get(&payload, "outputs"),
-        &["outputs", "items", "results", "data"],
-    );
+    let outputs = rows(&payload, &["outputs", "utxos"]).or_else(|| {
+        rows(
+            &get(&payload, "outputs"),
+            &["outputs", "items", "results", "data"],
+        )
+    });
     let covenants = rows(
         &get(&payload, "results"),
         &["results", "items", "covenants"],
@@ -213,108 +220,250 @@ pub(super) fn render(result: &JsValue) {
     let has_covenants = !source_refs.is_empty();
     let has_technical = !payload.is_undefined() && !payload.is_null();
     let overview = element("kcvSummaryGrid");
-    stat(&overview, "Search", &kind);
+    let ar = super::ui_lang_ar();
     stat(
         &overview,
-        "Status",
-        &field(result, &["status"]).unwrap_or_else(|| "Unknown".into()),
+        if ar {
+            "نوع البحث"
+        } else {
+            "Search type"
+        },
+        match kind.as_str() {
+            "address" => {
+                if ar {
+                    "عنوان كاسبا"
+                } else {
+                    "Kaspa address"
+                }
+            }
+            "transaction" => {
+                if ar {
+                    "معاملة"
+                } else {
+                    "Transaction"
+                }
+            }
+            "covenant" => {
+                if ar {
+                    "عهد"
+                } else {
+                    "Covenant"
+                }
+            }
+            _ => {
+                if ar {
+                    "غير معروف"
+                } else {
+                    "Unknown"
+                }
+            }
+        },
     );
     stat(
         &overview,
-        "Verification",
-        &field(result, &["verification_status"]).unwrap_or_else(|| "NOT_VERIFIED".into()),
+        if ar {
+            "التحقق المستقل"
+        } else {
+            "Independent verification"
+        },
+        if ar {
+            "غير مثبت"
+        } else {
+            "Not established"
+        },
     );
+    if let Some(source) = field(result, &["source"]) {
+        stat(
+            &overview,
+            if ar {
+                "مصدر البيانات"
+            } else {
+                "Data source"
+            },
+            &source,
+        );
+    }
+    if let Some(name) = field(&payload, &["name"]) {
+        stat(
+            &overview,
+            if ar {
+                "اسم العهد (من الفهرس)"
+            } else {
+                "Covenant name (indexer)"
+            },
+            &name,
+        );
+    }
+    if let Some(state) = field(&payload, &["status"]) {
+        stat(
+            &overview,
+            if ar {
+                "الحالة حسب المصدر"
+            } else {
+                "Source-reported state"
+            },
+            &state,
+        );
+    }
+    if let Some(count) = field(&payload, &["event_count"]) {
+        stat(
+            &overview,
+            if ar {
+                "عدد الأحداث حسب المصدر"
+            } else {
+                "Source-reported events"
+            },
+            &count,
+        );
+    }
+    let events_truncated = get(&payload, "events_truncated").as_bool() == Some(true);
+    let utxos_truncated = get(&payload, "utxos_truncated").as_bool() == Some(true);
+    let returned_events = rows(&payload, &["events"]).map_or(0, |v| v.len());
+    let returned_utxos = rows(&payload, &["utxos"]).map_or(0, |v| v.len());
+    let total_events = field(&payload, &["event_count"]).unwrap_or_default();
+    let total_outputs = field(&payload, &["utxo_count"]).unwrap_or_default();
+    let partial = events_truncated || utxos_truncated;
+    let warning = if partial {
+        if ar {
+            format!(
+                "بيانات جزئية من المصدر: {returned_events}/{total_events} حدثًا و{returned_utxos}/{total_outputs} مخرجًا؛ نعرض 50 بكل صفحة. بقية المخرجات غير متاحة من هذا المسار."
+            )
+        } else {
+            format!(
+                "Partial source snapshot: {returned_events}/{total_events} events, {returned_utxos}/{total_outputs} outputs. Displaying 50 per page; remaining outputs have no supported pagination endpoint."
+            )
+        }
+    } else {
+        String::new()
+    };
+    text(&element("kcvCoverageWarning"), &warning);
+    put(
+        &element("kcvCoverageWarning"),
+        "hidden",
+        &JsValue::from_bool(!partial),
+    );
+    let lineage = get(&payload, "lineage_complete");
+    if let Some(is_complete) = lineage.as_bool() {
+        stat(
+            &overview,
+            if ar {
+                "اكتمال السجل بحسب الفهرس"
+            } else {
+                "Indexer history coverage"
+            },
+            if is_complete {
+                if ar {
+                    "يدّعي الفهرس اكتمال النسب؛ لا يثبت اكتمال البيانات المحمّلة"
+                } else {
+                    "Indexer claims lineage complete; not full loaded data"
+                }
+            } else if ar {
+                "السجل غير مكتمل"
+            } else {
+                "History is incomplete"
+            },
+        );
+    }
+    if let Some(count) = field(&payload, &["live_utxos"]) {
+        stat(
+            &overview,
+            if ar {
+                "مخرجات حية (بحسب الفهرس)"
+            } else {
+                "Live UTXOs (indexer claim)"
+            },
+            &count,
+        );
+    }
+    if let Some(daa) = field(&payload, &["genesis_daa"]) {
+        stat(
+            &overview,
+            if ar {
+                "DAA الإنشاء (المصدر)"
+            } else {
+                "Genesis DAA (source)"
+            },
+            &daa,
+        );
+    }
+    if let Some(daa) = field(&payload, &["last_activity_daa"]) {
+        stat(
+            &overview,
+            if ar {
+                "DAA آخر نشاط (المصدر)"
+            } else {
+                "Last activity DAA (source)"
+            },
+            &daa,
+        );
+    }
+    if let Some(genesis) = field(&payload, &["genesis_txid"]) {
+        stat(
+            &overview,
+            if ar {
+                "معاملة إنشاء العهد"
+            } else {
+                "Genesis transaction (source)"
+            },
+            &short(&genesis),
+        );
+    }
     stat(
         &overview,
-        "Loaded transactions",
+        if ar {
+            "المعاملات/الأحداث الظاهرة في الصفحة"
+        } else {
+            "Transactions / events shown this page"
+        },
         &txs.as_ref()
             .map(|a| a.len().to_string())
             .unwrap_or_else(|| "Not supplied".into()),
     );
     stat(
         &overview,
-        "Loaded outputs",
+        if ar {
+            "المخرجات الظاهرة في الصفحة"
+        } else {
+            "Outputs shown this page"
+        },
         &outputs
             .as_ref()
             .map(|a| a.len().to_string())
             .unwrap_or_else(|| "Not supplied".into()),
     );
     if let Some(balance) = field(&payload, &["balance"]) {
-        stat(&overview, "Balance source data", &balance);
+        stat(
+            &overview,
+            if ar {
+                "بيانات الرصيد من المصدر"
+            } else {
+                "Balance reported by source"
+            },
+            &balance,
+        );
     }
     if let Some(items) = txs {
-        let body = table(
-            "kcvTransactionsTable",
-            &["Transaction", "Source field", "Explore"],
-        );
-        for item in items.iter().take(50) {
-            let row = create("tr");
-            let txid = field(
-                item,
-                &["transaction_id", "transactionId", "txid", "id", "hash"],
-            )
-            .unwrap_or_default();
-            linked(&row, &short(&txid), "transaction", &txid);
-            cell(
-                &row,
-                &field(item, &["subnetwork_id", "subnetworkId", "type"])
-                    .unwrap_or_else(|| "Source transaction".into()),
-            );
-            let nested = rows(&get(item, "outputs"), &["outputs"])
-                .map(|v| !v.is_empty())
-                .unwrap_or(false);
-            if kind == "transaction" && nested {
-                linked(&row, "View outputs", "outputs", "");
-            } else {
-                cell(
-                    &row,
-                    if hex64(&txid) {
-                        "Select transaction"
-                    } else {
-                        "ID unavailable"
-                    },
-                );
-            }
-            append(&body, &row);
-        }
+        render_event_page(&items, &kind);
     } else {
         empty(
             "kcvTransactionsTable",
-            "No transaction list in this bounded source response.",
+            if ar {
+                "لا توجد معاملات أو أحداث ضمن هذه الاستجابة المحدودة."
+            } else {
+                "No transactions or events in this limited response."
+            },
         );
     }
     if let Some(items) = outputs {
-        let body = table(
-            "kcvOutputsTable",
-            &["Output", "Value", "Address", "Covenant"],
-        );
-        for (pos, item) in items.iter().take(50).enumerate() {
-            let row = create("tr");
-            let index = field(item, &["index", "output_index", "outputIndex"])
-                .unwrap_or_else(|| pos.to_string());
-            cell(&row, &format!("#{index}"));
-            cell(
-                &row,
-                &field(item, &["amount", "value"]).unwrap_or_else(|| "Not supplied".into()),
-            );
-            let addr = field(
-                item,
-                &[
-                    "script_public_key_address",
-                    "scriptPublicKeyAddress",
-                    "address",
-                ],
-            )
-            .unwrap_or_default();
-            linked(&row, &short(&addr), "address", &addr);
-            let covenant = field(item, &["covenant_id", "covenantId"]).unwrap_or_default();
-            linked(&row, &short(&covenant), "covenant", &covenant);
-            append(&body, &row);
-        }
+        render_output_page(&items);
     } else {
         empty(
             "kcvOutputsTable",
-            "No output list returned. An absent output list is not proof of unspent status.",
+            if ar {
+                "لم يُرجع المصدر مخرجات. غيابها لا يثبت وجود رصيد غير مصروف."
+            } else {
+                "No outputs were returned. Missing outputs do not prove unspent funds."
+            },
         );
     }
     if has_covenants {
@@ -336,6 +485,136 @@ pub(super) fn render(result: &JsValue) {
     }
     super::subtab_ui::set_available(has_outputs, has_covenants, has_technical);
 }
+
+pub(super) fn render_event_page(items: &[JsValue], kind: &str) {
+    let ar = super::ui_lang_ar();
+    let body = table(
+        "kcvTransactionsTable",
+        if ar {
+            &["المعاملة", "النوع أو الحدث", "الروابط"]
+        } else {
+            &["Transaction", "Event / type", "Explore"]
+        },
+    );
+    for item in items.iter().take(50) {
+        let row = create("tr");
+        let txid = field(
+            item,
+            &["transaction_id", "transactionId", "txid", "id", "hash"],
+        )
+        .unwrap_or_default();
+        linked(&row, &short(&txid), "transaction", &txid);
+        cell(
+            &row,
+            &field(item, &["kind", "subnetwork_id", "subnetworkId", "type"]).unwrap_or_else(|| {
+                if ar {
+                    "معاملة من المصدر".into()
+                } else {
+                    "Source transaction".into()
+                }
+            }),
+        );
+        let nested = rows(&get(item, "outputs"), &["outputs"])
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        if kind == "transaction" && nested {
+            linked(&row, "View outputs", "outputs", "");
+        } else {
+            cell(
+                &row,
+                if hex64(&txid) {
+                    if ar {
+                        "افتح المعاملة"
+                    } else {
+                        "Open transaction"
+                    }
+                } else if ar {
+                    "المعرّف غير متاح"
+                } else {
+                    "ID unavailable"
+                },
+            );
+        }
+        append(&body, &row);
+    }
+}
+
+pub(super) fn render_output_page(items: &[JsValue]) {
+    let ar = super::ui_lang_ar();
+    let body = table(
+        "kcvOutputsTable",
+        if ar {
+            &[
+                "المخرج",
+                "القيمة (سومبي)",
+                "الحالة (المصدر)",
+                "العنوان",
+                "العهد",
+            ]
+        } else {
+            &[
+                "Output",
+                "Value (sompi)",
+                "Source state",
+                "Address",
+                "Covenant",
+            ]
+        },
+    );
+    for (pos, item) in items.iter().take(50).enumerate() {
+        let row = create("tr");
+        let index = field(item, &["index", "output_index", "outputIndex"])
+            .or_else(|| field(item, &["outpoint"]).map(|s| short(&s)))
+            .unwrap_or_else(|| pos.to_string());
+        cell(&row, &format!("#{index}"));
+        cell(
+            &row,
+            &field(item, &["amount", "value"]).unwrap_or_else(|| "Not supplied".into()),
+        );
+        let live = get(item, "live").as_bool();
+        cell(
+            &row,
+            match live {
+                Some(true) => {
+                    if ar {
+                        "غير مصروف (بحسب الفهرس)"
+                    } else {
+                        "Unspent (indexer)"
+                    }
+                }
+                Some(false) => {
+                    if ar {
+                        "مصروف (بحسب الفهرس)"
+                    } else {
+                        "Spent (indexer)"
+                    }
+                }
+                None => {
+                    if ar {
+                        "غير معلوم"
+                    } else {
+                        "Unknown"
+                    }
+                }
+            },
+        );
+        let addr = field(
+            item,
+            &[
+                "script_public_key_address",
+                "scriptPublicKeyAddress",
+                "address",
+                "owner_address",
+            ],
+        )
+        .unwrap_or_default();
+        linked(&row, &short(&addr), "address", &addr);
+        let covenant = field(item, &["covenant_id", "covenantId"]).unwrap_or_default();
+        linked(&row, &short(&covenant), "covenant", &covenant);
+        append(&body, &row);
+    }
+}
+
 fn delegated_click(event: JsValue) {
     let target = get(&event, "target");
     let dataset = get(&target, "dataset");

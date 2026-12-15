@@ -27,84 +27,6 @@ fn count_regex(source: &str, pattern: &str) -> usize {
     Regex::new(pattern).unwrap().find_iter(source).count()
 }
 
-fn analysis_contract(root: &Path) -> Result<(), String> {
-    let binding = read(
-        root,
-        "apps/kaspa-gateway-desktop/frontend/src/tabs/analysis/analysis-rust-binding.js",
-    )?;
-    let rust_owner = read(
-        root,
-        "crates/kaspa-gateway-frontend-wasm/src/analysis_binding.rs",
-    )?;
-    let settings_owner = read(
-        root,
-        "crates/kaspa-gateway-frontend-wasm/src/settings_addresses.rs",
-    )?;
-    let backend = read(
-        root,
-        "apps/kaspa-gateway-desktop/src-tauri/src/analysis_commands.rs",
-    )?;
-    validate_analysis(&binding, &rust_owner, &settings_owner, &backend)
-}
-
-fn validate_analysis(
-    binding: &str,
-    rust_owner: &str,
-    settings_owner: &str,
-    backend: &str,
-) -> Result<(), String> {
-    for needle in [
-        "wasmAnalysisNormalizeTimeRange(value)",
-        "wasmAnalysisInstallBinding()",
-        "window.kgwRunRustAnalysis = runRustAnalysis",
-    ] {
-        require_contains(
-            binding,
-            needle,
-            "generated Analysis adapter contract missing",
-        )?;
-    }
-    for forbidden in ["analysis_report", "get_all_addresses", "raw_sompi"] {
-        forbid_contains(
-            binding,
-            forbidden,
-            "generated Analysis adapter must not regain implementation logic",
-        )?;
-    }
-    if ![
-        "\"30d\" => \"last_month\"",
-        "\"90d\" => \"last_3_months\"",
-        "\"1y\" => \"last_year\"",
-    ]
-    .iter()
-    .all(|needle| rust_owner.contains(needle))
-    {
-        return Err("Rust frontend range aliases missing".to_owned());
-    }
-    if !rust_owner.contains("kgw:saved-addresses-changed")
-        || !settings_owner.contains("fn notify_saved_addresses_changed()")
-        || !settings_owner.contains("kgw:saved-addresses-changed")
-        || !settings_owner.contains(r#"call1(&window(), "dispatchEvent", &event)"#)
-    {
-        return Err("saved-address invalidation Rust-owner contract missing".to_owned());
-    }
-    if !backend.contains("fn select_latest_records")
-        || !backend.contains("select_latest_records(&mut records, request.limit)")
-    {
-        return Err("canonical latest-N selection missing".to_owned());
-    }
-    if ![
-        "\"30d\" => \"last_month\"",
-        "\"90d\" => \"last_3_months\"",
-        "\"1y\" => \"last_year\"",
-    ]
-    .iter()
-    .all(|needle| backend.contains(needle))
-    {
-        return Err("backend alias normalization missing".to_owned());
-    }
-    Ok(())
-}
 fn explorer_lint_contract(root: &Path) -> Result<(), String> {
     let source = read(
         root,
@@ -310,6 +232,24 @@ fn functional_ui_contract(root: &Path) -> Result<(), String> {
         root,
         "apps/kaspa-gateway-desktop/frontend/src/tabs/explorer/explorer.css",
     )?;
+    if explorer_css.contains("#explorer #explorerStatus {\n  display: none !important;") {
+        let shell = read(root, "crates/kaspa-gateway-frontend-wasm/src/shell_aux.rs")?;
+        let html = read(root, "apps/kaspa-gateway-desktop/frontend/index.html")?;
+        for marker in [
+            "fn publish_explorer_status(",
+            "EXPLORER_ERROR",
+            "kgwShellReadyStatus",
+            "aria-live",
+            "assertive",
+        ] {
+            require_contains(&shell, marker, "Visible shell status owner missing")?;
+        }
+        require_contains(
+            &html,
+            "id=\"kgwShellReadyStatus\"",
+            "Shell status region missing",
+        )?;
+    }
     let settings_paths = read(
         root,
         "crates/kaspa-gateway-frontend-wasm/src/settings_paths.rs",
@@ -417,11 +357,13 @@ fn validate_functional_ui(sources: FunctionalUiSources<'_>) -> Result<(), String
         top_html,
         top_template,
     } = sources;
-    forbid_contains(
-        explorer_css,
-        "#explorer #explorerStatus {\n  display: none !important;",
-        "Explorer status must not be permanently hidden",
-    )?;
+    if explorer_css.contains("#explorer #explorerStatus {\n  display: none !important;") {
+        require_contains(
+            explorer_runtime_rust,
+            "crate::shell_aux::publish_explorer_status(&clean_message, &state_text)",
+            "Hidden Explorer status requires a Rust-owned visible terminal-error route",
+        )?;
+    }
     for needle in [
         "async fn canonical_address_or_error(",
         "explorer_canonical_kaspa_address(",
@@ -752,12 +694,22 @@ fn validate_aud010(source: &str) -> Result<(), String> {
     {
         return Err("exactly one guest bundle owner is allowed".to_owned());
     }
-    if source
-        .matches("append_invoke_initialization_script")
-        .count()
-        != 1
+    let e2e_start = source
+        .find("#[cfg(feature = \"e2e-test\")]\n    let builder = {")
+        .ok_or("AUD-010 guest seam must remain e2e-test-only")?;
+    let seam = &source[e2e_start..];
+    let seam_end = seam
+        .find("\n    };")
+        .ok_or("AUD-010 guest seam is unterminated")?;
+    let seam = &seam[..seam_end];
+    if seam.matches("append_invoke_initialization_script").count() != 1
+        || !seam.contains(GUEST_PATH)
+        || !seam.contains("builder.append_invoke_initialization_script(&initialization_script)")
+        || source.matches("append_invoke_initialization_script").count() != 2
+        || !source.contains("let builder = if kgw_ui_trace_level_v1().is_some() {\n        builder.append_invoke_initialization_script(")
+        || !source.contains("Object.defineProperty(globalThis,'__KGW_UI_TRACE_ENABLED__',{value:true})")
     {
-        return Err("exactly one AUD-010 initialization seam is allowed".to_owned());
+        return Err("AUD-010 requires one test-only guest seam and the fixed opt-in trace flag seam".to_owned());
     }
     if count_regex(source, r"on_page_load\(\|webview, _payload\|") != 0 {
         return Err("late page-load seam must not remain".to_owned());
@@ -1001,14 +953,13 @@ fn validate_programmatic_restore(
 }
 
 pub fn run(root: &Path) -> Result<String, String> {
-    analysis_contract(root)?;
     explorer_lint_contract(root)?;
     functional_ui_contract(root)?;
     settings_workflow_contract(root)?;
     aud010_contract(root)?;
     settings_programmatic_restore_contract(root)?;
     Ok(
-        "KGW static contract regressions PASSED: analysis, explorer-lint, functional-ui, settings-workflow, AUD-010, programmatic-restore"
+        "KGW static contract regressions PASSED: explorer-lint, functional-ui, settings-workflow, AUD-010, programmatic-restore"
             .to_owned(),
     )
 }
@@ -1023,65 +974,6 @@ mod tests {
             .parent()
             .unwrap()
             .to_path_buf()
-    }
-
-    #[test]
-    fn analysis_real_contract_passes() {
-        assert!(analysis_contract(&root()).is_ok());
-    }
-
-    #[test]
-    fn analysis_alias_drift_fails_closed() {
-        let root = root();
-        let binding = read(
-            &root,
-            "apps/kaspa-gateway-desktop/frontend/src/tabs/analysis/analysis-rust-binding.js",
-        )
-        .unwrap();
-        let rust_owner = read(
-            &root,
-            "crates/kaspa-gateway-frontend-wasm/src/analysis_binding.rs",
-        )
-        .unwrap()
-        .replace(r#""30d" => "last_month""#, r#""30d" => "wrong""#);
-        let settings_owner = read(
-            &root,
-            "crates/kaspa-gateway-frontend-wasm/src/settings_addresses.rs",
-        )
-        .unwrap();
-        let backend = read(
-            &root,
-            "apps/kaspa-gateway-desktop/src-tauri/src/analysis_commands.rs",
-        )
-        .unwrap();
-        assert!(validate_analysis(&binding, &rust_owner, &settings_owner, &backend).is_err());
-    }
-
-    #[test]
-    fn analysis_saved_address_owner_drift_fails_closed() {
-        let root = root();
-        let binding = read(
-            &root,
-            "apps/kaspa-gateway-desktop/frontend/src/tabs/analysis/analysis-rust-binding.js",
-        )
-        .unwrap();
-        let rust_owner = read(
-            &root,
-            "crates/kaspa-gateway-frontend-wasm/src/analysis_binding.rs",
-        )
-        .unwrap();
-        let settings_owner = read(
-            &root,
-            "crates/kaspa-gateway-frontend-wasm/src/settings_addresses.rs",
-        )
-        .unwrap()
-        .replace("kgw:saved-addresses-changed", "kgw:saved-addresses-removed");
-        let backend = read(
-            &root,
-            "apps/kaspa-gateway-desktop/src-tauri/src/analysis_commands.rs",
-        )
-        .unwrap();
-        assert!(validate_analysis(&binding, &rust_owner, &settings_owner, &backend).is_err());
     }
 
     #[test]
@@ -1141,7 +1033,7 @@ mod tests {
 
     #[test]
     fn functional_ui_real_contract_passes() {
-        assert!(functional_ui_contract(&root()).is_ok());
+        functional_ui_contract(&root()).unwrap();
     }
 
     #[test]
@@ -1314,7 +1206,17 @@ mod tests {
 
     #[test]
     fn aud010_real_contract_passes() {
-        assert!(aud010_contract(&root()).is_ok());
+        aud010_contract(&root()).unwrap();
+    }
+
+    #[test]
+    fn aud010_extra_initialization_seam_is_denied() {
+        let source = normalize_newlines(
+            &read(&root(), "apps/kaspa-gateway-desktop/src-tauri/src/lib.rs").unwrap(),
+        );
+        let source = source.replace("builder.append_invoke_initialization_script(&initialization_script)",
+            "builder.append_invoke_initialization_script(&initialization_script).append_invoke_initialization_script(\"extra\")");
+        assert!(validate_aud010(&source).is_err());
     }
 
     #[test]

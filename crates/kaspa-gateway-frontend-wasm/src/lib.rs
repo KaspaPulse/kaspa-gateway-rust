@@ -1,10 +1,8 @@
-mod analysis_binding;
-mod analysis_calendar;
-mod analysis_view;
 mod bridge_command_builder;
 mod bridge_command_options;
 mod bridge_frontend_helpers;
 mod bridge_instance_settings;
+mod bridge_independent_miner_ui;
 mod bridge_instance_ui;
 mod bridge_port_core;
 mod bridge_port_orchestration;
@@ -32,12 +30,15 @@ mod explorer_summary;
 mod explorer_tab;
 mod header_live_metrics;
 mod kcv_tab;
+mod local_raw_log;
 mod log_tab;
+mod memory_pressure;
 mod node_frontend_helpers;
 mod node_path_helpers;
 mod node_settings_owner;
 mod node_start_trace;
 mod node_tab;
+mod scoped_miner_evidence;
 mod settings_addresses;
 mod settings_contract;
 mod settings_database;
@@ -55,6 +56,8 @@ mod shell_display;
 mod shell_i18n;
 mod shell_logger;
 mod shell_runtime;
+mod startup_evidence;
+mod startup_request_gate;
 mod top_addresses;
 
 use js_sys::{Array, Date, Function, Intl::NumberFormat, JsString, Object, Reflect};
@@ -220,6 +223,7 @@ fn js_number_or_zero(value: JsValue) -> f64 {
 
 fn format_three_fraction_digits(number: f64) -> String {
     let locales = Array::new();
+    locales.push(&JsValue::from_str("en-US"));
     let options = Object::new();
     let _ = Reflect::set(
         options.as_ref(),
@@ -328,6 +332,7 @@ pub fn kgw_clean2_kas(value: JsValue) -> String {
     // A zero net total is a real value. Sompi has eight decimal places:
     // do not hide zero or round small transfers to three decimals.
     let locales = Array::new();
+    locales.push(&JsValue::from_str("en-US"));
     let options = Object::new();
     for option in ["minimumFractionDigits", "maximumFractionDigits"] {
         let _ = Reflect::set(
@@ -502,10 +507,12 @@ pub fn render_status_summary(element: JsValue, text: JsValue) -> Result<(), JsVa
     }
 
     let dataset = get_property(&element, "dataset")?;
+    let is_bridge = js_boolean(&call_method1(&element, "closest", &JsValue::from_str("#kaspa-bridge"))?);
+    let lang = get_property(&get_property(&get_property(&js_sys::global(), "document")?, "documentElement")?, "lang")?;
     if let (Some(current), Some(requested)) = (
         get_property(&dataset, "statusSummary")?.as_string(),
         text.as_string(),
-    ) && current == requested
+    ) && current == requested && (!is_bridge || get_property(&dataset,"summaryLanguage")? == lang)
     {
         let existing = call_method1(
             &element,
@@ -531,12 +538,16 @@ pub fn render_status_summary(element: JsValue, text: JsValue) -> Result<(), JsVa
         let item = call_method1(&document, "createElement", &JsValue::from_str("span"))?;
         set_property(&item, "className", &JsValue::from_str("kgw-status-item"))?;
 
-        let label = call_method1(&document, "createTextNode", &JsValue::from_str(&part.label))?;
+        let shown_label = if is_bridge {
+            part.label.strip_suffix(": ").map(|key| format!("{}: ",bridge_frontend_helpers::bridge_copy(key))).unwrap_or_else(||part.label.clone())
+        } else {part.label.clone()};
+        let label = call_method1(&document, "createTextNode", &JsValue::from_str(&shown_label))?;
         let _ = call_method1(&item, "appendChild", &label)?;
 
         let badge = call_method1(&document, "createElement", &JsValue::from_str("span"))?;
         set_property(&badge, "className", &JsValue::from_str("kgw-status-value"))?;
-        set_property(&badge, "textContent", &JsValue::from_str(&part.value))?;
+        let shown_value = if is_bridge {bridge_frontend_helpers::bridge_copy(&part.value)} else {part.value.clone()};
+        set_property(&badge, "textContent", &JsValue::from_str(&shown_value))?;
         apply_status_tone_js(
             badge.clone(),
             JsValue::from_str(if part.label == "RPC error: " {
@@ -550,138 +561,14 @@ pub fn render_status_summary(element: JsValue, text: JsValue) -> Result<(), JsVa
     }
 
     let _ = call_method1(&element, "replaceChildren", &content)?;
+    set_property(&dataset, "summaryLanguage", &lang)?;
     set_property(&dataset, "statusSummary", &text)
 }
 
-fn optional_property(target: &JsValue, name: &str) -> JsValue {
-    if target.is_null() || target.is_undefined() {
-        return JsValue::UNDEFINED;
-    }
-    Reflect::get(target, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED)
-}
-
-fn positive_price_candidate(value: &JsValue) -> Option<f64> {
-    let source = if js_boolean(value) {
-        value.clone()
-    } else {
-        JsValue::from_str("")
-    };
-    let normalized = String::from(js_string(&source)).replace(',', "");
-    let number = js_number(&JsValue::from_str(&normalized));
-    (number.is_finite() && number > 0.0).then_some(number)
-}
-
-fn first_decimal_text(value: &str) -> Option<String> {
-    let bytes = value.as_bytes();
-    for start in 0..bytes.len() {
-        if !bytes[start].is_ascii_digit() {
-            continue;
-        }
-        let mut end = start + 1;
-        while end < bytes.len() && bytes[end].is_ascii_digit() {
-            end += 1;
-        }
-        if end + 1 < bytes.len() && bytes[end] == b'.' && bytes[end + 1].is_ascii_digit() {
-            end += 2;
-            while end < bytes.len() && bytes[end].is_ascii_digit() {
-                end += 1;
-            }
-        }
-        return Some(value[start..end].to_owned());
-    }
-    None
-}
-
-fn first_usd_decimal_text(value: &str) -> Option<String> {
-    let bytes = value.as_bytes();
-    for start in 0..bytes.len() {
-        if !bytes[start].is_ascii_digit() {
-            continue;
-        }
-        let mut end = start + 1;
-        while end < bytes.len() && bytes[end].is_ascii_digit() {
-            end += 1;
-        }
-        if end + 1 < bytes.len() && bytes[end] == b'.' && bytes[end + 1].is_ascii_digit() {
-            end += 2;
-            while end < bytes.len() && bytes[end].is_ascii_digit() {
-                end += 1;
-            }
-        }
-
-        let mut tail = end;
-        while tail < value.len() {
-            let Some(ch) = value[tail..].chars().next() else {
-                break;
-            };
-            if !ch.is_whitespace() {
-                break;
-            }
-            tail += ch.len_utf8();
-        }
-        if tail + 3 <= value.len()
-            && value
-                .get(tail..tail + 3)
-                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("USD"))
-        {
-            return Some(value[start..end].to_owned());
-        }
-    }
-    None
-}
-
-fn decimal_text_to_positive_number(value: Option<String>) -> Option<f64> {
-    let number = value?.parse::<f64>().ok()?;
-    (number.is_finite() && number > 0.0).then_some(number)
-}
-
+// The explorer uses only a validated USD sample held by the Rust header owner.
 #[wasm_bindgen(js_name = parseHeaderUsdPrice)]
 pub fn parse_header_usd_price() -> Result<f64, JsValue> {
-    let global = js_sys::global();
-    let window = optional_property(&global, "window");
-    let document = get_property(&global, "document")?;
-    let document_element = optional_property(&document, "documentElement");
-    let dataset = optional_property(&document_element, "dataset");
-
-    let direct = [
-        optional_property(&window, "__kgwKaspaUsdPrice"),
-        optional_property(&window, "__kgwHeaderPriceUsd"),
-        optional_property(&window, "__kgwLastKasPriceUsd"),
-        optional_property(&window, "__kaspaPriceUsd"),
-        optional_property(&window, "kaspaPriceUsd"),
-        optional_property(&dataset, "kgwKaspaUsdPrice"),
-    ];
-    for item in &direct {
-        if let Some(number) = positive_price_candidate(item) {
-            return Ok(number);
-        }
-    }
-
-    let header_price = call_method1(
-        &document,
-        "getElementById",
-        &JsValue::from_str("kgwHeaderPrice"),
-    )?;
-    let header_text_value = optional_property(&header_price, "textContent");
-    let header_source = if js_boolean(&header_text_value) {
-        header_text_value
-    } else {
-        JsValue::from_str("")
-    };
-    let header_text = String::from(js_string(&header_source)).replace(',', "");
-    if let Some(number) = decimal_text_to_positive_number(first_decimal_text(&header_text)) {
-        return Ok(number);
-    }
-
-    let body = optional_property(&document, "body");
-    let body_text_value = optional_property(&body, "innerText");
-    let body_source = if js_boolean(&body_text_value) {
-        body_text_value
-    } else {
-        JsValue::from_str("")
-    };
-    let body_text = String::from(js_string(&body_source)).replace(',', "");
-    Ok(decimal_text_to_positive_number(first_usd_decimal_text(&body_text)).unwrap_or(0.0))
+    Ok(header_live_metrics::current_usd_price().unwrap_or(0.0))
 }
 
 #[cfg(test)]
@@ -705,39 +592,6 @@ mod tests {
     fn plain_text_is_stable() {
         assert_eq!(to_english_digits_text("abc-123"), "abc-123");
         assert_eq!(html_escape_text("abc-123"), "abc-123");
-    }
-
-    #[test]
-    fn explorer_header_decimal_parsing_preserves_legacy_shape() {
-        assert_eq!(
-            first_decimal_text("KAS $1234.56 USD"),
-            Some("1234.56".to_owned())
-        );
-        assert_eq!(first_decimal_text("-1 USD"), Some("1".to_owned()));
-        assert_eq!(first_decimal_text("prefix .5 USD"), Some("5".to_owned()));
-        assert_eq!(first_decimal_text("no price"), None);
-        assert_eq!(decimal_text_to_positive_number(Some("0".to_owned())), None);
-        assert_eq!(
-            decimal_text_to_positive_number(Some("0.25".to_owned())),
-            Some(0.25)
-        );
-    }
-
-    #[test]
-    fn explorer_header_body_usd_parsing_matches_contract() {
-        assert_eq!(
-            first_usd_decimal_text("Kaspa Price 0.55 USD"),
-            Some("0.55".to_owned())
-        );
-        assert_eq!(
-            first_usd_decimal_text("Market 0.66usd now"),
-            Some("0.66".to_owned())
-        );
-        assert_eq!(
-            first_usd_decimal_text("1 EUR then 2.5 USD"),
-            Some("2.5".to_owned())
-        );
-        assert_eq!(first_usd_decimal_text("Price 3.0 EUR"), None);
     }
 
     #[test]
@@ -801,5 +655,24 @@ mod tests {
                 tone: "ready",
             }]
         );
+    }
+}
+
+// The native host opts in at document initialization. Never allocate a trace
+// payload or make an IPC roundtrip during ordinary navigation.
+fn ui_trace_enabled() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Reflect::get(
+            &js_sys::global(),
+            &wasm_bindgen::JsValue::from_str("__KGW_UI_TRACE_ENABLED__"),
+        )
+        .ok()
+        .and_then(|flag| flag.as_bool())
+        .unwrap_or(false)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
     }
 }

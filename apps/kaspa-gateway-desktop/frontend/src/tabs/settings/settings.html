@@ -73,7 +73,6 @@
                     <label><input type="checkbox" data-settings-visible-tab="explorer" checked /> Explorer</label>
                     <label><input type="checkbox" data-settings-visible-tab="kaspa-node" checked /> Kaspa Node</label>
                     <label><input type="checkbox" data-settings-visible-tab="kaspa-bridge" checked /> Kaspa Bridge</label>
-                    <label><input type="checkbox" data-settings-visible-tab="analysis" checked /> Analysis</label>
                     <label><input type="checkbox" data-settings-visible-tab="top-addresses" checked /> Top Addresses</label>
                     <label><input type="checkbox" data-settings-visible-tab="log" checked /> Log</label>
                   </div>
@@ -153,7 +152,7 @@
 
                   <div id="settingsEndpointTree" class="endpoint-tree" role="tree">
                     <div class="tree-section" data-i18n="ui.settings.base.url">⊟ Base URL</div>
-                    <button type="button" class="tree-row" data-api-key="base_url" data-api-desc="Base URL" data-api-base="https://api.kaspa.org" data-api-path="">Base URL <span data-i18n="ui.settings.base.url">base_url</span></button>
+                    <button type="button" class="tree-row" data-api-key="base_url" data-api-desc="Base URL" data-api-base="https://api.kaspa.org" data-api-path=""><span data-i18n="ui.settings.base.url">Base URL</span></button>
                     <button type="button" class="tree-row" data-api-key="page_limit" data-api-desc="Page Limit" data-api-base="" data-api-path="100">Page Limit <span data-i18n="ui.settings.page.limit">page_limit</span></button>
 
                     <div class="tree-section" data-i18n="ui.settings.kaspa.api.endpoints">⊟ Kaspa API Endpoints</div>
@@ -175,7 +174,7 @@
                     <button type="button" class="tree-row" data-api-key="transaction" data-api-desc="Explorer transaction URL" data-api-base="https://explorer.kaspa.org" data-api-path="/txs/{txid}">transaction <span data-i18n="ui.settings.transaction">transaction</span></button>
 
                     <div class="tree-section" data-i18n="ui.settings.external.apis">⊟ External APIs</div>
-                    <button type="button" class="tree-row" data-api-key="api_key" data-api-desc="External API key" data-api-base="" data-api-path="">api_key <span data-i18n="ui.settings.api.key">api_key</span></button>
+                    <button type="button" class="tree-row" data-api-key="api_key" data-api-desc="External API key" data-api-base="" data-api-path=""><span data-i18n="ui.settings.api.key">API Key</span></button>
                     <button type="button" class="tree-row" data-api-key="coingecko" data-api-desc="CoinGecko price API" data-api-base="https://api.coingecko.com" data-api-path="/api/v3/simple/price">coingecko <span data-i18n="ui.settings.coingecko">coingecko</span></button>
                   </div>
 
@@ -339,6 +338,7 @@
               </table>
             </div>
 
+            <p class="database-scope-help" id="settingsDbScopeHelp" data-i18n="ui.settings.database.scope.help">Backup and Restore cover all four databases, including Transactions.sqlite. Delete reinitializes only the selected DuckDB database; the SQLite transaction ledger is protected from Delete.</p>
             <div class="database-action-row">
               <button type="button" id="settingsDbRefresh" class="blue-btn" data-i18n="ui.settings.refresh.list">Refresh List</button>
               <button type="button" id="settingsDbCompact" class="cyan-btn" data-i18n="common.compact.database">Compact Database</button>

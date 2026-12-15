@@ -3,6 +3,8 @@ use std::cell::Cell;
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 
 const STORAGE_KEY: &str = "kgw-settings-python-exact-state";
+// QA6: current flat Settings panel, not the retired api-performance ID.
+const DEFAULT_SETTINGS_OUTER_TAB: &str = "display-settings";
 
 thread_local! {
     static SAVE_IN_FLIGHT: Cell<bool> = const { Cell::new(false) };
@@ -136,6 +138,9 @@ fn invoke_api() -> Option<Function> {
 }
 
 fn trace(phase: &str, details: &JsValue) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let Some(invoke) = invoke_api() else {
         return;
     };
@@ -258,6 +263,9 @@ pub async fn save() -> bool {
                 &JsValue::from_str(&error_text(&error)),
             );
             trace("r75-save-storage-error", details.as_ref());
+            // Never report success or apply an unsaved state if persistence fails.
+            set_save_enabled(true);
+            return false;
         }
 
         let prefs = crate::settings_state::display_apply_shell_from_state(
@@ -341,7 +349,7 @@ fn reset_defaults_sync(options: &JsValue) {
         }
     }
 
-    crate::settings_state::activate_outer("api-performance".to_owned());
+    crate::settings_state::activate_outer(DEFAULT_SETTINGS_OUTER_TAB.to_owned());
     crate::settings_state::activate_inner("general".to_owned());
 
     let state = crate::settings_state::display_build_canonical_default_state(
@@ -435,6 +443,11 @@ pub fn load_saved() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flat_settings_default_panel_is_live() {
+        assert_eq!(DEFAULT_SETTINGS_OUTER_TAB, "display-settings");
+    }
 
     #[test]
     fn storage_key_is_stable() {

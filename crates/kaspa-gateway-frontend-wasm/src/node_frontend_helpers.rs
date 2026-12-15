@@ -27,7 +27,7 @@ struct NetworkProfile {
     runtime: &'static str,
 }
 
-const NETWORKS: [NetworkProfile; 3] = [
+const NETWORKS: [NetworkProfile; 4] = [
     NetworkProfile {
         key: "mainnet",
         label: "Mainnet",
@@ -55,6 +55,15 @@ const NETWORKS: [NetworkProfile; 3] = [
         experimental: true,
         runtime: "DAGKnight - Experimental",
     },
+    NetworkProfile {
+        key: "testnet14",
+        label: "Testnet 14",
+        testnet: true,
+        netsuffix: "14",
+        enabled_by_default: false,
+        experimental: true,
+        runtime: "PQ",
+    },
 ];
 
 fn profile(net: &str) -> Option<&'static NetworkProfile> {
@@ -69,6 +78,9 @@ fn policy_key_text(net: &str) -> String {
 }
 
 fn policy_message_text(net: &str) -> String {
+    if net == "testnet14" {
+        return "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.".into();
+    }
     let Some(profile) = profile(net) else {
         return String::new();
     };
@@ -1017,6 +1029,7 @@ fn node_preview_message_inner(net: &str, message: &str, error: bool) -> bool {
     if !present(&element) {
         return false;
     }
+    set(&element, "kgwResourceSummary", &JsValue::UNDEFINED);
     set(&element, "textContent", &JsValue::from_str(message));
     let class_list = property(&element, "classList");
     let _ = call2(
@@ -1052,7 +1065,7 @@ fn node_sync_dependencies_inner(net: &str, locked: bool) -> bool {
             continue;
         }
         let managed = schema_pair_value(NODE_MANAGED, &name);
-        let experimental_only = name == "enableUnsyncedMining" && net == "mainnet";
+        let experimental_only = name == "enableUnsyncedMining" && matches!(net, "mainnet" | "testnet14");
         let active = settings_node_field_enabled(name.clone(), values.clone(), options.clone())
             && !experimental_only;
 
@@ -1371,7 +1384,7 @@ fn node_effective_node_settings_inner(net: &str) -> Result<JsValue, JsValue> {
     set(
         output.as_ref(),
         "enableUnsyncedMining",
-        &JsValue::from_bool(form_checked(&values, "enableUnsyncedMining") && testnet),
+        &JsValue::from_bool(form_checked(&values, "enableUnsyncedMining") && testnet && net != "testnet14"),
     );
     set(output.as_ref(), "p2pListen", &p2p_listen);
     set(output.as_ref(), "externalIp", &external_ip);
@@ -1745,7 +1758,7 @@ pub fn node_runtime_args(net: String, command: String) -> Result<JsValue, JsValu
         set(
             output.as_ref(),
             "experimentalNetworkOptIn",
-            &JsValue::from_bool(net == "testnet13" && node_network_enabled(net.clone())),
+            &JsValue::from_bool(matches!(net.as_str(), "testnet13" | "testnet14") && node_network_enabled(net.clone())),
         );
     } else if matches!(
         command.as_str(),
@@ -2381,6 +2394,7 @@ fn node_render_cards(profile: &NetworkProfile) -> BTreeMap<String, String> {
     let p2p_port = match net {
         "mainnet" => "16111",
         "testnet10" => "16211",
+        "testnet14" => "16811",
         _ => "16711",
     };
     cards.insert(
@@ -2447,6 +2461,8 @@ fn node_render_cards(profile: &NetworkProfile) -> BTreeMap<String, String> {
 
     let rpc_base = match net {
         "mainnet" => 16_110,
+        "testnet13" => 16_310,
+        "testnet14" => 16_810,
         _ => 16_210,
     };
     cards.insert(
@@ -2860,7 +2876,7 @@ fn render_node_network_panel(
         ""
     };
     let experimental_badge = if profile.experimental {
-        "<span class=\"kgw-experimental-badge\">Experimental - opt-in required</span>"
+        "<span class=\"kgw-experimental-badge\" data-i18n=\"bridgeNative.Experimental - opt-in required\">Experimental - opt-in required</span>"
     } else {
         ""
     };
@@ -2873,7 +2889,7 @@ fn render_node_network_panel(
         r#"
     <div class="node-v6-network-panel{panel_active}" data-node-network-panel="{net}" data-testid="kgw-node-panel-{net}"{panel_hidden}>
       <div class="node-v6-inner-tabs">
-        <button type="button" class="node-v6-inner-tab{log_class}" data-net="{net}" data-node-inner-tab="log" data-testid="kgw-node-live-monitor-{net}">Live Node Monitor</button>
+        <button type="button" class="node-v6-inner-tab{log_class}" data-net="{net}" data-node-inner-tab="log" data-testid="kgw-node-live-monitor-{net}" data-i18n="nodeV66.live">Live Node Monitor</button>
         <button type="button" class="node-v6-inner-tab{settings_class}" data-net="{net}" data-node-inner-tab="settings" data-testid="kgw-node-settings-{net}">Settings</button>
       </div>
 
@@ -2881,8 +2897,8 @@ fn render_node_network_panel(
         <div class="kgw-settings-scroll">
         <section class="kgw-network-policy{experimental_class}" data-net="{net}" data-testid="kgw-node-policy-{net}">
           <div>
-            <strong>{label}</strong>{experimental_badge}
-            <span>{policy_message}</span>
+            <strong>{label}</strong> {experimental_badge}
+            <span data-i18n="bridgeNative.{policy_message}">{policy_message}</span>
           </div>
           <div class="kgw-network-policy-controls">
             <span id="{policy_status}" class="kgw-network-policy-status">Stopped</span>
@@ -2895,10 +2911,10 @@ fn render_node_network_panel(
 
         <section class="node-v6-command kgw-effective-preview">
           <div class="kgw-preview-row">
-            <strong>Effective node settings</strong>
+            <strong data-i18n="nodeV66.effective">Effective node settings</strong>
             <button type="button" data-settings-preview-toggle aria-expanded="false" aria-controls="{preview_body}">Expand</button>
-            <button type="button" class="node-v6-copy" data-node-action="copy-command" data-net="{net}" title="Copy effective settings">Copy command</button>
-            <button type="button" data-node-action="copy-path" data-net="{net}">Copy data directory</button>
+            <button type="button" class="node-v6-copy" data-node-action="copy-command" data-net="{net}" title="Copy effective settings" data-i18n="nodeV66.copy">Copy command</button>
+            <button type="button" data-node-action="copy-path" data-net="{net}" data-i18n="nodeV66.dir">Copy data directory</button>
           </div>
           <p id="{preview_message}" class="kgw-preview-message" role="status" aria-live="polite"></p>
           <div class="kgw-preview-body" id="{preview_body}" hidden>
@@ -3088,31 +3104,40 @@ async fn preview_invoke_with_timeout(
         return JsFuture::from(invoke).await;
     }
 
-    let command_for_timeout = command.to_owned();
-    let timeout = Promise::new(&mut move |_resolve, reject| {
-        let command_for_callback = command_for_timeout.clone();
-        let callback = Closure::wrap(Box::new(move || {
-            let _ = reject.call1(
-                &JsValue::UNDEFINED,
-                &JsValue::from_str(&format!(
-                    "{command_for_callback} timed out after {timeout_ms}ms"
-                )),
-            );
-        }) as Box<dyn FnMut()>);
-        if let Some(set_timeout) = function(&window(), "setTimeout") {
-            let _ = set_timeout.call2(
-                &window(),
-                callback.as_ref().unchecked_ref(),
-                &JsValue::from_f64(timeout_ms as f64),
-            );
+    // The Promise executor runs synchronously. Own the browser timer and the
+    // closure together so success, rejection and cancellation all release them.
+    struct PreviewTimeout {
+        id: JsValue,
+        _callback: Closure<dyn FnMut()>,
+    }
+    impl Drop for PreviewTimeout {
+        fn drop(&mut self) {
+            clear_preview_timer(Some(self.id.clone()));
         }
-        callback.forget();
+    }
+    let mut guard = None;
+    let timeout = Promise::new(&mut |_resolve, reject| {
+        let message = format!("{command} timed out after {timeout_ms}ms");
+        let callback = Closure::wrap(Box::new(move || {
+            let _ = reject.call1(&JsValue::UNDEFINED, &JsValue::from_str(&message));
+        }) as Box<dyn FnMut()>);
+        if let Some(set_timeout) = function(&window(), "setTimeout")
+            && let Ok(id) = set_timeout.call2(
+                &window(),
+                callback.as_ref(),
+                &JsValue::from_f64(timeout_ms as f64),
+            )
+        {
+            guard = Some(PreviewTimeout { id, _callback: callback });
+        }
     });
 
     let candidates = Array::new();
     candidates.push(invoke.as_ref());
     candidates.push(timeout.as_ref());
-    JsFuture::from(Promise::race(candidates.as_ref())).await
+    let result = JsFuture::from(Promise::race(candidates.as_ref())).await;
+    drop(guard);
+    result
 }
 
 async fn prepare_preview_inner(net: &str, effective: JsValue) -> Result<JsValue, JsValue> {
@@ -3186,13 +3211,16 @@ async fn finish_preview_update(net: String, sequence: u64) {
         let available_threads = crate::js_string_owned(&property(&result, "availableCpuThreads"));
         let async_threads = crate::js_string_owned(&property(&effective, "asyncThreads"));
         let ram_scale = crate::js_string_owned(&property(&effective, "ramScale"));
-        node_preview_message_inner(
-            &net,
-            &format!(
-                "Embedded kaspad - {available_threads} CPU threads available - configured {async_threads} threads, RAM scale {ram_scale}. The managed data directory is included."
-            ),
-            false,
-        );
+        let message = node_resource_text(&available_threads, &async_threads, &ram_scale);
+        if node_preview_message_inner(&net, &message, false) {
+            let element = node_by_id(node_element_id(net.to_owned(), "previewMessage".to_owned()));
+            let snapshot = js_sys::Array::of3(
+                &JsValue::from_str(&available_threads),
+                &JsValue::from_str(&async_threads),
+                &JsValue::from_str(&ram_scale),
+            );
+            set(&element, "kgwResourceSummary", snapshot.as_ref());
+        }
         Ok(())
     }
     .await;
@@ -3325,7 +3353,7 @@ pub fn node_save_inner_tab(net: String, selected: JsValue) -> String {
 fn normalize_network_text(value: &str) -> String {
     let normalized = value.trim();
     match normalized {
-        "mainnet" | "testnet10" | "testnet13" => normalized.to_owned(),
+        "mainnet" | "testnet10" | "testnet13" | "testnet14" => normalized.to_owned(),
         _ => String::new(),
     }
 }
@@ -4411,7 +4439,9 @@ mod tests {
 
     #[test]
     fn network_profiles_match_legacy_defaults() {
-        assert_eq!(NETWORKS.len(), 3);
+        assert_eq!(NETWORKS.len(), 4);
+        assert!(!profile("testnet14").unwrap().enabled_by_default);
+        assert_eq!(profile("testnet14").unwrap().netsuffix,"14");
         assert_eq!(profile("mainnet").unwrap().label, "Mainnet");
         assert!(profile("mainnet").unwrap().enabled_by_default);
         assert!(profile("testnet10").unwrap().testnet);
@@ -4760,4 +4790,23 @@ mod tests {
             "node-mainnet-rpcPort"
         );
     }
+}
+
+fn node_resource_text(available: &str, configured: &str, scale: &str) -> String {
+    crate::js_string_owned(&translate_raw("nodeV66.resources",
+        "CPU threads available {threads} · Configured {configured} · RAM scale {ram}"))
+        .replace("{threads}", if available.is_empty() { "—" } else { available })
+        .replace("{configured}", configured)
+        .replace("{ram}", scale)
+}
+
+pub(crate) fn refresh_node_resource_label(net: &str) {
+    let element = node_by_id(node_element_id(net.to_owned(), "previewMessage".to_owned()));
+    if !present(&element) { return; }
+    let snapshot = property(&element, "kgwResourceSummary");
+    if !js_sys::Array::is_array(&snapshot) { return; }
+    let args = js_sys::Array::from(&snapshot);
+    let value = |i: u32| crate::js_string_owned(&args.get(i));
+    let message = node_resource_text(&value(0), &value(1), &value(2));
+    set(&element, "textContent", &JsValue::from_str(&message));
 }

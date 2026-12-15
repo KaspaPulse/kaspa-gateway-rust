@@ -1,298 +1,208 @@
-#log.log-python-root,
-#log.page {
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--kgw-global-bg, #2b3f53);
-  color: var(--kgw-global-text, #ffffff);
-  font-size: 14px;
-}
-
+/* The toolbar and counters size to content. Only the log consumes free space. */
 #log .log-python-shell {
+  --log-edge: color-mix(in srgb, var(--kgw-global-muted) 35%, transparent);
+  --log-surface: color-mix(in srgb, var(--kgw-global-header) 82%, black);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(5.5rem, 1fr) auto;
+  align-content: start;
+  gap: 10px;
   width: 100%;
   height: 100%;
-  min-height: 0;
-  display: grid;
-  grid-template-rows: 38px minmax(0, 1fr);
-  gap: 6px;
-  padding: 10px 10px 10px;
-  overflow: hidden;
-  background: var(--kgw-global-bg, #2b3f53);
+  padding: 12px 14px 8px;
+  font-size: 14px;
+  background: var(--kgw-global-bg);
+  color: var(--kgw-global-text);
+  overflow: auto;
 }
 
 #log .log-toolbar {
-  display: grid;
-  grid-template-columns: 174px minmax(260px, 1fr) 38px 38px 164px 102px 102px 132px;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  height: 38px;
-  min-height: 38px;
-  min-width: 0;
-  overflow: hidden;
+  flex-wrap: wrap;
+  gap: 8px 14px;
 }
 
-#log .log-field {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+#log .log-field,
+#log .log-font-size-group,
+#log .auto-scroll-label,
+#log .log-actions,
+#log .log-meta {
+  display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
+}
+
+#log .log-toolbar label {
+  color: var(--kgw-global-text);
+  font-size: 14px;
   min-width: 0;
-  white-space: nowrap;
+  max-width: 100%;
 }
 
-#log .log-field span,
-#log .font-size-wrap span,
-#log .auto-scroll-label span {
-  color: var(--kgw-global-text, #ffffff);
-  font-size: 14px;
-  white-space: nowrap;
+#log :is(button, select, .log-search) {
+  box-sizing: border-box;
+  min-height: 36px;
+  border-radius: 7px;
+  border: 1px solid var(--log-edge);
+  color: var(--kgw-global-text);
+  background: var(--kgw-global-panel-2);
+  padding: 6px 11px;
+  line-height: 1.35;
 }
 
-#log select,
-#log input,
-#log button {
-  height: 30px;
-  min-height: 30px;
-  border-radius: 0;
-  border: 1px solid rgba(150, 174, 196, 0.42);
-  background: color-mix(in srgb, var(--kgw-global-panel, #334b62) 88%, black 4%);
-  color: var(--kgw-global-text, #ffffff);
-  font-size: 14px;
-  outline: none;
+#log :is(select, button, summary, .auto-scroll-label, input[type=checkbox]) {
+  cursor: pointer;
 }
 
-#log .severity-field select {
-  width: 102px;
-  padding: 3px 8px;
+#log :is(button, select, .log-search):hover {
+  border-color: var(--kgw-global-accent);
 }
+
+#log :focus-visible {
+  outline: 2px solid var(--kgw-global-accent);
+  outline-offset: 2px;
+}
+
+#log .log-search-wrap {
+  position: relative;
+  flex: 1 1 220px;
+}
+
+#log .log-search-wrap::before,
+#log .log-search-wrap::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  color: var(--kgw-global-muted);
+}
+
+#log .log-search-wrap::before {
+  inset-inline-start: 12px;
+  top: calc(50% - 8px);
+  width: 9px;
+  height: 9px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+#log .log-search-wrap::after {
+  inset-inline-start: 22px;
+  top: calc(50% + 4px);
+  width: 7px;
+  height: 2px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+#log .log-search-wrap:dir(rtl)::after { transform: rotate(-45deg); }
 
 #log .log-search {
   width: 100%;
   min-width: 0;
-  padding: 3px 10px;
+  background: var(--log-surface);
+  padding-inline-start: 37px;
 }
 
-#log .log-arrow-btn {
-  width: 38px;
-  padding: 0;
-  background: #4ba3f0;
-  color: #ffffff;
-  cursor: pointer;
-}
-
-#log .font-size-wrap {
-  display: grid;
-  grid-template-columns: 58px auto;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  white-space: nowrap;
-}
-
-#log .log-font-size {
-  width: 58px;
-  padding: 3px 8px;
-  direction: ltr;
-  unicode-bidi: plaintext;
-  text-align: left;
-  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
-}
-
-#log .log-btn {
-  width: 100%;
-  padding: 3px 10px;
-  background: #4ba3f0;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-#log .auto-scroll-label {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 7px;
-  min-width: 0;
-  white-space: nowrap;
-}
-
-#log .auto-scroll-label input {
+#log .log-search::placeholder { color: var(--kgw-global-muted); opacity: 1; }
+#log .log-font-size-select { min-width: 64px; }
+#log .severity-field select { min-width: 94px; }
+#log .auto-scroll-label { min-height: 36px; }
+#log #logAutoScroll {
   width: 18px;
   height: 18px;
-  min-height: 18px;
-  accent-color: #4aa3ef;
+  flex: none;
+  margin: 0;
+  accent-color: var(--kgw-global-accent);
+}
+
+#log .log-actions { margin-inline-start: auto; }
+#log .log-btn { font-weight: 600; min-width: 96px; }
+#log #logCopy {
+  color: #071a2b;
+  background: #85d7fa;
+  border-color: transparent;
+}
+
+#log #logCopy:hover { background: #b5e6ff; }
+#log #logClear {
+  background: color-mix(in srgb, var(--kgw-global-header) 88%, #7f1d1d);
+  color: #ffc1ba;
+  border-color: #995554;
+}
+
+#log #logClear:hover { border-color: #ffc1ba; }
+#log .log-viewport {
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  border-radius: 9px;
+  background: var(--log-surface);
+  border: 1px solid var(--log-edge);
 }
 
 #log .log-output {
-  width: 100%;
-  height: 100%;
+  grid-area: 1 / 1;
+  overflow: auto;
+  min-width: 0;
   min-height: 0;
   margin: 0;
-  padding: 8px 10px;
-  overflow: auto;
-  border: 1px solid rgba(150, 174, 196, 0.42);
-  background: color-mix(in srgb, var(--kgw-global-panel, #334b62) 88%, black 2%);
-  color: #63d8ff;
-  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
-  font-size: 9pt;
-  line-height: 1.22;
+  padding: 12px 14px;
+  border-radius: inherit;
+  direction: ltr;
+  text-align: left;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
   tab-size: 2;
+  scrollbar-gutter: stable;
+  color: #e1ebf6;
+  font: 14px/1.58 "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
 }
 
-#log .log-output:empty::before {
-  content: "";
+#log .log-prefix { color: #a2b8d0; }
+#log .log-level { font-weight: 700; color: #cebefc; }
+#log .log-info { color: #62d7f6; }
+#log .log-warn { color: #ffd177; }
+#log .log-error { color: #ff9797; }
+#log .log-debug { color: #80e4ba; }
+#log .log-output::selection, #log .log-output *::selection { color: #fff; background: #245b94; }
+#log .log-empty {
+  grid-area: 1 / 1;
+  place-self: center;
+  color: var(--kgw-global-muted);
+  pointer-events: none;
 }
 
-#log .log-output .warn {
-  color: #ffd166;
+#log #logOutput:not(:empty) + .log-empty { display: none; }
+
+#log .log-meta {
+  color: var(--kgw-global-muted);
+  font-size: 13px;
+  min-height: 26px;
+  flex-wrap: wrap;
+  justify-content: end;
+  font-variant-numeric: tabular-nums;
 }
 
-#log .log-output .error {
-  color: #ff6b6b;
+#log #logCount { color: var(--kgw-global-text); }
+#log .log-copy-status { color: var(--kgw-global-text); }
+@media (max-width: 900px) {
+  #log .log-python-shell { padding: 9px; gap: 8px; }
+  #log .log-toolbar { column-gap: 10px; }
+  #log .log-search-wrap { flex-basis: 42%; }
 }
 
-#log .log-output .debug {
-  color: #b7c7d8;
-}
-
-#log .log-output .trace {
-  color: #9ad8ff;
-}
-
-@media (max-width: 1200px) {
-  #log .log-toolbar {
-    grid-template-columns: 156px minmax(180px, 1fr) 34px 34px 150px 92px 92px 122px;
-    gap: 4px;
-  }
-
-  #log .log-field span,
-  #log .font-size-wrap span,
-  #log .auto-scroll-label span,
-  #log select,
-  #log input,
-  #log button {
-    font-size: 13px;
-  }
-}
-
-/* KGW LOG FONT SIZE DROPDOWN FIX START */
-
-/*
-  Modern Log toolbar font-size control:
-  - No spinner arrows.
-  - No numeric input.
-  - One compact dropdown: Font Size [9].
-  - Keeps logger and log behavior unchanged.
-*/
-
-#log .log-toolbar {
-  grid-template-columns: 196px minmax(240px, 1fr) 154px 102px 102px 134px !important;
-  align-items: center !important;
-  gap: 8px !important;
-  overflow: hidden !important;
-}
-
-#log #logFindPrevious,
-#log #logFindNext,
-#log .log-arrow-btn {
-  display: none !important;
-}
-
-#log .font-size-label,
-#log .font-size-wrap {
-  display: none !important;
-}
-
-#log .log-font-size-group {
-  height: 30px !important;
-  min-height: 30px !important;
-  display: grid !important;
-  grid-template-columns: auto 70px !important;
-  align-items: center !important;
-  gap: 8px !important;
-  min-width: 0 !important;
-  white-space: nowrap !important;
-}
-
-#log .log-font-size-group span {
-  font-size: 14px !important;
-  color: var(--kgw-global-text, #ffffff) !important;
-  white-space: nowrap !important;
-}
-
-#log .log-font-size-select {
-  width: 70px !important;
-  min-width: 70px !important;
-  height: 30px !important;
-  min-height: 30px !important;
-  border-radius: 0 !important;
-  border: 1px solid rgba(150, 174, 196, 0.42) !important;
-  background: color-mix(in srgb, var(--kgw-global-panel, #334b62) 88%, black 4%) !important;
-  color: var(--kgw-global-text, #ffffff) !important;
-  padding: 3px 8px !important;
-  font-size: 14px !important;
-  outline: none !important;
-  direction: ltr !important;
-  unicode-bidi: plaintext !important;
-}
-
-#log .log-font-size-select:focus {
-  border-color: #6bb7ff !important;
-  box-shadow: 0 0 0 1px rgba(107, 183, 255, 0.35) !important;
-}
-
-#log .log-search {
-  min-width: 0 !important;
-}
-
-#log .log-btn {
-  min-width: 0 !important;
-}
-
-#log .auto-scroll-label {
-  justify-content: flex-end !important;
-}
-
-/* The output should still consume the full remaining area. */
-#log .log-python-shell {
-  grid-template-rows: 38px minmax(0, 1fr) !important;
-}
-
-@media (max-width: 1200px) {
-  #log .log-toolbar {
-    grid-template-columns: 174px minmax(160px, 1fr) 142px 92px 92px 124px !important;
-    gap: 6px !important;
-  }
-
-  #log .log-font-size-group {
-    grid-template-columns: auto 62px !important;
-    gap: 6px !important;
-  }
-
-  #log .log-font-size-select {
-    width: 62px !important;
-    min-width: 62px !important;
-  }
-
-  #log .log-font-size-group span,
-  #log .log-font-size-select {
-    font-size: 13px !important;
-  }
-}
-
-/* KGW LOG FONT SIZE DROPDOWN FIX END */
-.log-copy-status {
-  margin-left: 10px;
-  padding: 4px 10px;
-  border-radius: 8px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  white-space: nowrap;
-}
-
-.log-copy-status[hidden] {
-  display: none !important;
+@media (max-width: 630px) {
+  #log .log-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #log .log-search-wrap, #log .log-actions { grid-column: 1 / -1; }
+  #log .log-search-wrap { grid-row: 1; }
+  #log .log-field, #log .log-font-size-group { flex-wrap: wrap; gap: 4px; }
+  #log .log-toolbar select { flex: 1; min-width: 0; max-width: 100%; }
+  #log .auto-scroll-label { grid-column: 1 / -1; }
+  #log .log-actions { margin: 0; }
+  #log .log-btn { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  #log .log-output { padding: 9px; }
+  #log .log-meta { justify-content: start; }
 }

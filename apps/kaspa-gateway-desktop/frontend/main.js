@@ -30,4 +30,24 @@ export function applyTheme(theme) {
 window.kgwOpenTab = openTab;
 window.kgwActivateTab = activateTab;
 window.kgwApplyTheme = applyTheme;
-import("./src/core/header-live-metrics.js");
+// Fixed module graph: no user-controlled import specifiers. The core must
+// finish installing before optional legacy adapters can register controls.
+// Keep the miner log module independently reachable even if the bridge fails.
+const modules = [
+  ["header-live-metrics", () => import("./src/core/header-live-metrics.js")],
+  ["bridge-controller", () => import("./src/tabs/kaspa-bridge/bridge-controller.js")],
+  ["startup-simple", () => import("./src/tabs/settings/startup-simple-rc21.js")],
+  ["memory-pressure", () => import("./src/tabs/settings/memory-pressure-v37.js")],
+  ["local-node-log", () => import("./src/tabs/kaspa-node/local-raw-node-log-v43.js")],
+  ["local-miner-log", () => import("./src/tabs/kaspa-bridge/local-miner-raw-v47.js")],
+];
+export const bootstrapReady = Promise.allSettled(
+  modules.map(async ([name, load]) => {
+    try {
+      await load();
+    } catch (error) {
+      console.error("[KGW bootstrap] " + name + " failed", error);
+      throw error;
+    }
+  })
+);

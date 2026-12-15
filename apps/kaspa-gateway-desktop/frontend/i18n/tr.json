@@ -1,6 +1,148 @@
 {
-  "explorerCompact": {"from": "Başlangıç:","to": "Bitiş:","export": "Dışa aktar:","reset": "Sıfırla","fontSize": "Yazı boyutu:","address": "Kaspa adresi","transactions": "İşlem ara","direction": "Yön","type": "Tür","csv": "CSV","html": "HTML","pdf": "PDF"},
-
+  "bridgeControl": {
+    "testnet14": "Test ağı 14",
+    "tn14Prompt": "Deneysel test ağı 14 etkinleştirilsin mi?",
+    "tn14Policy": "PQ test ağı. Düğüm ayarlarına güvenilir bir TN14 eş düğümü ekleyin. Madencilik kullanılamıyor.",
+    "tn14Miner": "TN14 testleri geçilene kadar madencilik kapalıdır.",
+    "tn14Log": "TN14 üzerinde madencilik oturumu yok.",
+    "tn14Monitor": "RPC günlüğünü köprü izleyicisinde görebilirsiniz."
+  },
+  "bridgeNative": {
+    "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.": "PQ test ağı. Düğüm ayarlarına güvenilir bir TN14 eş düğümü ekleyin. Madencilik kullanılamıyor."},
+  "rc21SimpleStartup": {
+    "gui": "Windows oturum açılışında uygulamayı başlat",
+    "node": "Bilgisayarla düğümü başlat",
+    "bridge": "Bilgisayarla köprüyü başlat",
+    "pending": "Yalnızca tercihler. Otomatik başlatma henüz kullanılamıyor.",
+    "saved": "Seçim kaydedildi. Otomatik başlatma henüz kullanılamıyor.",
+    "saving": "Kaydediliyor…",
+    "conflict": "Çakışma: tümleşik köprü aynı ağı başka bir otomatik düğümle paylaşamaz.",
+    "modeChanged": "Köprü modu değişti. Başlatma seçimini kaldırıp yeniden seçin.",
+    "unavailable": "Bu yapılandırma için otomatik başlatma kullanılamıyor.",
+    "error": "Başlangıç tercihleri kaydedilemedi. Programı yeniden açın.",
+    "loading": "Başlangıç tercihleri yükleniyor…",
+    "testnet13": "Test ağı 13",
+    "bridges": "Köprüler",
+    "mainnet": "Ana ağ",
+    "testnet10": "Test ağı 10"
+  },
+  "rc21Startup": {
+    "tab": "Başlangıç",
+    "heading": "Otomatik başlatma",
+    "draftHelp": "Yalnızca test taslağı. Kaydetmek bileşenleri başlatmaz.",
+    "host": "Ana bilgisayar",
+    "loginTitle": "Windows oturumunda arayüz (yalıtılmış test)",
+    "loginHelp": "Açık onayla yalnızca arayüz. Düğümler, köprüler ve madenciler başlatılmaz.",
+    "loginEnable": "Windows ile arayüzü başlat",
+    "loginDisable": "Windows ile arayüz başlatmayı kapat",
+    "loginRefresh": "Oturum durumunu yenile",
+    "loginChecking": "Windows kaydı denetleniyor…",
+    "draftGui": "Oturumda başlat (taslak)",
+    "nodes": "Düğümler",
+    "mainnet": "Ana ağ",
+    "testnet10": "Test ağı 10",
+    "mainRetry": "Ana ağı kurtar",
+    "testRetry": "Test ağı 10'u kurtar",
+    "bridgePrefs": "Köprü tercihleri",
+    "bridgeHelp": "Taslak kimlikleri; gerçek köprü kimliği henüz doğrulanmadı.",
+    "addBridge": "Köprü tercihi ekle",
+    "reload": "Yeniden yükle",
+    "saveDraft": "Taslağı kaydet",
+    "disableDraft": "Taslağı devre dışı bırak",
+    "qaTitle": "Yalıtılmış test hizmetleri",
+    "qaHelp": "Yalnızca elle test denetimi. Üretim etkinleştirmesi beklemede.",
+    "qaRefresh": "Test hizmetlerini yenile",
+    "osTitle": "Windows ve çalışma durumu (salt okunur)",
+    "osRefresh": "Gerçek durumu yenile",
+    "notObserved": "Henüz gözlenmedi",
+    "notLoaded": "Yüklenmedi",
+    "bridgeId": "Tanımlayıcı",
+    "network": "Ağ",
+    "mode": "Mod",
+    "external": "Harici",
+    "inprocess": "İşlem içinde",
+    "enable": "Etkinleştir",
+    "retry": "Hatadan sonra yeniden dene",
+    "remove": "Kaldır",
+    "checking": "Denetleniyor…",
+    "draftVerified": "Taslak doğrulandı; otomatik etkinleştirme kullanılamaz.",
+    "draftError": "Taslak işlemi başarısız. Teknik ayrıntılara bakın.",
+    "windowsLogin": "Windows arayüz oturumu",
+    "active": "Etkin",
+    "yes": "Evet",
+    "no": "Hayır",
+    "unknown": "Bilinmiyor",
+    "enabled": "Etkin",
+    "disabled": "Devre dışı",
+    "conflict": "Çakışma",
+    "unavailable": "Kullanılamaz",
+    "missing": "Kurulu değil",
+    "stopped": "Durduruldu",
+    "running": "Çalışıyor",
+    "startPending": "Başlatılıyor",
+    "stopPending": "Durduruluyor",
+    "paused": "Duraklatıldı",
+    "pausePending": "Duraklatılıyor",
+    "continuePending": "Sürdürülüyor",
+    "loginActive": "Yalnızca arayüz için kayıtlı ve etkin.",
+    "loginDisabled": "Oturumda arayüz başlatma devre dışı.",
+    "loginConflict": "Farklı kayıt; değiştirilmedi.",
+    "loginMismatch": "Kayıt ve onay eşleşmiyor; başlatma beklemede.",
+    "loginUnavailable": "Yalıtılmış test kurulumu gerekli.",
+    "loginError": "Durum bilinmiyor. Değiştirmeden önce yenileyin.",
+    "mainNode": "Ana ağ düğümü",
+    "testNode": "Test ağı 10 düğümü",
+    "mainBridge": "Ana ağ harici köprüsü",
+    "testBridge": "Test ağı 10 harici köprüsü",
+    "bindingOk": "Bağlama doğrulandı",
+    "bindingHeld": "Bağlama kullanılamaz",
+    "parentPid": "Hizmet PID",
+    "workerPid": "Çalışan işlem PID",
+    "startQa": "Testi başlat",
+    "stopQa": "Güvenli durdur",
+    "checkingServices": "Windows hizmet durumu denetleniyor…",
+    "startRequested": "Başlatma istendi",
+    "stopRequested": "Durdurma istendi",
+    "requestSubmitted": "İstek gönderildi; gerçek durumu yukarıda görün.",
+    "servicesRefreshed": "Hizmet durumu yenilendi. Üretim etkinleştirmesi beklemede.",
+    "servicesError": "Durum bilinmiyor veya işlem reddedildi. Teknik ayrıntılara bakın.",
+    "serviceMissing": "Yalıtılmış test hizmeti kurulu değil; işlem kullanılamaz.",
+    "startAvailable": "Doğrulanmış elle test başlatma kullanılabilir.",
+    "stopAvailable": "Test hizmeti sahibi doğrulandı; güvenli durdurma kullanılabilir.",
+    "transition": "Hizmet geçişte veya doğrulanmamış; denetim beklemede.",
+    "dependent": "Önce doğrulanmış bağımlı köprüyü durdurun.",
+    "dependentNode": "Bağımlı test düğümü çalışmıyor.",
+    "unsynced": "Düğüm eşitlemesi tamamlanmadı; köprü beklemede.",
+    "ownerUnverified": "Hizmet sahibi veya dinleyici doğrulanamadı.",
+    "bindingInvalid": "Kurulu hizmetin onayı veya bağlaması doğrulanamadı.",
+    "accessDenied": "Windows hizmet izinleri yetersiz.",
+    "portUnavailable": "Gerekli yerel bağlantı noktası kullanılamaz.",
+    "technical": "Teknik ayrıntılar (özgün)",
+    "checkingOs": "Windows ve sahip olunan çalışma ortamı denetleniyor…",
+    "osError": "Gözlem başarısız; durum bilinmiyor.",
+    "osScope": "Salt okunur: üretim hizmetleri ve bu arayüzün çalışanları. Harici düğümler durmuş varsayılmaz.",
+    "nodeRole": "Düğüm",
+    "bridgeRole": "Köprü",
+    "notOwned": "Bu arayüze ait çalışan bir işlem doğrulanmadı.",
+    "observedRunning": "Sahip olunan çalışan işlem çalışıyor olarak bildirildi.",
+    "osConflict": "Mevcut kayıt başka çalıştırılabilir dosyaya ait; değiştirilmedi.",
+    "exitCode": "Windows çıkış kodu",
+    "osLogin": "Windows oturumu"
+  },
+  "explorerCompact": {
+    "from": "Başlangıç:",
+    "to": "Bitiş:",
+    "export": "Dışa aktar:",
+    "reset": "Sıfırla",
+    "fontSize": "Yazı boyutu:",
+    "address": "Kaspa adresi",
+    "transactions": "İşlem ara",
+    "direction": "Yön",
+    "type": "Tür",
+    "csv": "CSV",
+    "html": "HTML",
+    "pdf": "PDF"
+  },
   "kgwExplorerKcvNav": {
     "sections": "Gezgin bölümleri",
     "blocksTransactions": "Bloklar ve işlemler",
@@ -10,6 +152,7 @@
     "title": "Covenant doğrulaması",
     "tagline": "Bir işlemin bulunması covenant kanıtı değildir. İddiaları ayrıca doğrulayın.",
     "search": "Kaspa verilerinde ara",
+    "inputPlaceholder": "Kaspa adresi / işlem veya covenant kimliği",
     "searchNote": "Yapılandırılmış KGW API yalnızca isteğe bağlı kullanılır. Sonuçlar kanıt değildir.",
     "type": "Arama türü",
     "address": "Kaspa adresi",
@@ -46,8 +189,10 @@
     "authorizedOutputs": "Yetkilendirilen çıktılar (JSON dizisi)",
     "verifyClaim": "İddiayı doğrula"
   },
-  "kgwSettingsNav": {"filesLogs": "Dosyalar ve günlükler"},
-"actions": {
+  "kgwSettingsNav": {
+    "filesLogs": "Dosyalar ve günlükler"
+  },
+  "actions": {
     "add": "Ekle",
     "backup": "Yedekle",
     "browse": "Gözat...",
@@ -158,13 +303,6 @@
       }
     }
   },
-  "analysis.counterparties": "Counterparties",
-  "analysis.counterparty": "Counterparty",
-  "analysis.incoming": "Incoming",
-  "analysis.net": "Net",
-  "analysis.noCounterpartyRowsAvailable": "No counterparty rows available.",
-  "analysis.outgoing": "Outgoing",
-  "analysis.transactions": "Transactions",
   "app": {
     "title": "Kaspa Gateway"
   },
@@ -1777,7 +1915,12 @@
     "working": {
       "directory": "Çalışma Dizini"
     },
-    "general": "Genel"
+    "general": "Genel",
+    "feedback": {
+      "restored": "Geri yüklendi",
+      "saved": "Kaydedildi",
+      "setAsDefaults": "Varsayılan olarak ayarla"
+    }
   },
   "settings.language": "Dil",
   "settings.logDiagnostics": "Log & Diagnostics",
@@ -1831,7 +1974,6 @@
     "kaspaBridge": "Kaspa Köprüsü",
     "topAddresses": "En İyi Adresler"
   },
-  "tabs.analysis": "Analiz",
   "tabs.explorer": "Gezgin",
   "tabs.log": "Günlük",
   "tabs.settings": "Ayarlar",
@@ -2128,7 +2270,7 @@
             "tabs": "API and performance tabs"
           }
         },
-        "key": "api_key"
+        "key": "API Anahtarı"
       },
       "english": {
         "en": "English (en)"
@@ -2226,7 +2368,7 @@
           "endpoints": "⊟ Kaspa API Endpoints"
         },
         "address": {
-          "sort": "Kaspa Address ↕"
+          "sort": "Kaspa adresi ↕"
         }
       },
       "local": {
@@ -2295,7 +2437,7 @@
         "list": "Refresh List"
       },
       "name": {
-        "sort": "Name ↕"
+        "sort": "Ad ↕"
       },
       "add": {
         "edit": {
@@ -2306,15 +2448,15 @@
         "address": "Delete Address"
       },
       "last": {
-        "updated": "Last Updated: —"
+        "updated": "Son güncelleme: —"
       },
       "known": {
         "name": {
-          "sort": "Known Name ↕"
+          "sort": "Bilinen ad ↕"
         }
       },
       "balance": {
-        "sort": "Balance ↕"
+        "sort": "Bakiye ↕"
       },
       "loading": {
         "database": {
@@ -2331,6 +2473,11 @@
       },
       "managed": {
         "addresses": "Managed addresses"
+      },
+      "database": {
+        "scope": {
+          "help": "Yedekleme ve geri yükleme, Transactions.sqlite dahil dört veritabanının tümünü kapsar. Silme işlemi yalnızca seçilen DuckDB veritabanını yeniden başlatır; SQLite işlem defteri silinmeye karşı korunur."
+        }
       }
     },
     "top": {
@@ -2363,11 +2510,6 @@
       }
     }
   },
-  "ui.analysis.net": "Net",
-  "ui.analysis.reset.filter": "Filtreyi sıfırla",
-  "ui.analysis.save.as.csv": "CSV olarak kaydet",
-  "ui.analysis.save.as.html": "HTML olarak kaydet",
-  "ui.analysis.save.as.pdf": "PDF olarak kaydet",
   "ui.explorer.amount.kas.sort": "Tutar (KAS) ↕",
   "ui.explorer.balance": "Bakiye:",
   "ui.explorer.date.time.sort": "Tarih/Saat ↕",
@@ -2433,12 +2575,6 @@
   "common.search": "Ara",
   "common.autoScroll": "Otomatik kaydırma",
   "common.all": "TÜMÜ",
-  "ui.analysis.address": "Adres",
-  "ui.analysis.counterparty": "Karşı taraf",
-  "ui.analysis.loadAddressPrompt": "Analizi görmek için bir adres yükleyin.",
-  "ui.analysis.last30Days": "Son 30 gün",
-  "ui.analysis.last90Days": "Son 90 gün",
-  "ui.analysis.lastYear": "Geçen yıl",
   "ui.explorer.noSavedAddresses": "Kaydedilmiş adres yok",
   "bridge.inprocessNodeSettings.title": "In-Process Node Settings",
   "bridge.inprocessNodeSettings.description": "These node arguments are used only when Bridge Node Mode is In-Process. They are appended after the -- separator.",
@@ -2485,5 +2621,29 @@
   "bridge.autofixPorts.failedButton": "Auto Fix Failed",
   "bridge.autofixPorts.disabledButton": "Auto Fix Ports",
   "bridge.autofixPorts.title": "Bağlantı Noktalarını Otomatik Düzelt",
-  "bridge.autofixPorts.changedPrefix": "Değiştirilen bağlantı noktaları"
+  "bridge.autofixPorts.changedPrefix": "Değiştirilen bağlantı noktaları",
+  "qa11": {
+    "databaseNav": {
+      "files": "Veritabanı dosyaları",
+      "actions": "İşlemler"
+    }
+  },
+  "calendar.close": "Kapat",
+  "explorer.export.modal.cancelButton": "İptal",
+  "explorer.export.modal.closeButton": "Kapat",
+  "explorer.export.modal.openButton": "Dosyayı aç",
+  "explorer.export.modal.pathLabel": "Dosya yolu",
+  "explorer.export.modal.pdfPending": "PDF dışa aktarımı 2. aşamayı bekliyor.",
+  "explorer.export.modal.saveButton": "Kaydet",
+  "explorer.export.modal.saveMessage": "Dosyanın kaydedileceği konumu seçin.",
+  "explorer.export.modal.saveTitle": "Dışa aktarımı kaydet",
+  "explorer.export.modal.savedMessage": "Kaydedildi. Dosyayı açmak ister misiniz?",
+  "explorer.export.modal.savedTitle": "Kaydedildi",
+  "qa11.databaseRestore.confirm": "En son veritabanı yedeği geri yüklensin mi? Mevcut veriler güvenlik yedeğinde saklanacaktır.",
+  "qa11.databaseClear.confirm": "Uygulama önbelleği satırları temizlensin mi? Kayıtlı adresler ve işlem geçmişi silinmez.",
+  "qa11.databaseClear.cancelled": "Önbellek temizleme iptal edildi. Veriler değişmedi.",
+  "qa11.databaseClear.running": "Uygulama önbelleği temizleniyor…",
+  "qa11.databaseClear.completed": "Temizlenen önbellek satırları: {count}.",
+  "qa11.databaseClear.unverified": "Temizleme sonucu doğrulanamadı. Veritabanı listesini yenileyin.",
+  "qa11.databaseClear.failed": "Önbellek temizlenemedi"
 }

@@ -505,7 +505,10 @@ fn apply_python_load_address_style(section: &JsValue) {
 }
 
 fn format_balance_kas(value: f64) -> String {
+    // English/ASCII digits are the financial display policy, independent of
+    // the Windows regional locale or the selected UI translation.
     let locales = Array::new();
+    locales.push(&JsValue::from_str("en-US"));
     let options = Object::new();
     set(
         options.as_ref(),

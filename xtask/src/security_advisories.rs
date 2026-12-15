@@ -5,10 +5,31 @@ use time::{Date, Month, OffsetDateTime};
 
 const REVIEW_MARKER: &str = "Last automated review: **";
 
+// These are independently verified release blockers, not RustSec ignore
+// exceptions. A clean scanner report or a renamed dependency cannot clear
+// them. Removal requires a reviewed source change with consensus evidence.
+const ACTIVE_RELEASE_HOLDS: &[&str] = &[
+    "GHSA-g6qg-9j8p-7j87: legacy RISC Zero STARK verifier remains unsound; upstream PR #1176 preserves the legacy circuit for consensus compatibility. Require a qualified upstream/network-compatible resolution and verification before release.",
+];
+
+pub(crate) fn check_release_holds() -> Result<(), String> {
+    verify_release_holds(ACTIVE_RELEASE_HOLDS)
+}
+
+fn verify_release_holds(holds: &[&str]) -> Result<(), String> {
+    if holds.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("SECURITY_RELEASE_HOLD: {}", holds.join("; ")))
+    }
+}
+
 pub fn check(root: &Path, max_age_days: i64) -> Result<String, String> {
     if max_age_days < 1 {
         return Err("security-advisory-check: --max-age-days must be positive".to_owned());
     }
+
+    check_release_holds()?;
 
     let audit_path = root.join(".cargo/audit.toml");
     let deny_path = root.join("deny.toml");
@@ -143,6 +164,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_consensus_security_hold_is_not_a_scanner_exception() {
+        let error = check_release_holds().expect_err("known unresolved critical advisory");
+        assert!(error.contains("SECURITY_RELEASE_HOLD"));
+        assert!(error.contains("GHSA-g6qg-9j8p-7j87"));
+        assert!(error.contains("#1176"));
+        assert!(verify_release_holds(&[]).is_ok());
+        assert!(verify_release_holds(&["another independently verified blocker"]).is_err());
+    }
 
     #[test]
     fn extracts_unique_rustsec_ids() {

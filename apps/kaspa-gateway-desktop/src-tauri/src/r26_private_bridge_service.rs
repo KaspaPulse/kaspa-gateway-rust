@@ -37,7 +37,7 @@ fn owner_grant_active() -> bool {
         && grant["rpc"].as_str() == Some(MAINNET_RPC)
         && grant["stratum"].as_str() == Some(TAILNET_STRATUM)
         && grant["metrics"].as_str() == Some(METRICS_LOOPBACK)
-        && grant["tailnet_proxy"].as_str() == Some("100.75.231.72:19766")
+        && grant["tailnet_proxy"].as_str() == Some("100.64.0.33:19766")
         && grant["allowed_tailnet_source"].as_str() == Some("100.120.89.14")
         && grant["approved_one_asic"].as_str() == Some("192.168.8.4")
         && grant["expires_unix_s"].as_u64().is_some_and(|deadline| {

@@ -115,7 +115,14 @@ fn iso_from_date(date: &Date) -> String {
     )
 }
 fn today_iso() -> String {
-    iso_from_date(&Date::new_0())
+    // Explorer dates represent UTC days, even on hosts in Asia/Riyadh.
+    let now = Date::new_0();
+    format!(
+        "{:04}-{}-{}",
+        now.get_utc_full_year(),
+        pad2(now.get_utc_month() + 1),
+        pad2(now.get_utc_date())
+    )
 }
 fn valid_iso_shape(text: &str) -> bool {
     let b = text.as_bytes();
@@ -288,6 +295,9 @@ fn explorer_invoke() -> Option<Function> {
 }
 
 fn trace_ui(action: &str, phase: &str, details: &[(&str, JsValue)]) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let Some(invoke) = explorer_invoke() else {
         return;
     };
@@ -902,6 +912,22 @@ fn bind_date_control(
     }
     true
 }
+/// Explicit Reset Filter owner. The Explorer queries UTC days; update both
+/// visible and native fields synchronously, without synthetic change events
+/// that would clear the table or race the generation-guarded filter reload.
+#[wasm_bindgen(js_name = explorerResetDateRange)]
+pub fn explorer_reset_date_range(section: JsValue) -> bool {
+    let Some((from, to, from_native, to_native)) =
+        explorer_range(&section, "explorerFromDate")
+    else {
+        return false;
+    };
+    let today = today_iso();
+    set_date_plain(&from, &from_native, LAUNCH_DATE);
+    set_date_plain(&to, &to_native, &today);
+    true
+}
+
 #[wasm_bindgen(js_name = explorerDefaultDates)]
 pub fn explorer_default_dates(section: JsValue) -> bool {
     if !truthy(&section) {

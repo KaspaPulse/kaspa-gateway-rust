@@ -7,15 +7,123 @@ const LIVE_METRICS_REFRESH_MS: f64 = 15_000.0;
 const HEADER_CLOCK_TICK_MS: f64 = 1_000.0;
 const R81C_OWNER: &str = "KGW_HEADER_PRICE_SELECTED_CURRENCY_OWNER_R81C";
 const R85B_OWNER: &str = "KGW_HEADER_SELECTED_CURRENCY_CANONICAL_WRITER_R85B";
-const R83B_OWNER: &str = "KGW_HEADER_PRICE_INIT_BINDING_OWNER_R83B";
 const RESOLVE_INVOKE: &str = "__kgwHeaderRustResolveInvoke";
 
+struct UiInterval {
+    handle: JsValue,
+    // Own the closure for exactly as long as the browser owns the interval.
+    _callback: Closure<dyn FnMut()>,
+}
+
 thread_local! {
-    static LIVE_STARTED: RefCell<bool> = const { RefCell::new(false) };
-    static CLOCK_TIMER: RefCell<JsValue> = const { RefCell::new(JsValue::UNDEFINED) };
-    static METRICS_TIMER: RefCell<JsValue> = const { RefCell::new(JsValue::UNDEFINED) };
-    static HEADER_CLOCK_TIMER: RefCell<JsValue> = const { RefCell::new(JsValue::UNDEFINED) };
-    static TOOLTIP_TIMER: RefCell<JsValue> = const { RefCell::new(JsValue::UNDEFINED) };
+    static LIVE_STARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BOOT_PENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CLOCK_TIMER: RefCell<Option<UiInterval>> = const { RefCell::new(None) };
+    static METRICS_TIMER: RefCell<Option<UiInterval>> = const { RefCell::new(None) };
+}
+
+const MAX_METRIC_AGE_MS: f64 = 600_000.0;
+const FX_FRESH_AGE_MS: f64 = 60_000.0;
+
+#[derive(Clone)]
+struct MetricSample {
+    value: String,
+    source: String,
+    epoch_ms: f64,
+}
+
+#[derive(Clone)]
+struct FxSample {
+    prices: JsValue,
+    source: String,
+    epoch_ms: f64,
+}
+
+thread_local! {
+    static LAST_GOOD: RefCell<std::collections::BTreeMap<String, MetricSample>> =
+        RefCell::new(std::collections::BTreeMap::new());
+    static FX_SAMPLE: RefCell<Option<FxSample>> = const { RefCell::new(None) };
+    static METRIC_IN_FLIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FX_IN_FLIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PUBLISHED_USD: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+}
+
+struct FlightGuard(&'static std::thread::LocalKey<std::cell::Cell<bool>>);
+
+impl FlightGuard {
+    fn acquire(key: &'static std::thread::LocalKey<std::cell::Cell<bool>>) -> Option<Self> {
+        if key.with(|flag| flag.replace(true)) {
+            None
+        } else {
+            Some(Self(key))
+        }
+    }
+}
+
+impl Drop for FlightGuard {
+    fn drop(&mut self) {
+        self.0.with(|flag| flag.set(false));
+    }
+}
+
+fn recent_epoch(epoch: f64, now: f64, max_age: f64) -> bool {
+    epoch.is_finite() && now.is_finite() && epoch > 0.0 && epoch <= now && now - epoch <= max_age
+}
+
+fn usable_metric(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && !matches!(
+            value.to_ascii_lowercase().as_str(),
+            "error" | "loading" | "n/a" | "-" | "unknown"
+        )
+}
+
+fn current_fx() -> Option<FxSample> {
+    FX_SAMPLE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|sample| recent_epoch(sample.epoch_ms, Date::now(), MAX_METRIC_AGE_MS))
+            .cloned()
+    })
+}
+
+fn strict_usd_price(text: &str) -> Option<f64> {
+    let value = text
+        .trim()
+        .strip_suffix(" USD")?
+        .trim()
+        .parse::<f64>()
+        .ok()?;
+    (value.is_finite() && value > 0.0).then_some(value)
+}
+
+fn choose_usd_at(now: f64, native: Option<(f64, f64)>, fx: Option<(f64, f64)>) -> Option<f64> {
+    let valid = |(value, epoch): &(f64, f64)| {
+        value.is_finite() && *value > 0.0 && recent_epoch(*epoch, now, MAX_METRIC_AGE_MS)
+    };
+    // The typed FX result wins ties; the native metric is a formatted string.
+    match (native.filter(valid), fx.filter(valid)) {
+        (Some(n), Some(f)) => Some(if n.1 > f.1 { n.0 } else { f.0 }),
+        (Some(n), None) => Some(n.0),
+        (None, Some(f)) => Some(f.0),
+        (None, None) => None,
+    }
+}
+
+pub(crate) fn current_usd_price() -> Option<f64> {
+    let native = LAST_GOOD.with(|cache| {
+        let cache = cache.borrow();
+        let sample = cache.get("price")?;
+        Some((strict_usd_price(&sample.value)?, sample.epoch_ms))
+    });
+    let fx = current_fx()
+        .and_then(|sample| Some((numeric_price(&sample.prices, "USD")?, sample.epoch_ms)));
+    choose_usd_at(Date::now(), native, fx)
+}
+
+fn metric_epoch(metric: &JsValue, field: &str) -> f64 {
+    property(metric, field).as_f64().unwrap_or(0.0)
 }
 
 fn js_error(message: impl Into<String>) -> JsValue {
@@ -80,9 +188,6 @@ fn truthy_text(value: &JsValue) -> String {
     } else {
         String::new()
     }
-}
-fn numeric(value: &JsValue) -> f64 {
-    crate::js_number(value)
 }
 fn dataset(target: &JsValue) -> JsValue {
     property(target, "dataset")
@@ -208,6 +313,7 @@ fn metric_ids(kind: &str) -> (String, String) {
 }
 fn format_currency(currency: &str, value: f64) -> String {
     let locales = Array::new();
+    locales.push(&JsValue::from_str("en-US"));
     let options = Object::new();
     let _ = set_property(options.as_ref(), "style", &JsValue::from_str("currency"));
     let _ = set_property(options.as_ref(), "currency", &JsValue::from_str(currency));
@@ -253,16 +359,13 @@ fn numeric_price(prices: &JsValue, currency: &str) -> Option<f64> {
     if !is_present(&raw) {
         raw = property(prices, &upper);
     }
-    let value = numeric(&raw);
+    let value = raw.as_f64()?;
     (value.is_finite() && value > 0.0).then_some(value)
 }
 fn price_snapshot() -> JsValue {
-    let snapshot = property(&global(), "kgwHeaderLastKaspaPricesR81C");
-    if snapshot.is_object() {
-        snapshot
-    } else {
-        Object::new().into()
-    }
+    current_fx()
+        .map(|sample| sample.prices)
+        .unwrap_or_else(|| Object::new().into())
 }
 fn find_price_element() -> JsValue {
     for selector in [
@@ -278,83 +381,101 @@ fn find_price_element() -> JsValue {
     }
     JsValue::UNDEFINED
 }
-fn render_selected_currency_price(prices: &JsValue, reason: &str) -> bool {
+fn render_selected_currency_price(reason: &str, failed: bool) -> bool {
     let currency = selected_currency();
-    let value = numeric_price(prices, &currency);
-    let element = find_price_element();
+    let sample = current_fx();
     trace(
         R81C_OWNER,
         "r81c-price-selected-currency",
         &[
             ("currency", JsValue::from_str(&currency)),
-            ("hasElement", JsValue::from_bool(is_present(&element))),
-            ("hasValue", JsValue::from_bool(value.is_some())),
+            (
+                "hasValue",
+                JsValue::from_bool(
+                    sample
+                        .as_ref()
+                        .is_some_and(|s| numeric_price(&s.prices, &currency).is_some()),
+                ),
+            ),
             ("reason", JsValue::from_str(reason)),
         ],
     );
-    let Some(value) = value else {
+    let usd_prior = if currency == "USD" {
+        LAST_GOOD.with(|cache| {
+            cache
+                .borrow()
+                .get("price")
+                .filter(|s| recent_epoch(s.epoch_ms, Date::now(), MAX_METRIC_AGE_MS))
+                .cloned()
+        })
+    } else {
+        None
+    };
+    if let Some(prior) = usd_prior.filter(|prior| {
+        sample
+            .as_ref()
+            .is_none_or(|fx| prior.epoch_ms > fx.epoch_ms)
+    }) {
+        let formatted = format_currency("USD", strict_usd_price(&prior.value).unwrap_or(0.0));
+        write_metric(
+            "price",
+            &formatted,
+            "stale",
+            &prior.source,
+            prior.epoch_ms,
+            "Last confirmed USD sample",
+        );
+        return true;
+    }
+    let Some(sample) = sample else {
+        write_metric(
+            "price",
+            "-",
+            "error",
+            "Unknown",
+            0.0,
+            "No verified selected-currency quote",
+        );
         return false;
     };
-    if !is_present(&element) {
+    let Some(value) = numeric_price(&sample.prices, &currency) else {
+        write_metric(
+            "price",
+            "-",
+            "error",
+            &sample.source,
+            0.0,
+            "Selected-currency quote unavailable",
+        );
         return false;
-    }
+    };
     let formatted = format_currency(&currency, value);
-    let _ = set_text(&element, &formatted);
-    let _ = set_attr(&element, "data-kgw-selected-currency", &currency);
-    let _ = set_attr(&element, "data-kgw-price-source", "kgw_get_kaspa_prices");
+    let status = if failed || !recent_epoch(sample.epoch_ms, Date::now(), FX_FRESH_AGE_MS) {
+        "stale"
+    } else {
+        "ok"
+    };
+    write_metric(
+        "price",
+        &formatted,
+        status,
+        &sample.source,
+        sample.epoch_ms,
+        if failed { "Price refresh failed" } else { "" },
+    );
     true
 }
-fn preserve_existing_non_usd(current: &str) -> bool {
-    let existing = current.trim();
-    !existing.is_empty()
-        && !existing.starts_with('$')
-        && !existing.to_uppercase().starts_with("USD")
-}
-fn selected_currency_metric_value(metric_value: &str, current_text: &str) -> String {
+
+fn selected_currency_metric_value(metric_value: &str, _current_text: &str) -> String {
     let currency = selected_currency();
-    let prices = price_snapshot();
     let selected = if currency == "USD" {
-        let value = first_positive_decimal(metric_value);
-        (value > 0.0).then_some(value)
+        strict_usd_price(metric_value)
     } else {
-        numeric_price(&prices, &currency)
+        numeric_price(&price_snapshot(), &currency)
     };
-    trace(
-        R85B_OWNER,
-        "r85b-selected-currency-price-writer",
-        &[
-            ("currency", JsValue::from_str(&currency)),
-            (
-                "hasCachedSelectedValue",
-                JsValue::from_bool(selected.is_some()),
-            ),
-            (
-                "hasR81CRefresh",
-                JsValue::from_bool(
-                    property(&global(), "kgwHeaderRefreshSelectedCurrencyPriceR81C")
-                        .dyn_ref::<Function>()
-                        .is_some(),
-                ),
-            ),
-        ],
-    );
-    if let Some(value) = selected {
-        return format_currency(&currency, value);
-    }
-    if currency != "USD" {
-        if let Ok(refresh) =
-            property(&global(), "kgwHeaderRefreshSelectedCurrencyPriceR81C").dyn_into::<Function>()
-        {
-            let _ = refresh.call1(
-                &global(),
-                &JsValue::from_str("r85b-missing-selected-currency-cache"),
-            );
-        }
-        if preserve_existing_non_usd(current_text) {
-            return current_text.trim().to_owned();
-        }
-    }
-    metric_value.to_owned()
+    selected
+        .map(|value| format_currency(&currency, value))
+        .unwrap_or_else(|| "-".to_owned())
 }
 
 fn own_metric_value_element(kind: &str, element: &JsValue) {
@@ -365,27 +486,23 @@ fn own_metric_value_element(kind: &str, element: &JsValue) {
     let _ = set_attr(element, "data-kgw-no-i18n", "true");
     let _ = set_dataset(element, "kgwLiveMetricValue", kind);
 }
-fn publish_kaspa_usd_price(value: &str) {
-    let price = first_positive_decimal(value);
-    if price <= 0.0 {
+fn publish_current_usd_price() {
+    let price = current_usd_price();
+    if PUBLISHED_USD.with(|last| last.replace(price)) == price {
         return;
     }
-    let price_value = JsValue::from_f64(price);
     let win = window();
-    for key in [
-        "__kgwKaspaUsdPrice",
-        "__kgwHeaderPriceUsd",
-        "__kgwLastKasPriceUsd",
-        "__kaspaPriceUsd",
-        "kaspaPriceUsd",
-    ] {
-        let _ = set_property(&win, key, &price_value);
-    }
-    let document_element = property(&document(), "documentElement");
-    let _ = set_dataset(&document_element, "kgwKaspaUsdPrice", &price.to_string());
-
     let detail = Object::new();
-    let _ = set_property(detail.as_ref(), "priceUsd", &price_value);
+    let _ = set_property(
+        detail.as_ref(),
+        "priceUsd",
+        &JsValue::from_f64(price.unwrap_or(0.0)),
+    );
+    let _ = set_property(
+        detail.as_ref(),
+        "available",
+        &JsValue::from_bool(price.is_some()),
+    );
     let options = Object::new();
     let _ = set_property(options.as_ref(), "detail", detail.as_ref());
     if let Ok(constructor) = property(&global(), "CustomEvent").dyn_into::<Function>() {
@@ -397,64 +514,155 @@ fn publish_kaspa_usd_price(value: &str) {
         }
     }
 }
-fn set_metric(kind: &str, metric: &JsValue) {
+fn write_metric(kind: &str, value: &str, status: &str, source: &str, epoch_ms: f64, error: &str) {
     let (value_id, box_id) = metric_ids(kind);
     let value_element = get_by_id(&value_id);
     if !is_present(&value_element) {
         return;
     }
     own_metric_value_element(kind, &value_element);
-    let status_raw = truthy_text(&property(metric, "status"));
-    let status = if status_raw.is_empty() {
-        "error".to_owned()
+    let updated_at = if epoch_ms > 0.0 {
+        format_local_datetime(epoch_ms)
     } else {
-        status_raw
+        "Unknown".to_owned()
     };
-    let raw = truthy_text(&property(metric, "value"));
-    let raw_value = if raw.is_empty() {
-        if status == "error" {
-            "Error".to_owned()
+    let _ = set_text(&value_element, value);
+    for key in ["kgwSource", "source"] {
+        let _ = set_dataset(&value_element, key, source);
+    }
+    let _ = set_dataset(&value_element, "kgwUpdatedAt", &updated_at);
+    let _ = set_dataset(&value_element, "kgwSampleEpochMs", &epoch_ms.to_string());
+    let _ = set_dataset(&value_element, "liveStatus", status);
+    if kind == "price" {
+        let _ = set_dataset(&value_element, "kgwSelectedCurrency", &selected_currency());
+        let _ = set_dataset(&value_element, "kgwPriceWriter", R85B_OWNER);
+    }
+    let title = format!(
+        "Status: {}\nValue: {value}\nLast update: {updated_at}\nSource: {source}{}",
+        status.to_ascii_uppercase(),
+        if error.is_empty() {
+            String::new()
         } else {
-            "Loading".to_owned()
+            format!("\nError: {error}")
         }
-    } else {
-        raw
-    };
-    let current_text = raw_string(&property(&value_element, "textContent"));
-    let value = if kind == "price" && status == "ok" {
-        selected_currency_metric_value(&raw_value, &current_text)
-    } else {
-        raw_value.clone()
-    };
+    );
+    let _ = set_property(&value_element, "title", &JsValue::from_str(&title));
+    let box_element = get_by_id(&box_id);
+    if is_present(&box_element) {
+        remove_attr(&box_element, "data-i18n-title");
+        let _ = set_dataset(&box_element, "liveStatus", status);
+        let _ = set_property(&box_element, "title", &JsValue::from_str(&title));
+    }
+}
+
+fn set_metric(kind: &str, metric: &JsValue) {
+    let status_raw = truthy_text(&property(metric, "status"));
+    let raw = truthy_text(&property(metric, "value"));
     let source_raw = truthy_text(&property(metric, "source"));
     let source = if source_raw.is_empty() {
         "Rust backend".to_owned()
     } else {
         source_raw
     };
-    let updated_at = format_local_datetime(numeric(&property(metric, "updated_at_epoch_ms")));
+    let epoch = metric_epoch(metric, "updated_at_epoch_ms");
     let error = truthy_text(&property(metric, "error"));
-    let _ = set_text(&value_element, &value);
-    if kind == "price" {
-        let _ = set_dataset(&value_element, "kgwSelectedCurrency", &selected_currency());
-        let _ = set_dataset(&value_element, "kgwPriceWriter", R85B_OWNER);
-    }
-    let _ = set_dataset(&value_element, "liveStatus", &status);
-    if kind == "price" && status == "ok" {
-        publish_kaspa_usd_price(&raw_value);
-    }
-
-    let box_element = get_by_id(&box_id);
-    if is_present(&box_element) {
-        let _ = set_dataset(&box_element, "liveStatus", &status);
-        let title = if error.is_empty() {
-            format!("آخر تحديث: {updated_at}\nالمصدر: {source}\nالقيمة: {value}\nالحالة: {status}")
-        } else {
-            format!(
-                "آخر تحديث: {updated_at}\nالمصدر: {source}\nالقيمة: {value}\nالحالة: {status}\nالخطأ: {error}"
-            )
+    let now = Date::now();
+    let valid_sample = matches!(status_raw.as_str(), "ok" | "stale")
+        && recent_epoch(epoch, now, MAX_METRIC_AGE_MS)
+        && usable_metric(&raw)
+        && (kind != "price" || strict_usd_price(&raw).is_some());
+    let (sample, status) = if valid_sample {
+        let incoming = MetricSample {
+            value: raw,
+            source,
+            epoch_ms: epoch,
         };
-        let _ = set_property(&box_element, "title", &JsValue::from_str(&title));
+        let prior = LAST_GOOD.with(|cache| cache.borrow().get(kind).cloned());
+        if let Some(previous) =
+            prior.filter(|p| p.epoch_ms > epoch && recent_epoch(p.epoch_ms, now, MAX_METRIC_AGE_MS))
+        {
+            (Some(previous), "stale")
+        } else {
+            // Preserve the backend's observation timestamp, never the time of a DOM write.
+            LAST_GOOD.with(|cache| {
+                cache.borrow_mut().insert(kind.to_owned(), incoming.clone());
+            });
+            (
+                Some(incoming),
+                if status_raw == "ok" { "ok" } else { "stale" },
+            )
+        }
+    } else if source == "Tauri invoke" {
+        (
+            LAST_GOOD.with(|cache| {
+                cache
+                    .borrow()
+                    .get(kind)
+                    .filter(|sample| recent_epoch(sample.epoch_ms, now, MAX_METRIC_AGE_MS))
+                    .cloned()
+            }),
+            "stale",
+        )
+    } else {
+        (None, "error")
+    };
+    let Some(sample) = sample else {
+        write_metric(kind, "Error", "error", "Unknown", 0.0, &error);
+        return;
+    };
+    if kind == "price" && selected_currency() != "USD" {
+        // USD samples and selected-currency quotes have independent provenance.
+        // Never relabel USD or the previously selected currency as another currency.
+        let currency = selected_currency();
+        let Some(fx) = current_fx() else {
+            write_metric(
+                kind,
+                "-",
+                "error",
+                "Unknown",
+                0.0,
+                "Selected-currency quote unavailable",
+            );
+            return;
+        };
+        let Some(value) = numeric_price(&fx.prices, &currency) else {
+            write_metric(
+                kind,
+                "-",
+                "error",
+                &fx.source,
+                0.0,
+                "Selected-currency quote unavailable",
+            );
+            return;
+        };
+        let fx_status = if status == "stale" || !recent_epoch(fx.epoch_ms, now, FX_FRESH_AGE_MS) {
+            "stale"
+        } else {
+            "ok"
+        };
+        write_metric(
+            kind,
+            &format_currency(&currency, value),
+            fx_status,
+            &fx.source,
+            fx.epoch_ms,
+            &error,
+        );
+    } else {
+        let value = if kind == "price" {
+            selected_currency_metric_value(&sample.value, "")
+        } else {
+            sample.value.clone()
+        };
+        write_metric(
+            kind,
+            &value,
+            status,
+            &sample.source,
+            sample.epoch_ms,
+            &error,
+        );
     }
 }
 fn set_invoke_error(message: &str) {
@@ -476,10 +684,12 @@ fn set_invoke_error(message: &str) {
         set_metric(kind, metric.as_ref());
     }
 }
-fn apply_snapshot(snapshot: &JsValue) {
+#[wasm_bindgen(js_name = headerLiveMetricsApplySnapshot)]
+pub fn apply_snapshot(snapshot: &JsValue) {
     set_metric("price", &property(snapshot, "price"));
     set_metric("hashrate", &property(snapshot, "hashrate"));
     set_metric("difficulty", &property(snapshot, "difficulty"));
+    publish_current_usd_price();
 }
 
 async fn resolve_invoke() -> Result<Function, JsValue> {
@@ -498,6 +708,9 @@ async fn invoke(command: &str) -> Result<JsValue, JsValue> {
     JsFuture::from(Promise::resolve(&result)).await
 }
 async fn refresh_header_metrics(force: bool) {
+    let Some(_flight) = FlightGuard::acquire(&METRIC_IN_FLIGHT) else {
+        return;
+    };
     let command = if force {
         "kgw_live_metrics_refresh_now"
     } else {
@@ -516,123 +729,98 @@ async fn refresh_header_metrics(force: bool) {
             log_message(&format!("live metrics invoke failed :: {message}"));
         }
     }
+    // Keep selected-currency evidence refreshed independently of the USD metric.
+    // A cached response is never allowed to extend its original sample time.
+    if !document_hidden()
+        && selected_currency() != "USD"
+        && current_fx()
+            .is_none_or(|sample| !recent_epoch(sample.epoch_ms, Date::now(), FX_FRESH_AGE_MS))
+    {
+        spawn_local(async {
+            refresh_selected_currency_price(JsValue::from_str("periodic-fx")).await;
+        });
+    }
 }
 
-fn set_clock() {
-    let (time, date, _) = now_parts();
-    let time_element = get_by_id("kgwHeaderClockTime");
-    let date_element = get_by_id("kgwHeaderClockDate");
-    if is_present(&time_element) {
-        let _ = set_text(&time_element, &time);
-    }
-    if is_present(&date_element) {
-        let _ = set_text(&date_element, &date);
-    }
+fn document_hidden() -> bool {
+    property(&document(), "hidden").as_bool().unwrap_or(false)
 }
-fn set_interval(callback: &JsValue, millis: f64) -> JsValue {
-    call2(
+
+fn start_interval(
+    slot: &'static std::thread::LocalKey<RefCell<Option<UiInterval>>>,
+    millis: f64,
+    callback: impl FnMut() + 'static,
+) {
+    if slot.with(|timer| timer.borrow().is_some()) {
+        return;
+    }
+    let callback = Closure::<dyn FnMut()>::new(callback);
+    let handle = call2(
         &window(),
         "setInterval",
-        callback,
+        callback.as_ref(),
         &JsValue::from_f64(millis),
-    )
-    .unwrap_or(JsValue::UNDEFINED)
-}
-fn clear_interval(handle: &JsValue) {
-    if is_present(handle) {
-        let _ = call1(&window(), "clearInterval", handle);
-    }
-}
-fn replace_clock_timer() {
-    CLOCK_TIMER.with(|slot| {
-        clear_interval(&slot.borrow());
-        let callback = Closure::<dyn FnMut()>::new(set_clock);
-        let handle = set_interval(callback.as_ref(), HEADER_CLOCK_TICK_MS);
-        *slot.borrow_mut() = handle;
-        callback.forget();
-    });
-}
-fn replace_metrics_timer() {
-    METRICS_TIMER.with(|slot| {
-        clear_interval(&slot.borrow());
-        let callback = Closure::<dyn FnMut()>::new(|| {
-            spawn_local(async {
-                refresh_header_metrics(false).await;
+    );
+    if let Ok(handle) = handle
+        && is_present(&handle)
+    {
+        slot.with(|timer| {
+            *timer.borrow_mut() = Some(UiInterval {
+                handle,
+                _callback: callback,
             });
         });
-        let handle = set_interval(callback.as_ref(), LIVE_METRICS_REFRESH_MS);
-        *slot.borrow_mut() = handle;
-        callback.forget();
+    } else {
+        log_message("unable to install header UI interval");
+    }
+}
+
+fn stop_interval(slot: &'static std::thread::LocalKey<RefCell<Option<UiInterval>>>) {
+    if let Some(timer) = slot.with(|timer| timer.borrow_mut().take()) {
+        let _ = call1(&window(), "clearInterval", &timer.handle);
+        // Drop the callback only after clearing its interval.
+    }
+}
+
+fn synchronize_currency() {
+    let current = find_price_element();
+    if raw_string(&property(&dataset(&current), "kgwSelectedCurrency")) != selected_currency() {
+        render_selected_currency_price("currency-sync", false);
+    }
+}
+
+fn metrics_tick(force: bool) {
+    if document_hidden() {
+        return;
+    }
+    expire_samples();
+    synchronize_currency();
+    spawn_local(async move {
+        refresh_header_metrics(force).await;
     });
 }
 
-fn ensure_selected_currency_price_owner(reason: &str) -> bool {
-    let select = query(&document(), "#shellCurrencySelect");
-    let price_element = find_price_element();
-    let refresh = property(&global(), "kgwHeaderRefreshSelectedCurrencyPriceR81C");
-    let has_refresh = refresh.dyn_ref::<Function>().is_some();
-    trace(
-        R83B_OWNER,
-        "r83b-header-price-owner-ensure",
-        &[
-            ("reason", JsValue::from_str(reason)),
-            ("hasSelect", JsValue::from_bool(is_present(&select))),
-            (
-                "hasPriceElement",
-                JsValue::from_bool(is_present(&price_element)),
-            ),
-            ("hasR81CRefresh", JsValue::from_bool(has_refresh)),
-        ],
-    );
-    if let Ok(refresh) = refresh.dyn_into::<Function>() {
-        let _ = refresh.call1(&global(), &JsValue::from_str(reason));
-        true
-    } else {
-        false
+fn reconcile_visibility(force: bool) {
+    if document_hidden() {
+        stop_interval(&CLOCK_TIMER);
+        stop_interval(&METRICS_TIMER);
+        return;
     }
-}
-fn bind_currency_select_fallback() -> bool {
-    let select = query(&document(), "#shellCurrencySelect");
-    if !is_present(&select) {
-        trace(R83B_OWNER, "r83b-currency-select-missing", &[]);
-        return false;
+    let starting = CLOCK_TIMER.with(|timer| timer.borrow().is_none())
+        || METRICS_TIMER.with(|timer| timer.borrow().is_none());
+    if !starting {
+        return;
     }
-    if raw_string(&property(
-        &dataset(&select),
-        "kgwHeaderPriceInitBindingOwnerR83B",
-    )) == "1"
-    {
-        return true;
-    }
-    let _ = set_dataset(&select, "kgwHeaderPriceInitBindingOwnerR83B", "1");
-    let callback = Closure::<dyn FnMut(JsValue)>::new(|_| {
-        ensure_selected_currency_price_owner("shell-currency-change-r83b");
+    render_header_clock();
+    start_interval(&CLOCK_TIMER, HEADER_CLOCK_TICK_MS, || {
+        if !document_hidden() {
+            render_header_clock();
+        }
     });
-    let _ = call2(
-        &select,
-        "addEventListener",
-        &JsValue::from_str("change"),
-        callback.as_ref(),
-    );
-    callback.forget();
-    let options = property(&select, "options");
-    let option_count = numeric(&property(&options, "length"));
-    trace(
-        R83B_OWNER,
-        "r83b-currency-select-bound",
-        &[
-            ("optionCount", JsValue::from_f64(option_count)),
-            (
-                "selectedCurrency",
-                JsValue::from_str(&raw_string(&property(&select, "value"))),
-            ),
-        ],
-    );
-    true
-}
-fn boot_selected_currency_price(reason: &str) {
-    bind_currency_select_fallback();
-    ensure_selected_currency_price_owner(reason);
+    start_interval(&METRICS_TIMER, LIVE_METRICS_REFRESH_MS, || {
+        metrics_tick(false)
+    });
+    metrics_tick(force);
 }
 
 fn ensure_header_clock_dom() -> Option<(JsValue, JsValue, JsValue)> {
@@ -653,11 +841,19 @@ fn ensure_header_clock_dom() -> Option<(JsValue, JsValue, JsValue)> {
         time_element = get_by_id("kgwHeaderClockTime");
         date_element = get_by_id("kgwHeaderClockDate");
     }
-    let _ = set_property(&root, "hidden", &JsValue::FALSE);
+    if property(&root, "hidden").as_bool() == Some(true) {
+        let _ = set_property(&root, "hidden", &JsValue::FALSE);
+    }
     let style = property(&root, "style");
-    let _ = set_property(&style, "display", &JsValue::from_str("flex"));
-    let _ = set_property(&style, "visibility", &JsValue::from_str("visible"));
-    let _ = set_property(&style, "opacity", &JsValue::from_str("1"));
+    for (key, value) in [
+        ("display", "flex"),
+        ("visibility", "visible"),
+        ("opacity", "1"),
+    ] {
+        if raw_string(&property(&style, key)) != value {
+            let _ = set_property(&style, key, &JsValue::from_str(value));
+        }
+    }
     Some((root, time_element, date_element))
 }
 fn render_header_clock() {
@@ -665,120 +861,33 @@ fn render_header_clock() {
         return;
     };
     let (time, date, stamp) = now_parts();
-    let _ = set_text(&time_element, &time);
-    let _ = set_text(&date_element, &date);
-    let _ = set_property(
-        &root,
-        "title",
-        &JsValue::from_str(&format!("Local time: {stamp}")),
-    );
-}
-fn install_header_clock() {
-    render_header_clock();
-    HEADER_CLOCK_TIMER.with(|slot| {
-        clear_interval(&slot.borrow());
-        let callback = Closure::<dyn FnMut()>::new(render_header_clock);
-        let handle = set_interval(callback.as_ref(), HEADER_CLOCK_TICK_MS);
-        *slot.borrow_mut() = handle;
-        callback.forget();
-    });
-}
-fn find_metric_element(metric_key: &str) -> JsValue {
-    let lower = metric_key.to_lowercase();
-    let selectors = [
-        format!("#kgwHeader{metric_key}Value"),
-        format!("#kgwHeader{metric_key}"),
-        format!("[data-kgw-metric-key=\"{lower}\"]"),
-        format!("[data-kgw-metric=\"{lower}\"]"),
-        format!("[data-kgw-header-metric=\"{lower}\"]"),
-    ];
-    for selector in selectors {
-        let element = query(&document(), &selector);
-        if is_present(&element) {
-            return element;
+    for (element, value) in [(&time_element, &time), (&date_element, &date)] {
+        if raw_string(&property(element, "textContent")) != *value {
+            let _ = set_text(element, value);
         }
     }
-    JsValue::UNDEFINED
-}
-fn metric_meta(element: &JsValue) -> (String, String, String) {
-    let value = {
-        let value = raw_string(&property(element, "textContent"))
-            .trim()
-            .to_owned();
-        if value.is_empty() {
-            "N/A".to_owned()
-        } else {
-            value
-        }
-    };
-    let data = dataset(element);
-    let source = [property(&data, "kgwSource"), property(&data, "source")]
-        .into_iter()
-        .map(|value| raw_string(&value).trim().to_owned())
-        .find(|value| !value.is_empty())
-        .unwrap_or_else(|| "Unknown".to_owned());
-    let updated_at = [
-        property(&data, "kgwUpdatedAt"),
-        property(&data, "updatedAt"),
-        property(&data, "lastUpdated"),
-    ]
-    .into_iter()
-    .map(|value| raw_string(&value).trim().to_owned())
-    .find(|value| !value.is_empty())
-    .unwrap_or_else(|| now_parts().2);
-    (value, source, updated_at)
-}
-fn apply_english_tooltips() {
-    for (key, label) in [
-        ("Price", "Price"),
-        ("Hashrate", "Hashrate"),
-        ("Difficulty", "Difficulty"),
-    ] {
-        let element = find_metric_element(key);
-        if !is_present(&element) {
-            continue;
-        }
-        let (value, source, updated_at) = metric_meta(&element);
-        let tooltip = build_english_tooltip(label, &value, &updated_at, &source);
-        let _ = set_property(&element, "title", &JsValue::from_str(&tooltip));
+    let title = format!("Local time: {stamp}");
+    if raw_string(&property(&root, "title")) != title {
+        let _ = set_property(&root, "title", &JsValue::from_str(&title));
     }
 }
-fn refresh_clock_and_english_tooltips() {
-    render_header_clock();
-    apply_english_tooltips();
-}
-fn install_english_clock_and_tooltips() {
-    let dom = Closure::<dyn FnMut(JsValue)>::new(|_| {
-        install_header_clock();
-        apply_english_tooltips();
-    });
-    let _ = call2(
-        &document(),
-        "addEventListener",
-        &JsValue::from_str("DOMContentLoaded"),
-        dom.as_ref(),
-    );
-    dom.forget();
-
-    let load = Closure::<dyn FnMut(JsValue)>::new(|_| {
-        install_header_clock();
-        apply_english_tooltips();
-    });
-    let _ = call2(
-        &window(),
-        "addEventListener",
-        &JsValue::from_str("load"),
-        load.as_ref(),
-    );
-    load.forget();
-
-    TOOLTIP_TIMER.with(|slot| {
-        clear_interval(&slot.borrow());
-        let callback = Closure::<dyn FnMut()>::new(refresh_clock_and_english_tooltips);
-        let handle = set_interval(callback.as_ref(), LIVE_METRICS_REFRESH_MS);
-        *slot.borrow_mut() = handle;
-        callback.forget();
-    });
+#[wasm_bindgen(js_name = headerLiveMetricsExpireSamples)]
+pub fn expire_samples() {
+    let now = Date::now();
+    for kind in ["price", "hashrate", "difficulty"] {
+        let (id, _) = metric_ids(kind);
+        let element = get_by_id(&id);
+        let data = dataset(&element);
+        let status = raw_string(&property(&data, "liveStatus"));
+        let epoch = raw_string(&property(&data, "kgwSampleEpochMs"))
+            .parse::<f64>()
+            .unwrap_or(0.0);
+        if matches!(status.as_str(), "ok" | "stale") && !recent_epoch(epoch, now, MAX_METRIC_AGE_MS)
+        {
+            write_metric(kind, "Error", "error", "Unknown", 0.0, "Sample expired");
+        }
+    }
+    publish_current_usd_price();
 }
 
 fn normalize_prices(result: &JsValue) -> JsValue {
@@ -811,154 +920,140 @@ pub async fn refresh_selected_currency_price(reason: JsValue) -> bool {
             ("reason", JsValue::from_str(&reason)),
         ],
     );
+    // Clear a previous currency immediately, not after a slow native response.
+    let current = find_price_element();
+    if raw_string(&property(&dataset(&current), "kgwSelectedCurrency")) != currency {
+        render_selected_currency_price("currency-switch", false);
+    }
+    let Some(_flight) = FlightGuard::acquire(&FX_IN_FLIGHT) else {
+        return false;
+    };
     match invoke("kgw_get_kaspa_prices").await {
         Ok(result) => {
             let prices = normalize_prices(&result);
-            let _ = set_property(&global(), "kgwHeaderLastKaspaPricesR81C", &prices);
-            render_selected_currency_price(&prices, &reason)
+            let epoch_ms = metric_epoch(&result, "fetched_at_ms");
+            let source = truthy_text(&property(&result, "source"));
+            if !recent_epoch(epoch_ms, Date::now(), MAX_METRIC_AGE_MS)
+                || source.is_empty()
+                || numeric_price(&prices, "USD").is_none()
+            {
+                return render_selected_currency_price("invalid-price-evidence", true);
+            }
+            let accepted = FX_SAMPLE.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.as_ref().is_some_and(|old| {
+                    old.epoch_ms > epoch_ms
+                        && recent_epoch(old.epoch_ms, Date::now(), MAX_METRIC_AGE_MS)
+                }) {
+                    return false;
+                }
+                *slot = Some(FxSample {
+                    prices: prices.clone(),
+                    source,
+                    epoch_ms,
+                });
+                true
+            });
+            publish_current_usd_price();
+            render_selected_currency_price(&reason, !accepted)
         }
         Err(error) => {
-            let message = {
-                let text = raw_string(&property(&error, "message"));
-                if text.is_empty() {
-                    raw_string(&error)
-                } else {
-                    text
-                }
-            };
-            trace(
-                R81C_OWNER,
-                "r81c-currency-price-refresh-error",
-                &[
-                    ("currency", JsValue::from_str(&currency)),
-                    ("message", JsValue::from_str(&message)),
-                ],
-            );
-            false
+            log_message(&format!(
+                "selected currency price refresh failed :: {}",
+                raw_string(&error)
+            ));
+            render_selected_currency_price("price-refresh-failed", true)
         }
     }
 }
-fn bind_currency_select_r81c() -> bool {
-    let select = query(&document(), "#shellCurrencySelect");
-    if !is_present(&select) {
-        trace(R81C_OWNER, "r81c-currency-select-missing", &[]);
-        return false;
-    }
-    if raw_string(&property(
-        &dataset(&select),
-        "kgwHeaderPriceCurrencyOwnerR81C",
-    )) == "1"
-    {
-        return true;
-    }
-    let _ = set_dataset(&select, "kgwHeaderPriceCurrencyOwnerR81C", "1");
-    let callback = Closure::<dyn FnMut(JsValue)>::new(|_| {
+fn install_document_handlers() {
+    // Capture the one canonical control even if other shell handlers stop bubbling.
+    // Delegation also survives a replacement of the select element.
+    let change = Closure::<dyn FnMut(JsValue)>::new(|event| {
+        let target = property(&event, "target");
+        let select = query(&document(), "#shellCurrencySelect");
+        if !is_present(&select) || !Object::is(&target, &select) || document_hidden() {
+            return;
+        }
+        synchronize_currency();
         spawn_local(async {
             refresh_selected_currency_price(JsValue::from_str("shell-currency-change")).await;
         });
     });
-    let _ = call2(
-        &select,
+    if call3(
+        &document(),
         "addEventListener",
         &JsValue::from_str("change"),
-        callback.as_ref(),
-    );
-    callback.forget();
-    let option_count = numeric(&property(&property(&select, "options"), "length"));
-    let display = Array::new();
-    for currency in [
-        "usd", "sar", "eur", "gbp", "chf", "aud", "cad", "jpy", "krw", "rub", "cny", "try", "inr",
-        "idr", "hkd", "sgd", "brl",
-    ] {
-        display.push(&JsValue::from_str(currency));
+        change.as_ref(),
+        &JsValue::TRUE,
+    )
+    .is_ok()
+    {
+        change.forget();
+    } else {
+        log_message("unable to install header currency handler");
     }
-    trace(
-        R81C_OWNER,
-        "r81c-currency-select-bound",
-        &[
-            ("optionCount", JsValue::from_f64(option_count)),
-            ("selectedCurrency", JsValue::from_str(&selected_currency())),
-            ("displayCurrencies", display.into()),
-        ],
-    );
-    true
+    let visibility = Closure::<dyn FnMut(JsValue)>::new(|_| reconcile_visibility(false));
+    if call2(
+        &document(),
+        "addEventListener",
+        &JsValue::from_str("visibilitychange"),
+        visibility.as_ref(),
+    )
+    .is_ok()
+    {
+        visibility.forget();
+    } else {
+        log_message("unable to install header visibility handler");
+    }
 }
-fn boot_r81c() {
-    bind_currency_select_r81c();
-    spawn_local(async {
-        refresh_selected_currency_price(JsValue::from_str("boot")).await;
-    });
-}
-fn install_r81c_owner() {
-    let owner = property(&global(), R81C_OWNER);
-    if truthy(&owner) {
+
+fn start_header() {
+    if LIVE_STARTED.with(|started| started.replace(true)) {
         return;
     }
-    let _ = set_property(&global(), R81C_OWNER, &JsValue::TRUE);
-    if raw_string(&property(&document(), "readyState")) == "loading" {
-        let callback = Closure::<dyn FnMut(JsValue)>::new(|_| boot_r81c());
-        let options = Object::new();
-        let _ = set_property(options.as_ref(), "once", &JsValue::TRUE);
-        let _ = call3(
-            &document(),
-            "addEventListener",
-            &JsValue::from_str("DOMContentLoaded"),
-            callback.as_ref(),
-            options.as_ref(),
-        );
-        callback.forget();
-    } else {
-        boot_r81c();
-    }
+    install_document_handlers();
+    reconcile_visibility(true);
+    log_message("header metrics installed: one clock and one visible-only metrics interval");
 }
 
 #[wasm_bindgen(js_name = headerLiveMetricsInit)]
 pub fn init_header_live_metrics() {
-    let already_started = LIVE_STARTED.with(|started| {
-        let mut started = started.borrow_mut();
-        if *started {
-            true
-        } else {
-            *started = true;
-            false
-        }
-    });
-    if already_started {
-        return;
-    }
-    set_clock();
-    spawn_local(async {
-        refresh_header_metrics(true).await;
-    });
-    boot_selected_currency_price("initHeaderLiveMetrics-r83b");
-    replace_clock_timer();
-    replace_metrics_timer();
-    log_message("header live metrics invoke module installed :: 15s refresh");
+    install_module();
 }
 
 #[wasm_bindgen(js_name = headerLiveMetricsInstallModule)]
 pub fn install_module() {
-    if raw_string(&property(&document(), "readyState")) == "loading" {
-        let callback = Closure::<dyn FnMut(JsValue)>::new(|_| {
-            init_header_live_metrics();
-            boot_selected_currency_price("DOMContentLoaded-r83b");
-        });
-        let options = Object::new();
-        let _ = set_property(options.as_ref(), "once", &JsValue::TRUE);
-        let _ = call3(
-            &document(),
-            "addEventListener",
-            &JsValue::from_str("DOMContentLoaded"),
-            callback.as_ref(),
-            options.as_ref(),
-        );
+    if LIVE_STARTED.with(|started| started.get()) {
+        return;
+    }
+    if raw_string(&property(&document(), "readyState")) != "loading" {
+        start_header();
+        return;
+    }
+    if BOOT_PENDING.with(|pending| pending.replace(true)) {
+        return;
+    }
+    let callback = Closure::<dyn FnMut(JsValue)>::new(|_| {
+        BOOT_PENDING.with(|pending| pending.set(false));
+        start_header();
+    });
+    let options = Object::new();
+    let _ = set_property(options.as_ref(), "once", &JsValue::TRUE);
+    if call3(
+        &document(),
+        "addEventListener",
+        &JsValue::from_str("DOMContentLoaded"),
+        callback.as_ref(),
+        options.as_ref(),
+    )
+    .is_ok()
+    {
         callback.forget();
     } else {
-        init_header_live_metrics();
-        boot_selected_currency_price("module-loaded-r83b");
+        BOOT_PENDING.with(|pending| pending.set(false));
+        log_message("unable to defer header initialization");
     }
-    install_english_clock_and_tooltips();
-    install_r81c_owner();
 }
 
 #[wasm_bindgen(js_name = headerLiveMetricsExtractUsdPrice)]
@@ -1042,11 +1137,53 @@ mod tests {
     }
 
     #[test]
-    fn non_usd_fallback_preserves_existing_selected_currency_text() {
-        assert!(preserve_existing_non_usd("SAR 0.44"));
-        assert!(!preserve_existing_non_usd("$0.12"));
-        assert!(!preserve_existing_non_usd("USD 0.12"));
-        assert!(!preserve_existing_non_usd("  "));
+    fn strict_usd_price_rejects_foreign_currency_and_malformed_values() {
+        assert_eq!(strict_usd_price("0.023456789 USD"), Some(0.023456789));
+        for value in [
+            "0.02 SAR",
+            "$0.02",
+            "-1 USD",
+            "NaN USD",
+            "inf USD",
+            "0 USD",
+            "prefix 2 USD",
+        ] {
+            assert_eq!(strict_usd_price(value), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn canonical_usd_prefers_latest_fresh_typed_evidence() {
+        let now = 1_000_000.0;
+        assert_eq!(
+            choose_usd_at(now, Some((0.02, now - 1.0)), Some((0.03, now))),
+            Some(0.03)
+        );
+        assert_eq!(
+            choose_usd_at(now, Some((0.02, now)), Some((0.03, now))),
+            Some(0.03)
+        );
+        assert_eq!(
+            choose_usd_at(now, Some((0.02, now)), Some((0.03, now + 1.0))),
+            Some(0.02)
+        );
+        assert_eq!(
+            choose_usd_at(now, Some((0.02, now - MAX_METRIC_AGE_MS - 1.0)), None),
+            None
+        );
+        assert_eq!(
+            choose_usd_at(now, Some((-1.0, now)), Some((f64::NAN, now))),
+            None
+        );
+    }
+
+    #[test]
+    fn sample_freshness_rejects_future_missing_and_expired_evidence() {
+        assert!(recent_epoch(1.0, 600001.0, MAX_METRIC_AGE_MS));
+        assert!(!recent_epoch(1.0, 600002.0, MAX_METRIC_AGE_MS));
+        assert!(!recent_epoch(0.0, 100.0, MAX_METRIC_AGE_MS));
+        assert!(!recent_epoch(101.0, 100.0, MAX_METRIC_AGE_MS));
+        assert!(!recent_epoch(f64::NAN, 100.0, MAX_METRIC_AGE_MS));
     }
 
     #[test]

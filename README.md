@@ -2,33 +2,18 @@
 
 Kaspa Gateway is a local-first Rust/Tauri desktop control plane for the official Kaspa node and Stratum bridge runtimes. It owns configuration, process lifecycle, status, observability, local data workflows, and desktop orchestration; it does **not** replace Kaspa consensus, `kaspad`, or the bridge runtime.
 
-## Rust ownership
+## Source distribution
 
-The repository enforces a strict language policy for project-owned programming logic:
+This repository contains the desktop sources. It does not distribute an installer, a precompiled application or a production release. The security review for an integrated node build remains open. See [the upstream consensus compatibility decision](https://github.com/kaspanet/rusty-kaspa/pull/1176).
 
-```text
-NON_RUST_OWNED_PROGRAMMING_SOURCE_COUNT=0
-NON_RUST_EXECUTION_REFERENCE_COUNT=0
-RUST_POLICY_GUARD=PASS
-OWNED_PROGRAMMING_IMPLEMENTATION=100_PERCENT_RUST
+GitHub workflows and Dependabot configuration are excluded. Build and test locally. The desktop uses the pinned Rust toolchain and generated frontend assets. After installing the build prerequisites, regenerate the WebAssembly module and the template adapters from the project root.
+
+```sh
+cargo run --locked -p xtask --bin xtask -- frontend-wasm-codegen write
+cargo run --locked -p xtask --bin xtask -- frontend-template-codegen write
 ```
 
-The desktop WebView still requires HTML/CSS and deterministic JavaScript/WASM adapters. Those adapters are generated from Rust owners or are tool/platform-required configuration; CI rejects manual drift. Derived WASM binaries are built from source and are not stored as source artifacts.
-
-## Downloads
-
-Use the latest verified public desktop release:
-
-https://github.com/KaspaPulse/kaspa-gateway-rust/releases/latest
-
-Desktop release targets:
-
-| Platform | Package |
-|---|---|
-| Windows x64 | NSIS `.exe` |
-| macOS Intel + Apple Silicon | Universal `.dmg` and `.app.zip` |
-
-Release sets include checksums and preserved Sigstore/SLSA provenance evidence. Windows Authenticode and Apple Developer ID/notarization are separate trust layers and are reported exactly as configured for each release.
+The Wry custom protocol example is supplied as WebAssembly text source. The DuckDB archive contains native sources used during compilation. Compressed test data remains under the vendored test directories.
 
 ## Networks
 

@@ -870,12 +870,13 @@ pub fn bridge_render_ports(profile: JsValue) -> String {
 pub fn bridge_render_cpu_miner(profile: JsValue) -> String {
     let net = profile_string(&profile, "key");
     format!(
-        "\n    <div class=\"bridge-v7-grid\">\n      {}\n      {}\n      {}\n      {}\n      {}\n    </div>",
-        card_check_html(&net, "internalCpuMiner", "Enable CPU Mining", false, ""),
+        "\n    <div class=\"bridge-v7-grid\">\n      {}\n      {}\n      {}\n      {}\n      {}\n      {}\n    </div>",
+        card_check_html(&net, "internalCpuMiner", "Enable Internal Mining", false, ""),
+        card_select_owned(&net, "internalCpuMinerBackend", "Mining Backend", if net == "testnet10" { &["cpu", "cuda"] } else { &["cpu"] }, "cpu", ""),
         card_input_owned(
             &net,
             "internalCpuMinerAddress",
-            "Mining / Reward Address",
+            if net == "testnet10" { "Testnet reward address (next manual Start)" } else { "Mining / Reward Address" },
             "",
             "kaspatest:...",
             "span2",

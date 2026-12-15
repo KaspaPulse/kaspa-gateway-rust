@@ -254,7 +254,8 @@ fn bridge_field_enabled_inner(
         .map(ToOwned::to_owned)
         .or_else(|| property(values, "network").as_string())
         .unwrap_or_default();
-    if matches!(network.as_str(), "testnet10" | "testnet13")
+    if matches!(network.as_str(), "testnet10" | "testnet13" | "testnet14")
+        && !(network == "testnet14" && name == "stratumPort")
         && !name.starts_with("inprocess")
         && !name.starts_with("internalCpuMiner")
         && !matches!(name, "nodeMode" | "kaspadAddress" | "appdir" | "testnet")

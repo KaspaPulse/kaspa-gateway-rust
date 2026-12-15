@@ -70,6 +70,7 @@ fn normalize_network(value: &str) -> String {
         "mainnet" => "mainnet".to_string(),
         "testnet" | "testnet10" | "testnet-10" => "testnet10".to_string(),
         "testnet13" | "tn13" | "testnet-13" => "testnet13".to_string(),
+        "testnet14" | "tn14" | "testnet-14" => "testnet14".to_string(),
         "simnet" => "simnet".to_string(),
         "devnet" => "devnet".to_string(),
         _ => "mainnet".to_string(),
@@ -79,6 +80,7 @@ fn normalize_network(value: &str) -> String {
 fn branch_for_network(network: &str) -> &'static str {
     match normalize_network(network).as_str() {
         "testnet13" => "tn13",
+        "testnet14" => "tn14",
         _ => "master",
     }
 }
@@ -87,28 +89,24 @@ fn rpc_for_network(network: &str) -> &'static str {
     match normalize_network(network).as_str() {
         "mainnet" => "127.0.0.1:16110",
         "testnet10" => "127.0.0.1:16210",
-        "testnet13" => "127.0.0.1:16210",
+        "testnet13" => "127.0.0.1:16310",
+        "testnet14" => "127.0.0.1:16810",
         "simnet" => "127.0.0.1:16410",
         "devnet" => "127.0.0.1:16510",
         _ => "127.0.0.1:16110",
     }
 }
 
-fn stratum_for_network(network: &str) -> &'static str {
-    match normalize_network(network).as_str() {
-        "mainnet" => "127.0.0.1:5555",
-        "testnet10" => "127.0.0.1:15555",
-        "testnet13" => "127.0.0.1:25555",
-        "simnet" => "127.0.0.1:35555",
-        "devnet" => "127.0.0.1:45555",
-        _ => "127.0.0.1:5555",
-    }
+fn requested_network(value: Option<&str>) -> Result<String, String> {
+    let raw = value.unwrap_or("mainnet");
+    validate_network(raw)?;
+    Ok(normalize_network(raw))
 }
 
 fn validate_network(value: &str) -> Result<(), String> {
     match value.trim().to_ascii_lowercase().as_str() {
         "mainnet" | "testnet" | "testnet10" | "testnet-10" | "testnet13" | "tn13"
-        | "testnet-13" | "simnet" | "devnet" => Ok(()),
+        | "testnet-13" | "testnet14" | "tn14" | "testnet-14" | "simnet" | "devnet" => Ok(()),
         other => Err(format!("Unsupported network: {other}")),
     }
 }
@@ -169,6 +167,10 @@ fn node_command_preview(settings: &RealNodeRuntimeSettings) -> String {
             parts.push("--testnet".to_string());
             parts.push("--netsuffix=13".to_string());
         }
+        "testnet14" => {
+            parts.push("--testnet".to_string());
+            parts.push("--netsuffix=14".to_string());
+        }
         _ => {}
     }
 
@@ -188,19 +190,28 @@ fn node_command_preview(settings: &RealNodeRuntimeSettings) -> String {
 
 fn bridge_command_preview(settings: &RealBridgeRuntimeSettings) -> String {
     let network = normalize_network(&settings.network);
-
-    [
-        "kgw-owner:kaspa-stratum-bridge".to_string(),
-        format!("--network={network}"),
-        format!("--branch={}", branch_for_network(&network)),
-        format!(
-            "--node-kind={}",
-            normalized_bridge_kind(&settings.bridge_kind)
-        ),
-        format!("--kaspa-rpc={}", rpc_for_network(&network)),
-        format!("--stratum-listen={}", stratum_for_network(&network)),
-    ]
-    .join(" ")
+    let kind = normalized_bridge_kind(&settings.bridge_kind);
+    let base = format!(
+        "kgw-owner:kaspa-stratum-bridge --network={network} --branch={} --node-kind={kind} --kaspa-rpc={}",
+        branch_for_network(&network),
+        rpc_for_network(&network)
+    );
+    let mut listeners = Vec::new();
+    if kind != "disable" {
+        for (enabled, port) in [
+            (settings.bridge1_enabled, settings.bridge1_port),
+            (settings.bridge2_enabled, settings.bridge2_port),
+        ] {
+            if enabled {
+                listeners.push(format!("{base} --stratum-listen=127.0.0.1:{port}"));
+            }
+        }
+    }
+    if listeners.is_empty() {
+        base
+    } else {
+        listeners.join("\n")
+    }
 }
 
 fn validate_node_settings(settings: &RealNodeRuntimeSettings) -> Result<(), String> {
@@ -270,8 +281,7 @@ pub fn real_bridge_runtime_command_preview(
 
 #[tauri::command]
 pub fn real_node_runtime_status(network: Option<String>) -> Result<RealNodeRuntimeStatus, String> {
-    let network = normalize_network(network.as_deref().unwrap_or("mainnet"));
-    validate_network(&network)?;
+    let network = requested_network(network.as_deref())?;
 
     Ok(RealNodeRuntimeStatus {
         branch: branch_for_network(&network).to_string(),
@@ -288,8 +298,7 @@ pub fn real_node_runtime_status(network: Option<String>) -> Result<RealNodeRunti
 pub fn real_bridge_runtime_status(
     network: Option<String>,
 ) -> Result<RealBridgeRuntimeStatus, String> {
-    let network = normalize_network(network.as_deref().unwrap_or("mainnet"));
-    validate_network(&network)?;
+    let network = requested_network(network.as_deref())?;
 
     Ok(RealBridgeRuntimeStatus {
         branch: branch_for_network(&network).to_string(),
@@ -334,7 +343,7 @@ pub fn real_bridge_runtime_apply_settings(
 
 #[tauri::command]
 pub fn tail_process_log(network: Option<String>) -> Result<String, String> {
-    let network = normalize_network(network.as_deref().unwrap_or("mainnet"));
+    let network = requested_network(network.as_deref())?;
     Ok(format!(
         "KGW owner logs are exposed by kgw_kgw_runtime_logs_v1; network={}; branch={}; no process log file is tailed.",
         network,
@@ -350,4 +359,41 @@ pub fn real_bridge_runtime_report(
     network: Option<String>,
 ) -> Result<RealBridgeRuntimeStatus, String> {
     real_bridge_runtime_status(network)
+}
+
+#[cfg(test)]
+mod preview_regressions {
+    use super::*;
+
+    #[test]
+    fn invalid_explicit_network_never_falls_back_to_mainnet() {
+        assert_eq!(requested_network(None).unwrap(), "mainnet");
+        assert_eq!(requested_network(Some(" TN13 ")).unwrap(), "testnet13");
+        for raw in ["", " ", "not-a-network"] {
+            assert!(real_node_runtime_report(Some(raw.into())).is_err());
+            assert!(real_bridge_runtime_report(Some(raw.into())).is_err());
+            assert!(tail_process_log(Some(raw.into())).is_err());
+        }
+    }
+
+    #[test]
+    fn preview_uses_only_selected_listeners() {
+        for (first, second) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut settings = RealBridgeRuntimeSettings {
+                network: "tn13".into(),
+                bridge1_enabled: first,
+                bridge2_enabled: second,
+                bridge1_port: 31234,
+                bridge2_port: 31235,
+                ..Default::default()
+            };
+            let preview = real_bridge_runtime_command_preview(settings.clone()).unwrap();
+            assert!(preview.contains("--branch=tn13"));
+            assert_eq!(preview.contains("127.0.0.1:31234"), first);
+            assert_eq!(preview.contains("127.0.0.1:31235"), second);
+            assert!(!preview.contains("127.0.0.1:25555"));
+            settings.bridge_kind = "disabled".into();
+            assert!(!bridge_command_preview(&settings).contains("--stratum-listen"));
+        }
+    }
 }

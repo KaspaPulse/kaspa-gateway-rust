@@ -52,14 +52,23 @@ pub fn run_language_policy(mode: Mode, print_inventory: bool) -> Result<(), Stri
     let mut execution_candidates = BTreeMap::new();
 
     for path in &files {
+        if noncanonical_repository_path(path) {
+            problems.push(format!("noncanonical repository path: {path:?}"));
+        }
         let absolute = root.join(path);
         if is_rust_source(path) {
             rust_sources.push(path.clone());
         } else if let Some(language) = non_rust_source_language(path, &absolute) {
             source_candidates.insert(path.clone(), language);
         }
-        if let Some(reason) = non_rust_execution_reference(path, &absolute) {
-            execution_candidates.insert(path.clone(), reason);
+        match non_rust_execution_reference(path, &absolute) {
+            Ok(Some(reason)) => {
+                execution_candidates.insert(path.clone(), reason);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                problems.push(format!("unreadable execution reference {path:?}: {error}"))
+            }
         }
     }
 
@@ -177,8 +186,8 @@ fn parse_existing_repository_files(
 ) -> BTreeSet<String> {
     text.split('\0')
         .filter(|value| !value.is_empty())
-        .map(normalize_path)
         .filter(|path| exists(path))
+        .map(str::to_owned)
         .collect()
 }
 
@@ -360,12 +369,11 @@ fn validate_frontend_index_html_bootstrap(content: &str) -> Result<(), String> {
     if close_start < open_end {
         return Err("script element is malformed".to_owned());
     }
-    let opening = &script[..=open_end];
-    if !opening.contains("type=\"module\"") {
-        return Err("sole script must be type=module".to_owned());
-    }
-    if !opening.contains("src=\"./main.js\"") {
-        return Err("sole script must reference ./main.js".to_owned());
+    // Compare the original text: lowercasing a URL or matching an attribute
+    // substring would accept a different resource or a data-* lookalike.
+    let opening = &content[starts[0]..=starts[0] + open_end];
+    if opening != r#"<script type="module" src="./main.js">"# {
+        return Err("sole script must use the exact canonical main module bootstrap".to_owned());
     }
     if !script[open_end + 1..close_start].trim().is_empty() {
         return Err("inline script content is forbidden".to_owned());
@@ -484,7 +492,7 @@ fn shebang_language(path: &Path) -> Option<String> {
         .map(|(_, language)| (*language).to_owned())
 }
 
-fn non_rust_execution_reference(path: &str, absolute: &Path) -> Option<String> {
+fn non_rust_execution_reference(path: &str, absolute: &Path) -> Result<Option<String>, String> {
     let lower_path = path.to_ascii_lowercase();
     let targeted = lower_path.starts_with(".github/workflows/")
         || lower_path == ".github/dependabot.yml"
@@ -493,11 +501,13 @@ fn non_rust_execution_reference(path: &str, absolute: &Path) -> Option<String> {
         || lower_path.ends_with("tauri.conf.json")
         || lower_path.ends_with(".html");
     if !targeted {
-        return None;
+        return Ok(None);
     }
 
-    let content = fs::read_to_string(absolute).ok()?.to_ascii_lowercase();
-    non_rust_execution_content(&lower_path, &content)
+    let content = fs::read_to_string(absolute)
+        .map_err(|error| error.to_string())?
+        .to_ascii_lowercase();
+    Ok(non_rust_execution_content(&lower_path, &content))
 }
 
 fn contains_script_file_reference(content: &str) -> bool {
@@ -588,6 +598,10 @@ fn non_rust_execution_content(lower_path: &str, content: &str) -> Option<String>
         return Some("declarative file invokes or wires non-Rust implementation".to_owned());
     }
     None
+}
+
+fn noncanonical_repository_path(path: &str) -> bool {
+    normalize_path(path) != path || path.chars().any(char::is_control)
 }
 
 fn normalize_path(path: &str) -> String {
@@ -873,6 +887,61 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn repository_inventory_preserves_exact_git_path_identity() {
+        let raw = "src/live.rs\0tools/ leading.js\0tools/trailing.js \0tools/back\\slash.py\0";
+        let files = parse_existing_repository_files(raw, |_| true);
+        assert!(files.contains("tools/ leading.js"));
+        assert!(files.contains("tools/trailing.js "));
+        assert!(files.contains("tools/back\\slash.py"));
+        assert!(!files.contains("tools/trailing.js"));
+        assert!(!files.contains("tools/back/slash.py"));
+    }
+
+    #[test]
+    fn nonportable_repository_paths_fail_closed() {
+        for path in [
+            " tools/a.js",
+            "tools/a.js ",
+            "tools/back\\slash.js",
+            "tools/tab\tname.js",
+            "tools/line\nname.js",
+        ] {
+            assert!(noncanonical_repository_path(path), "{path:?}");
+        }
+        assert!(!noncanonical_repository_path("tools/ordinary file.js"));
+    }
+
+    #[test]
+    fn unreadable_targeted_execution_references_are_not_silently_ignored() {
+        let fixture = tempfile::tempdir().unwrap();
+        let invalid = fixture.path().join("invalid.html");
+        fs::write(&invalid, [0xff, 0xfe, 0xfd]).unwrap();
+        assert!(non_rust_execution_reference("frontend/invalid.html", &invalid).is_err());
+        let missing = fixture.path().join("missing.json");
+        assert!(non_rust_execution_reference("e2e/package.json", &missing).is_err());
+        assert_eq!(
+            non_rust_execution_reference("README.md", &missing),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn bootstrap_requires_exact_canonical_attributes_and_case() {
+        for html in [
+            r#"<script data-type="module" data-src="./main.js" src="./other.js"></script>"#,
+            r#"<script type="module" src="./other.js" data-src="./main.js"></script>"#,
+            r#"<script type="module" src="./main.js" src="./other.js"></script>"#,
+            r#"<script type="module" src="./MAIN.js"></script>"#,
+            r#"<script type="module" src="./main.js" async></script>"#,
+        ] {
+            assert!(
+                validate_frontend_index_html_bootstrap(html).is_err(),
+                "{html}"
+            );
+        }
     }
 
     #[test]

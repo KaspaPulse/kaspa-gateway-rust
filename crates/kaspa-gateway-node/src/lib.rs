@@ -235,6 +235,10 @@ impl NodeCapabilityManager {
                 args.push("--testnet".to_string());
                 args.push("--netsuffix=13".to_string());
             }
+            "testnet14" => {
+                args.push("--testnet".to_string());
+                args.push("--netsuffix=14".to_string());
+            }
             _ => {}
         }
 
@@ -268,6 +272,7 @@ pub fn normalize_network(value: &str) -> String {
         "mainnet" => "mainnet".to_string(),
         "testnet" | "testnet10" | "testnet-10" => "testnet10".to_string(),
         "testnet13" | "tn13" | "testnet-13" => "testnet13".to_string(),
+        "testnet14" | "tn14" | "testnet-14" => "testnet14".to_string(),
         "simnet" => "simnet".to_string(),
         "devnet" => "devnet".to_string(),
         _ => "mainnet".to_string(),
@@ -277,6 +282,7 @@ pub fn normalize_network(value: &str) -> String {
 pub fn branch_for_network(value: &str) -> &'static str {
     match normalize_network(value).as_str() {
         "testnet13" => "dagknight",
+        "testnet14" => "pq",
         _ => "master",
     }
 }
@@ -284,7 +290,7 @@ pub fn branch_for_network(value: &str) -> &'static str {
 fn validate_network(value: &str) -> Result<()> {
     match value.trim().to_ascii_lowercase().as_str() {
         "mainnet" | "testnet" | "testnet10" | "testnet-10" | "testnet13" | "tn13"
-        | "testnet-13" | "simnet" | "devnet" => Ok(()),
+        | "testnet-13" | "testnet14" | "tn14" | "testnet-14" | "simnet" | "devnet" => Ok(()),
         other => Err(NodeError::InvalidNetwork(other.to_string())),
     }
 }

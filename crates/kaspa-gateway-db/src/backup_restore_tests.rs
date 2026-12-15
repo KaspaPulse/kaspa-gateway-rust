@@ -274,6 +274,41 @@ fn aud001_overlapping_attempt_is_rejected_not_queued() {
     assert_eq!(values(&root), ["OLD", "OLD", "111", "111"]);
 }
 
+fn aud001_work_directory_count(root: &Path) -> usize {
+    fs::read_dir(root).unwrap()
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| entry.file_type().map(|ty| ty.is_dir()).unwrap_or(false))
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".kgw-restore-work-"))
+        .count()
+}
+
+#[test]
+fn aud001_failed_backup_obstruction_cleans_owned_temporary_work() {
+    let root = fixture("NEW");
+    fs::write(root.join("backups"), b"synthetic blocked-backup path").unwrap();
+    assert!(backup_databases(&root, "kgw-db-backup").is_err());
+    assert_eq!(values(&root), ["NEW", "NEW", "999", "999"]);
+    assert_eq!(aud001_work_directory_count(&root), 0);
+}
+
+#[test]
+fn aud001_corrupt_snapshot_rejection_cleans_preflight_work() {
+    let (root, snapshot) = prepared();
+    fs::write(snapshot.join("Addresses.duckdb"), b"synthetic corrupt DuckDB").unwrap();
+    assert!(restore_latest(&root).is_err());
+    assert_eq!(values(&root), ["NEW", "NEW", "999", "999"]);
+    assert_eq!(aud001_work_directory_count(&root), 0);
+}
+
+#[test]
+fn aud001_incomplete_snapshot_rejection_cleans_preflight_work() {
+    let (root, snapshot) = prepared();
+    fs::remove_file(snapshot.join("Transactions.sqlite")).unwrap();
+    assert!(restore_latest(&root).is_err());
+    assert_eq!(values(&root), ["NEW", "NEW", "999", "999"]);
+    assert_eq!(aud001_work_directory_count(&root), 0);
+}
+
 #[test]
 #[ignore = "requires an explicitly marked synthetic AUD-001 GUI evidence directory"]
 fn aud001_read_only_gui_snapshot_probe() {

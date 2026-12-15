@@ -54,6 +54,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter};
 
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ExplorerUnifiedTransactionsReport {
     pub summary: TransactionSyncSummary,
@@ -122,6 +123,11 @@ pub async fn explorer_transactions(
             ),
         );
 
+        // Test-only: preflight BEFORE any DB manager/repository opens.
+        #[cfg(feature = "e2e-local-transaction-api")]
+        let op612r13_base_url =
+            crate::op612r13_fixture_policy::vetted_fixture_url_from_environment()?;
+
         let summary_result = db_state::with_database_manager(
             "explorer.transactions.unified.write",
             |manager| {
@@ -159,6 +165,29 @@ pub async fn explorer_transactions(
                     }
                 })));
 
+                // OP612R13: separate e2e-only candidate. No production endpoint
+                // override. Validate exact isolated data root BEFORE the sync.
+                #[cfg(feature = "e2e-local-transaction-api")]
+                let result = {
+                    let cfg = kaspa_gateway_api::transactions::TransactionFetchConfig {
+                        base_url: op612r13_base_url.clone(),
+                        max_retries: 0,
+                        retry_base_delay_ms: 1,
+                        retry_max_delay_ms: 5,
+                        ..kaspa_gateway_api::transactions::TransactionFetchConfig::default()
+                    };
+                    tauri::async_runtime::block_on(
+                        kaspa_gateway_runtime::transaction_sync::sync_transactions_with_test_config(
+                            &repo,
+                            request_for_worker.clone(),
+                            cfg,
+                        ),
+                    )
+                };
+
+                // Production and ordinary builds retain the original
+                // sync_transactions path; no API base URL env support.
+                #[cfg(not(feature = "e2e-local-transaction-api"))]
                 let result = tauri::async_runtime::block_on(sync_transactions(
                     &repo,
                     request_for_worker.clone(),

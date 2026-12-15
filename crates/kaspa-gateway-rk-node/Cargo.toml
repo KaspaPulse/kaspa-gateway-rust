@@ -8,6 +8,7 @@ license.workspace = true
 [features]
 default = []
 kgw-inproc-owner = []
+rkstratum_cpu_miner = ["kaspa-gateway-rk-bridge/rkstratum_cpu_miner"]
 
 official-kaspa-runtime-mainline = [
     "kgw-inproc-owner",
@@ -49,9 +50,21 @@ kaspa-rpc-core-mainline = { package = "kaspa-rpc-core", git = "https://github.co
 kaspa-utils-mainline = { package = "kaspa-utils", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "01b532e8b553523216471682649693af92f0fd16", optional = true }
 kaspa-wrpc-server-mainline = { package = "kaspa-wrpc-server", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "01b532e8b553523216471682649693af92f0fd16", optional = true }
 
-kaspad-lib-tn13 = { package = "kaspad", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
-kaspa-core-tn13 = { package = "kaspa-core", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
-kaspa-grpc-client-tn13 = { package = "kaspa-grpc-client", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
-kaspa-rpc-core-tn13 = { package = "kaspa-rpc-core", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
-kaspa-utils-tn13 = { package = "kaspa-utils", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
-kaspa-wrpc-server-tn13 = { package = "kaspa-wrpc-server", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "ad45e241e6688a14901fd24dd8dc33c5c9a33f40", optional = true }
+kaspad-lib-tn13 = { package = "kaspad", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3", optional = true }
+kaspa-core-tn13 = { package = "kaspa-core", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3", optional = true }
+kaspa-grpc-client-tn13 = { package = "kaspa-grpc-client", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3", optional = true }
+kaspa-rpc-core-tn13 = { package = "kaspa-rpc-core", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3", optional = true }
+kaspa-utils-tn13 = { package = "kaspa-utils", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3", optional = true }
+kaspa-wrpc-server-tn13 = { package = "kaspa-wrpc-server", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3", optional = true }
+
+[[example]]
+name = "v66_four_owners"
+required-features = ["official-kaspa-runtime-all", "rkstratum_cpu_miner"]
+
+[[example]]
+name = "v66_tn14_pair"
+required-features = ["official-kaspa-runtime-all", "rkstratum_cpu_miner"]
+
+[[example]]
+name = "v66_tn13_upgrade"
+required-features = ["official-kaspa-runtime-all", "rkstratum_cpu_miner"]

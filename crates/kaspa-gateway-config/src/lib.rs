@@ -849,54 +849,36 @@ fn validate_config_key(value: &str) -> Result<()> {
     Ok(())
 }
 
+mod public_url;
+pub use public_url::{validate_public_api_endpoint, validate_public_api_url};
+
 fn validate_base_url(value: &str) -> Result<()> {
-    let value = value.trim();
-
-    if !(value.starts_with("https://") || value.starts_with("http://")) {
-        return Err(ConfigError::InvalidConfig(format!(
-            "base_url must start with http:// or https://: {value}"
-        )));
+    if value.contains('"') {
+        return Err(ConfigError::InvalidConfig("invalid base URL".into()));
     }
-
-    if value.contains('\0') || value.contains('"') || value.contains('\n') || value.contains('\r') {
-        return Err(ConfigError::InvalidConfig(
-            "base_url contains unsafe characters".to_string(),
-        ));
-    }
-
-    Ok(())
+    validate_public_api_url(value).map_err(ConfigError::InvalidConfig)
 }
 
 fn validate_endpoint_path(value: &str) -> Result<()> {
-    if value.trim().is_empty() {
-        return Err(ConfigError::InvalidConfig(
-            "endpoint path cannot be empty".to_string(),
-        ));
+    if value.trim().is_empty() || value.contains('"') {
+        return Err(ConfigError::InvalidConfig("invalid endpoint path".into()));
     }
-
-    if value.contains('\0') || value.contains('"') || value.contains('\n') || value.contains('\r') {
-        return Err(ConfigError::InvalidConfig(
-            "endpoint path contains unsafe characters".to_string(),
-        ));
-    }
-
-    Ok(())
+    validate_public_api_endpoint(value).map_err(ConfigError::InvalidConfig)
 }
 
 fn validate_url_template(value: &str) -> Result<()> {
-    if !(value.starts_with("https://") || value.starts_with("http://")) {
-        return Err(ConfigError::InvalidConfig(format!(
-            "URL template must start with http:// or https://: {value}"
-        )));
-    }
+    validate_base_url(value)
+}
 
-    if value.contains('\0') || value.contains('"') || value.contains('\n') || value.contains('\r') {
-        return Err(ConfigError::InvalidConfig(
-            "URL template contains unsafe characters".to_string(),
-        ));
+#[cfg(test)]
+#[test]
+fn public_profile_rejects_secrets_before_persistence() {
+    for uri in ["https://a:secret@host.test/", "https://host.test/api?%74oken=secret"] {
+        assert!(validate_base_url(uri).is_err());
+        assert!(validate_url_template(uri).is_err());
     }
-
-    Ok(())
+    assert!(validate_endpoint_path("/block/{id}?api_key=secret").is_err());
+    assert!(validate_endpoint_path("/block/{id}?limit=5").is_ok());
 }
 
 #[cfg(test)]

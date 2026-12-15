@@ -247,30 +247,30 @@ pub fn top_addresses_save_known_names_impl(
     Ok(format!("Saved {} known names.", clean.len()))
 }
 pub fn top_addresses_load_known_names_impl() -> Result<Vec<KnownNameRecord>, String> {
-    let manager = database_manager()?;
-    let settings_repo = manager
-        .app_settings_repository()
-        .map_err(|error| error.to_string())?;
+    crate::db_state::with_repository_manager("top_addresses.known_names", |manager| {
+        let settings_repo = manager
+            .app_settings_repository()
+            .map_err(|error| error.to_string())?;
 
-    let Some(value) = settings_repo
-        .get(TOP_ADDRESSES_KNOWN_NAMES_KEY)
-        .map_err(|error| error.to_string())?
-    else {
-        return Ok(Vec::new());
-    };
+        let Some(value) = settings_repo
+            .get(TOP_ADDRESSES_KNOWN_NAMES_KEY)
+            .map_err(|error| error.to_string())?
+        else {
+            return Ok(Vec::new());
+        };
 
-    let mut records =
-        serde_json::from_str::<Vec<KnownNameRecord>>(&value).map_err(|error| error.to_string())?;
+        let mut records =
+            serde_json::from_str::<Vec<KnownNameRecord>>(&value).map_err(|error| error.to_string())?;
 
-    records.retain(|record| {
-        !record.address.trim().is_empty()
-            && !record.name.trim().is_empty()
-            && KaspaAddress::parse(&record.address).is_ok()
-    });
+        records.retain(|record| {
+            !record.address.trim().is_empty()
+                && !record.name.trim().is_empty()
+                && KaspaAddress::parse(&record.address).is_ok()
+        });
 
-    records.sort_by(|left, right| left.name.cmp(&right.name));
-
-    Ok(records)
+        records.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(records)
+    })
 }
 pub fn top_addresses_save_currency_rates_impl(
     records: Vec<CurrencyRateRecord>,

@@ -531,9 +531,25 @@ fn bridge_start_options_inner(net: &str) -> Result<JsValue, JsValue> {
     let miner = Object::new();
     let enabled = net != "mainnet"
         && bridge_frontend_helpers::bridge_checked(net.to_owned(), "internalCpuMiner".to_owned());
+    let independent=crate::bridge_independent_miner_ui::opted_in(net);
+    set(output.as_ref(), "independentMinerControl", &JsValue::from_bool(independent));
+    if independent {
+        if enabled || bridge_frontend_helpers::bridge_node_mode(net.to_owned())!="external" {
+            return Err(JsValue::from_str("Independent mining requires external Testnet10 bridge and legacy internal mining disabled"));
+        }
+        let address=crate::bridge_independent_miner_ui::reward_address();
+        if !address.starts_with("kaspatest:") || address.len()<=10 || address.len()>128 {
+            return Err(JsValue::from_str("Enter an explicit Testnet reward address"));
+        }
+        set(miner.as_ref(),"address",&JsValue::from_str(&address));
+    }
     set(miner.as_ref(), "enabled", &JsValue::from_bool(enabled));
 
     if enabled {
+        let backend = field_value(net, "internalCpuMinerBackend");
+        let backend = if backend.is_empty() { "cpu" } else { backend.as_str() };
+        if !matches!(backend, "cpu" | "cuda") || (backend == "cuda" && net != "testnet10") { return Err(JsValue::from_str("Unsupported internal mining backend")); }
+        set(miner.as_ref(), "backend", &JsValue::from_str(backend));
         set(
             miner.as_ref(),
             "address",
@@ -546,6 +562,7 @@ fn bridge_start_options_inner(net: &str) -> Result<JsValue, JsValue> {
             256,
         )
         .map_err(|error| JsValue::from_str(&error))?;
+        if backend == "cuda" && threads.is_some_and(|n| n != 1) { return Err(JsValue::from_str("CUDA uses one device worker; set CPU Threads to 1")); }
         set(miner.as_ref(), "threads", &js_option_number(threads));
 
         let throttle_ms = parse_unsigned_text(
@@ -555,6 +572,7 @@ fn bridge_start_options_inner(net: &str) -> Result<JsValue, JsValue> {
             60_000,
         )
         .map_err(|error| JsValue::from_str(&error))?;
+        if backend == "cuda" && throttle_ms.is_some() { return Err(JsValue::from_str("CPU throttle is not supported by CUDA")); }
         set(miner.as_ref(), "throttleMs", &js_option_number(throttle_ms));
 
         let template_poll_ms = parse_unsigned_text(
@@ -564,6 +582,7 @@ fn bridge_start_options_inner(net: &str) -> Result<JsValue, JsValue> {
             60_000,
         )
         .map_err(|error| JsValue::from_str(&error))?;
+        if backend == "cuda" && template_poll_ms.is_some_and(|n| n < 1000) { return Err(JsValue::from_str("CUDA requires template polling >= 1000ms")); }
         set(
             miner.as_ref(),
             "templatePollMs",
@@ -892,7 +911,7 @@ fn effective_inprocess_node_settings_impl(net: &str) -> Result<JsValue, JsValue>
     set(
         output.as_ref(),
         "enableUnsyncedMining",
-        &JsValue::from_bool(checked("inprocessEnableUnsyncedMining") && testnet),
+        &JsValue::from_bool(checked("inprocessEnableUnsyncedMining") && testnet && net != "testnet14"),
     );
     set(
         output.as_ref(),
@@ -1019,7 +1038,18 @@ fn effective_settings_impl(net: &str, structured_instances: &JsValue) -> Result<
         let output = Object::new();
         set(output.as_ref(), "version", &JsValue::from_f64(1.0));
         set(output.as_ref(), "global", global.as_ref());
-        set(output.as_ref(), "instances", Array::new().as_ref());
+        let instances = Array::new();
+        if net == "testnet14" {
+            let raw = field_value(net, "stratumPort");
+            let clean = raw.trim().strip_prefix(':').unwrap_or(raw.trim());
+            let port = clean.parse::<u16>().ok().filter(|p| *p >= 1024)
+                .ok_or_else(|| JsValue::from_str("Choose a local Stratum port between 1024 and 65535"))?;
+            let row = Object::new();
+            set(row.as_ref(), "instanceId", &JsValue::from_str("testnet14-local"));
+            set(row.as_ref(), "stratumListen", &JsValue::from_str(&format!("127.0.0.1:{port}")));
+            instances.push(row.as_ref());
+        }
+        set(output.as_ref(), "instances", instances.as_ref());
         return Ok(output.into());
     }
 

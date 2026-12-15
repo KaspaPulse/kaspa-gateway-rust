@@ -1,6 +1,148 @@
 {
-  "explorerCompact": {"from": "С:","to": "По:","export": "Экспорт:","reset": "Сброс","fontSize": "Размер шрифта:","address": "Адрес Kaspa","transactions": "Поиск транзакций","direction": "Направление","type": "Тип","csv": "CSV","html": "HTML","pdf": "PDF"},
-
+  "bridgeControl": {
+    "testnet14": "Тестовая сеть 14",
+    "tn14Prompt": "Включить экспериментальную сеть 14?",
+    "tn14Policy": "Тестовая сеть PQ. Добавьте доверенный узел TN14 в настройках. Майнинг недоступен.",
+    "tn14Miner": "Майнинг отключён до завершения проверки на TN14.",
+    "tn14Log": "На TN14 нет сеанса майнинга.",
+    "tn14Monitor": "Журнал RPC доступен в мониторе моста."
+  },
+  "bridgeNative": {
+    "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.": "Тестовая сеть PQ. Добавьте доверенный узел TN14 в настройках. Майнинг недоступен."},
+  "rc21SimpleStartup": {
+    "gui": "Запуск программы при входе в Windows",
+    "node": "Запуск узла с компьютером",
+    "bridge": "Запуск моста с компьютером",
+    "pending": "Только настройки. Автозапуск пока недоступен.",
+    "saved": "Выбор сохранён. Автозапуск пока недоступен.",
+    "saving": "Сохранение…",
+    "conflict": "Конфликт: встроенный мост не может делить сеть с другим автоматически запускаемым узлом.",
+    "modeChanged": "Режим моста изменился. Снимите и вновь установите флажок.",
+    "unavailable": "Автозапуск для этой конфигурации недоступен.",
+    "error": "Не удалось сохранить настройки. Откройте программу заново.",
+    "loading": "Загрузка настроек запуска…",
+    "testnet13": "Тестовая сеть 13",
+    "bridges": "Мосты",
+    "mainnet": "Основная сеть",
+    "testnet10": "Тестовая сеть 10"
+  },
+  "rc21Startup": {
+    "tab": "Автозапуск",
+    "heading": "Автоматический запуск",
+    "draftHelp": "Тестовый черновик. Сохранение не запускает компоненты.",
+    "host": "Компьютер",
+    "loginTitle": "Интерфейс при входе в Windows (изолированный тест)",
+    "loginHelp": "Только интерфейс после явного разрешения. Узлы, мосты и майнеры не запускаются.",
+    "loginEnable": "Включить запуск интерфейса с Windows",
+    "loginDisable": "Отключить запуск интерфейса с Windows",
+    "loginRefresh": "Обновить статус входа",
+    "loginChecking": "Проверка регистрации Windows…",
+    "draftGui": "Запуск при входе (черновик)",
+    "nodes": "Узлы",
+    "mainnet": "Основная сеть",
+    "testnet10": "Тестовая сеть 10",
+    "mainRetry": "Восстановление основной сети",
+    "testRetry": "Восстановление тестовой сети 10",
+    "bridgePrefs": "Настройки мостов",
+    "bridgeHelp": "Идентификаторы черновика; реальный мост ещё не проверен.",
+    "addBridge": "Добавить настройку моста",
+    "reload": "Перезагрузить",
+    "saveDraft": "Сохранить черновик",
+    "disableDraft": "Отключить черновик",
+    "qaTitle": "Изолированные тестовые службы",
+    "qaHelp": "Только ручное тестовое управление. Активация в эксплуатации приостановлена.",
+    "qaRefresh": "Обновить тестовые службы",
+    "osTitle": "Состояние Windows и среды выполнения (только чтение)",
+    "osRefresh": "Обновить фактическое состояние",
+    "notObserved": "Не проверено",
+    "notLoaded": "Не загружено",
+    "bridgeId": "Идентификатор",
+    "network": "Сеть",
+    "mode": "Режим",
+    "external": "Внешний",
+    "inprocess": "Внутри процесса",
+    "enable": "Включить",
+    "retry": "Повторить после сбоя",
+    "remove": "Удалить",
+    "checking": "Проверка…",
+    "draftVerified": "Черновик проверен; автоактивация недоступна.",
+    "draftError": "Ошибка операции с черновиком. См. технические сведения.",
+    "windowsLogin": "Запуск интерфейса при входе Windows",
+    "active": "Активно",
+    "yes": "Да",
+    "no": "Нет",
+    "unknown": "Неизвестно",
+    "enabled": "Включено",
+    "disabled": "Отключено",
+    "conflict": "Конфликт",
+    "unavailable": "Недоступно",
+    "missing": "Не установлено",
+    "stopped": "Остановлено",
+    "running": "Работает",
+    "startPending": "Запускается",
+    "stopPending": "Останавливается",
+    "paused": "Приостановлено",
+    "pausePending": "Приостанавливается",
+    "continuePending": "Возобновляется",
+    "loginActive": "Зарегистрировано и активно только для интерфейса.",
+    "loginDisabled": "Запуск интерфейса при входе отключён.",
+    "loginConflict": "Другая регистрация; без изменений.",
+    "loginMismatch": "Регистрация не соответствует разрешению; запуск заблокирован.",
+    "loginUnavailable": "Требуется изолированная тестовая установка.",
+    "loginError": "Состояние неизвестно. Обновите перед изменением.",
+    "mainNode": "Узел основной сети",
+    "testNode": "Узел тестовой сети 10",
+    "mainBridge": "Внешний мост основной сети",
+    "testBridge": "Внешний мост тестовой сети 10",
+    "bindingOk": "Привязка проверена",
+    "bindingHeld": "Привязка недоступна",
+    "parentPid": "PID службы",
+    "workerPid": "PID рабочего процесса",
+    "startQa": "Запустить тест",
+    "stopQa": "Безопасная остановка",
+    "checkingServices": "Проверка служб Windows…",
+    "startRequested": "Запуск запрошен",
+    "stopRequested": "Остановка запрошена",
+    "requestSubmitted": "Запрос отправлен; фактическое состояние выше.",
+    "servicesRefreshed": "Состояние служб обновлено. Активация в эксплуатации приостановлена.",
+    "servicesError": "Состояние неизвестно или действие отклонено. См. технические сведения.",
+    "serviceMissing": "Изолированная тестовая служба не установлена; действия недоступны.",
+    "startAvailable": "Доступен проверенный ручной тестовый запуск.",
+    "stopAvailable": "Владелец тестовой службы проверен; доступна безопасная остановка.",
+    "transition": "Служба в переходном состоянии или не проверена; управление заблокировано.",
+    "dependent": "Сначала остановите проверенный зависимый мост.",
+    "dependentNode": "Зависимый тестовый узел не работает.",
+    "unsynced": "Синхронизация узла не завершена; мост заблокирован.",
+    "ownerUnverified": "Не удалось проверить владельца службы или порт прослушивания.",
+    "bindingInvalid": "Не удалось проверить разрешение или привязку установленной службы.",
+    "accessDenied": "Недостаточно прав для службы Windows.",
+    "portUnavailable": "Требуемый локальный порт недоступен.",
+    "technical": "Технические сведения (оригинал)",
+    "checkingOs": "Проверка Windows и собственных процессов…",
+    "osError": "Проверка не удалась; состояние неизвестно.",
+    "osScope": "Только чтение: рабочие службы и собственные процессы интерфейса. Внешние узлы не считаются остановленными.",
+    "nodeRole": "Узел",
+    "bridgeRole": "Мост",
+    "notOwned": "Активный собственный процесс интерфейса не подтверждён.",
+    "observedRunning": "Собственный процесс сообщает о работе.",
+    "osConflict": "Существующая регистрация относится к другому исполняемому файлу; без изменений.",
+    "exitCode": "Код выхода Windows",
+    "osLogin": "Вход в Windows"
+  },
+  "explorerCompact": {
+    "from": "С:",
+    "to": "По:",
+    "export": "Экспорт:",
+    "reset": "Сброс",
+    "fontSize": "Размер шрифта:",
+    "address": "Адрес Kaspa",
+    "transactions": "Поиск транзакций",
+    "direction": "Направление",
+    "type": "Тип",
+    "csv": "CSV",
+    "html": "HTML",
+    "pdf": "PDF"
+  },
   "kgwExplorerKcvNav": {
     "sections": "Разделы обозревателя",
     "blocksTransactions": "Блоки и транзакции",
@@ -10,6 +152,7 @@
     "title": "Проверка ковенантов",
     "tagline": "Найденная транзакция не доказывает ковенант. Проверяйте утверждения отдельно.",
     "search": "Поиск данных Kaspa",
+    "inputPlaceholder": "Адрес Kaspa / ID транзакции или ковенанта",
     "searchNote": "API, настроенный в KGW, используется по запросу. Результаты не являются доказательством.",
     "type": "Тип поиска",
     "address": "Адрес Kaspa",
@@ -46,8 +189,10 @@
     "authorizedOutputs": "Разрешённые выходы (массив JSON)",
     "verifyClaim": "Проверить утверждение"
   },
-  "kgwSettingsNav": {"filesLogs": "Файлы и журналы"},
-"actions": {
+  "kgwSettingsNav": {
+    "filesLogs": "Файлы и журналы"
+  },
+  "actions": {
     "add": "Добавить",
     "backup": "Резервное копирование",
     "browse": "Обзор...",
@@ -157,13 +302,6 @@
       }
     }
   },
-  "analysis.counterparties": "Counterparties",
-  "analysis.counterparty": "Counterparty",
-  "analysis.incoming": "Incoming",
-  "analysis.net": "Net",
-  "analysis.noCounterpartyRowsAvailable": "No counterparty rows available.",
-  "analysis.outgoing": "Outgoing",
-  "analysis.transactions": "Transactions",
   "app": {
     "title": "Kaspa Gateway"
   },
@@ -1776,7 +1914,12 @@
     "working": {
       "directory": "Рабочий каталог"
     },
-    "general": "Общие"
+    "general": "Общие",
+    "feedback": {
+      "restored": "Восстановлено",
+      "saved": "Сохранено",
+      "setAsDefaults": "Установить по умолчанию"
+    }
   },
   "settings.language": "Язык",
   "settings.logDiagnostics": "Log & Diagnostics",
@@ -1830,7 +1973,6 @@
     "kaspaBridge": "Мост Kaspa",
     "topAddresses": "Топовые адреса"
   },
-  "tabs.analysis": "Анализ",
   "tabs.explorer": "Обозреватель",
   "tabs.log": "Журнал",
   "tabs.settings": "Настройки",
@@ -2127,7 +2269,7 @@
             "tabs": "API and performance tabs"
           }
         },
-        "key": "api_key"
+        "key": "Ключ API"
       },
       "english": {
         "en": "English (en)"
@@ -2225,7 +2367,7 @@
           "endpoints": "⊟ Kaspa API Endpoints"
         },
         "address": {
-          "sort": "Kaspa Address ↕"
+          "sort": "Адрес Kaspa ↕"
         }
       },
       "local": {
@@ -2294,7 +2436,7 @@
         "list": "Refresh List"
       },
       "name": {
-        "sort": "Name ↕"
+        "sort": "Имя ↕"
       },
       "add": {
         "edit": {
@@ -2305,15 +2447,15 @@
         "address": "Delete Address"
       },
       "last": {
-        "updated": "Last Updated: —"
+        "updated": "Последнее обновление: —"
       },
       "known": {
         "name": {
-          "sort": "Known Name ↕"
+          "sort": "Известное имя ↕"
         }
       },
       "balance": {
-        "sort": "Balance ↕"
+        "sort": "Баланс ↕"
       },
       "loading": {
         "database": {
@@ -2330,6 +2472,11 @@
       },
       "managed": {
         "addresses": "Managed addresses"
+      },
+      "database": {
+        "scope": {
+          "help": "Резервное копирование и восстановление охватывают все четыре базы данных, включая Transactions.sqlite. Удаление заново инициализирует только выбранную базу DuckDB; реестр SQLite защищён от удаления."
+        }
       }
     },
     "top": {
@@ -2362,11 +2509,6 @@
       }
     }
   },
-  "ui.analysis.net": "Net",
-  "ui.analysis.reset.filter": "Сбросить фильтр",
-  "ui.analysis.save.as.csv": "Сохранить как CSV",
-  "ui.analysis.save.as.html": "Сохранить как HTML",
-  "ui.analysis.save.as.pdf": "Сохранить как PDF",
   "ui.explorer.amount.kas.sort": "Сумма (KAS) ↕",
   "ui.explorer.balance": "Баланс:",
   "ui.explorer.date.time.sort": "Дата/время ↕",
@@ -2432,12 +2574,6 @@
   "common.search": "Поиск",
   "common.autoScroll": "Автопрокрутка",
   "common.all": "ВСЕ",
-  "ui.analysis.address": "Адрес",
-  "ui.analysis.counterparty": "Контрагент",
-  "ui.analysis.loadAddressPrompt": "Загрузите адрес, чтобы увидеть анализ.",
-  "ui.analysis.last30Days": "Последние 30 дней",
-  "ui.analysis.last90Days": "Последние 90 дней",
-  "ui.analysis.lastYear": "Последний год",
   "ui.explorer.noSavedAddresses": "Нет сохраненных адресов",
   "bridge.inprocessNodeSettings.title": "In-Process Node Settings",
   "bridge.inprocessNodeSettings.description": "These node arguments are used only when Bridge Node Mode is In-Process. They are appended after the -- separator.",
@@ -2484,5 +2620,29 @@
   "bridge.autofixPorts.failedButton": "Auto Fix Failed",
   "bridge.autofixPorts.disabledButton": "Auto Fix Ports",
   "bridge.autofixPorts.title": "Автоисправление портов",
-  "bridge.autofixPorts.changedPrefix": "Изменённые порты"
+  "bridge.autofixPorts.changedPrefix": "Изменённые порты",
+  "qa11": {
+    "databaseNav": {
+      "files": "Файлы баз данных",
+      "actions": "Действия"
+    }
+  },
+  "calendar.close": "Закрыть",
+  "explorer.export.modal.cancelButton": "Отмена",
+  "explorer.export.modal.closeButton": "Закрыть",
+  "explorer.export.modal.openButton": "Открыть файл",
+  "explorer.export.modal.pathLabel": "Путь к файлу",
+  "explorer.export.modal.pdfPending": "Экспорт PDF ожидается на этапе 2.",
+  "explorer.export.modal.saveButton": "Сохранить",
+  "explorer.export.modal.saveMessage": "Выберите место сохранения файла.",
+  "explorer.export.modal.saveTitle": "Сохранить экспорт",
+  "explorer.export.modal.savedMessage": "Сохранено. Открыть файл?",
+  "explorer.export.modal.savedTitle": "Сохранено",
+  "qa11.databaseRestore.confirm": "Восстановить последнюю резервную копию баз данных? Текущие данные будут сохранены в защитной резервной копии.",
+  "qa11.databaseClear.confirm": "Очистить кэш приложения? Сохранённые адреса и история транзакций не будут удалены.",
+  "qa11.databaseClear.cancelled": "Очистка кэша отменена. Данные не изменены.",
+  "qa11.databaseClear.running": "Очистка кэша приложения…",
+  "qa11.databaseClear.completed": "Удалено строк кэша: {count}.",
+  "qa11.databaseClear.unverified": "Не удалось проверить результат очистки. Обновите список баз данных.",
+  "qa11.databaseClear.failed": "Не удалось очистить кэш"
 }

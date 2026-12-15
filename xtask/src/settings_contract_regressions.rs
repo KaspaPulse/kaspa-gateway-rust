@@ -850,13 +850,13 @@ fn build_assertions() -> Vec<Assertion> {
         Check::Contains(vec![
             "RPC: Unknown",
             "Sync: Not reported",
-            "CPU: Not reported",
+            "Miner: Not reported",
         ]),
     );
 
     let observed = json!({
-        "observation_state":"fresh", "rpc_ready":"true", "synced":"false",
-        "cpu_enabled":"true", "cpu_hashes_tried":"9007199254740993",
+        "observation_state":"fresh", "rpc_ready":"true", "synced":"true",
+        "miner_backend":"cpu", "cpu_enabled":"true", "cpu_hashes_tried":"9007199254740993",
         "cpu_hashrate_hs":"12.5", "cpu_blocks_submitted":"7", "cpu_blocks_confirmed_blue":"2"
     });
     push(
@@ -865,7 +865,7 @@ fn build_assertions() -> Vec<Assertion> {
         "runtimeObservationSummary",
         vec![observed.clone(), json!(true), json!(true)],
         Check::Contains(vec![
-            "Sync: Not synchronized",
+            "Sync: Synchronized",
             "CPU: Hashing",
             "Hashes: 9007199254740993",
             "Submitted blocks: 7",
@@ -877,9 +877,35 @@ fn build_assertions() -> Vec<Assertion> {
         &mut a,
         "observed hashing and confirmed-blue counts retain their actual meaning",
         "runtimeObservationSummary",
-        vec![observed, json!(false), json!(true)],
+        vec![observed.clone(), json!(false), json!(true)],
         Check::NotContains(vec!["Hashing", "9007199254740993", "12.50"]),
     );
+    for (field,value) in [
+        ("synced",json!("false")),
+        ("synced",json!("unknown")),
+        ("rpc_ready",json!("false")),
+        ("rpc_ready",Value::Null),
+        ("miner_backend",Value::Null),
+        ("cpu_enabled",Value::Null),
+    ] {
+        push(&mut a,
+            "RPC errors and unavailable observations cannot retain positive live states",
+            "runtimeObservationSummary",
+            vec![patch(&observed,&[(field,value)]),json!(true),json!(true)],
+            Check::NotContains(vec!["Hashing","12.50 H/s","Hashes: 9007199254740993"]));
+    }
+    for value in [Value::Null,json!(""),json!(" "),json!(false),json!("unknown"),json!("-1"),json!("Infinity")] {
+        push(&mut a,
+            "observed hashing and confirmed-blue counts retain their actual meaning",
+            "runtimeObservationSummary",
+            vec![patch(&observed,&[("cpu_hashrate_hs",value)]),json!(true),json!(true)],
+            Check::NotContains(vec![" H/s"]));
+    }
+    push(&mut a,
+        "observed hashing and confirmed-blue counts retain their actual meaning",
+        "runtimeObservationSummary",
+        vec![patch(&observed,&[("miner_backend",json!("cuda")),("cpu_hashrate_hs",json!("0"))]),json!(true),json!(true)],
+        Check::Contains(vec!["GPU (CUDA): No recent hashing reported","0.00 H/s"]));
 
     push(
         &mut a,
@@ -908,7 +934,7 @@ fn build_assertions() -> Vec<Assertion> {
         Check::Contains(vec![
             "RPC: Unknown",
             "Sync: Not reported",
-            "CPU: Not reported",
+            "Miner: Not reported",
         ]),
     );
 

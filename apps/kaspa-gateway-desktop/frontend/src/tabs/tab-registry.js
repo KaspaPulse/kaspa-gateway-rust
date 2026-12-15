@@ -1,7 +1,6 @@
 import explorerHtml from "./explorer/explorer.template.js";
 import kaspaNodeHtml from "./kaspa-node/kaspa-node.template.js";
 import kaspaBridgeHtml from "./kaspa-bridge/kaspa-bridge.template.js";
-import analysisHtml from "./analysis/analysis.template.js";
 import kcvHtml from "./kcv/kcv.template.js";
 import topAddressesHtml from "./top-addresses/top-addresses.template.js";
 import logHtml from "./log/log.template.js";
@@ -28,13 +27,6 @@ export const KGW_TABS = [
     html: kaspaBridgeHtml,
     module: () => import("./kaspa-bridge/kaspa-bridge.js"),
     init: "initKaspaBridgeTab"
-  },
-  {
-    id: "analysis",
-    css: "./src/tabs/analysis/analysis.css",
-    html: analysisHtml,
-    module: () => import("./analysis/analysis.js"),
-    init: "initAnalysisTab"
   },
   {
     id: "kcv",

@@ -242,7 +242,8 @@ where
             include("internalCpuMiner"),
         );
         for (name, flag) in [
-            ("internalCpuMinerAddress", "--internal-cpu-miner-address"),
+                            ("internalCpuMinerBackend", "--internal-miner-backend"),
+("internalCpuMinerAddress", "--internal-cpu-miner-address"),
             ("internalCpuMinerThreads", "--internal-cpu-miner-threads"),
             (
                 "internalCpuMinerThrottleMs",

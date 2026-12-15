@@ -1,6 +1,148 @@
 {
-  "explorerCompact": {"from": "Von:","to": "Bis:","export": "Export:","reset": "Zurücksetzen","fontSize": "Schriftgröße:","address": "Kaspa-Adresse","transactions": "Transaktionen suchen","direction": "Richtung","type": "Typ","csv": "CSV","html": "HTML","pdf": "PDF"},
-
+  "bridgeControl": {
+    "testnet14": "Testnetz 14",
+    "tn14Prompt": "Experimentelles Testnetz 14 aktivieren?",
+    "tn14Policy": "PQ-Testnetz. In den Knoteneinstellungen einen vertrauenswürdigen TN14-Peer hinzufügen. Mining ist nicht verfügbar.",
+    "tn14Miner": "Mining bleibt bis zum Abschluss der TN14-Tests deaktiviert.",
+    "tn14Log": "Keine Mining-Sitzung auf TN14.",
+    "tn14Monitor": "RPC-Protokoll im Live-Monitor ansehen."
+  },
+  "bridgeNative": {
+    "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.": "PQ-Testnetz. In den Knoteneinstellungen einen vertrauenswürdigen TN14-Peer hinzufügen. Mining ist nicht verfügbar."},
+  "rc21SimpleStartup": {
+    "gui": "Programm bei Windows-Anmeldung starten",
+    "node": "Knoten mit dem Computer starten",
+    "bridge": "Bridge mit dem Computer starten",
+    "pending": "Nur Einstellungen. Autostart noch nicht verfügbar.",
+    "saved": "Auswahl gespeichert. Autostart noch nicht verfügbar.",
+    "saving": "Wird gespeichert…",
+    "conflict": "Konflikt: Eine integrierte Bridge darf das Netz nicht mit einem weiteren Autostart-Knoten teilen.",
+    "modeChanged": "Bridge-Modus geändert. Autostart ab- und erneut auswählen.",
+    "unavailable": "Autostart für diese Konfiguration nicht verfügbar.",
+    "error": "Startoptionen nicht gespeichert. Programm erneut öffnen.",
+    "loading": "Startoptionen werden geladen…",
+    "testnet13": "Testnetz 13",
+    "bridges": "Bridges",
+    "mainnet": "Hauptnetz",
+    "testnet10": "Testnetz 10"
+  },
+  "rc21Startup": {
+    "tab": "Autostart",
+    "heading": "Automatischer Start",
+    "draftHelp": "Testentwurf. Speichern startet keine Komponente.",
+    "host": "Computer",
+    "loginTitle": "GUI bei Windows-Anmeldung (isolierter Test)",
+    "loginHelp": "Nur GUI nach ausdrücklicher Freigabe. Keine Knoten, Bridges oder Miner.",
+    "loginEnable": "GUI-Start mit Windows aktivieren",
+    "loginDisable": "GUI-Start mit Windows deaktivieren",
+    "loginRefresh": "Anmeldestatus aktualisieren",
+    "loginChecking": "Windows-Registrierung wird geprüft…",
+    "draftGui": "Bei Anmeldung starten (Entwurf)",
+    "nodes": "Knoten",
+    "mainnet": "Hauptnetz",
+    "testnet10": "Testnetz 10",
+    "mainRetry": "Hauptnetz wiederherstellen",
+    "testRetry": "Testnetz 10 wiederherstellen",
+    "bridgePrefs": "Bridge-Einstellungen",
+    "bridgeHelp": "Entwurfskennungen; tatsächliche Bridge-Identität noch ungeprüft.",
+    "addBridge": "Bridge-Einstellung hinzufügen",
+    "reload": "Neu laden",
+    "saveDraft": "Entwurf speichern",
+    "disableDraft": "Entwurf deaktivieren",
+    "qaTitle": "Isolierte Testdienste",
+    "qaHelp": "Nur manuelle Teststeuerung. Produktionsaktivierung bleibt gesperrt.",
+    "qaRefresh": "Testdienste aktualisieren",
+    "osTitle": "Windows- und Laufzeitstatus (nur Lesen)",
+    "osRefresh": "Aktuellen Status prüfen",
+    "notObserved": "Noch nicht geprüft",
+    "notLoaded": "Nicht geladen",
+    "bridgeId": "Kennung",
+    "network": "Netzwerk",
+    "mode": "Modus",
+    "external": "Extern",
+    "inprocess": "Im Prozess",
+    "enable": "Aktivieren",
+    "retry": "Nach Fehler erneut versuchen",
+    "remove": "Entfernen",
+    "checking": "Wird geprüft…",
+    "draftVerified": "Entwurf geprüft; Autostart nicht verfügbar.",
+    "draftError": "Entwurfsaktion fehlgeschlagen. Technische Details ansehen.",
+    "windowsLogin": "Windows-GUI-Anmeldung",
+    "active": "Aktiv",
+    "yes": "Ja",
+    "no": "Nein",
+    "unknown": "Unbekannt",
+    "enabled": "Aktiviert",
+    "disabled": "Deaktiviert",
+    "conflict": "Konflikt",
+    "unavailable": "Nicht verfügbar",
+    "missing": "Nicht installiert",
+    "stopped": "Gestoppt",
+    "running": "Läuft",
+    "startPending": "Startet",
+    "stopPending": "Stoppt",
+    "paused": "Angehalten",
+    "pausePending": "Hält an",
+    "continuePending": "Wird fortgesetzt",
+    "loginActive": "Nur GUI registriert und aktiv.",
+    "loginDisabled": "GUI-Anmeldestart deaktiviert.",
+    "loginConflict": "Abweichende Registrierung; unverändert.",
+    "loginMismatch": "Registrierung und Freigabe stimmen nicht überein; Start gesperrt.",
+    "loginUnavailable": "Isolierte Testinstallation erforderlich.",
+    "loginError": "Status unbekannt. Vor Änderungen aktualisieren.",
+    "mainNode": "Hauptnetz-Knoten",
+    "testNode": "Testnetz-10-Knoten",
+    "mainBridge": "Externe Hauptnetz-Bridge",
+    "testBridge": "Externe Testnetz-10-Bridge",
+    "bindingOk": "Zuordnung verifiziert",
+    "bindingHeld": "Zuordnung nicht verfügbar",
+    "parentPid": "Dienst-PID",
+    "workerPid": "Worker-PID",
+    "startQa": "Test starten",
+    "stopQa": "Sicher stoppen",
+    "checkingServices": "Windows-Dienststatus wird geprüft…",
+    "startRequested": "Start angefordert",
+    "stopRequested": "Stopp angefordert",
+    "requestSubmitted": "Anfrage gesendet; tatsächlichen Status oben prüfen.",
+    "servicesRefreshed": "Dienststatus aktualisiert. Produktionsaktivierung gesperrt.",
+    "servicesError": "Status unbekannt oder Aktion verweigert. Technische Details ansehen.",
+    "serviceMissing": "Isolierter Testdienst nicht installiert; keine Aktion verfügbar.",
+    "startAvailable": "Geprüfter manueller Teststart verfügbar.",
+    "stopAvailable": "Testdienst-Eigentümer geprüft; sicherer Stopp verfügbar.",
+    "transition": "Dienst im Übergang oder ungeprüft; Steuerung gesperrt.",
+    "dependent": "Zuerst die verifizierte abhängige Bridge stoppen.",
+    "dependentNode": "Der abhängige Testknoten läuft nicht.",
+    "unsynced": "Knotensynchronisierung unvollständig; Bridge gesperrt.",
+    "ownerUnverified": "Dienstbesitzer oder Listener nicht verifizierbar.",
+    "bindingInvalid": "Freigabe oder Zuordnung des installierten Dienstes nicht verifiziert.",
+    "accessDenied": "Unzureichende Windows-Dienstberechtigungen.",
+    "portUnavailable": "Erforderlicher lokaler Port nicht verfügbar.",
+    "technical": "Technische Details (Original)",
+    "checkingOs": "Windows und eigene Laufzeit werden geprüft…",
+    "osError": "Prüfung fehlgeschlagen; Status unbekannt.",
+    "osScope": "Nur Lesen: Produktionsdienste und eigene GUI-Worker. Externe Knoten gelten nicht als gestoppt.",
+    "nodeRole": "Knoten",
+    "bridgeRole": "Bridge",
+    "notOwned": "Kein laufender GUI-eigener Worker verifiziert.",
+    "observedRunning": "Eigener Worker meldet laufenden Zustand.",
+    "osConflict": "Bestehende Registrierung gehört zu anderer EXE; unverändert.",
+    "exitCode": "Windows-Exitcode",
+    "osLogin": "Windows-Anmeldung"
+  },
+  "explorerCompact": {
+    "from": "Von:",
+    "to": "Bis:",
+    "export": "Export:",
+    "reset": "Zurücksetzen",
+    "fontSize": "Schriftgröße:",
+    "address": "Kaspa-Adresse",
+    "transactions": "Transaktionen suchen",
+    "direction": "Richtung",
+    "type": "Typ",
+    "csv": "CSV",
+    "html": "HTML",
+    "pdf": "PDF"
+  },
   "kgwExplorerKcvNav": {
     "sections": "Explorer-Bereiche",
     "blocksTransactions": "Blöcke & Transaktionen",
@@ -10,6 +152,7 @@
     "title": "Covenant-Prüfung",
     "tagline": "Eine gefundene Transaktion beweist keinen Covenant. Ansprüche separat prüfen.",
     "search": "Kaspa-Daten durchsuchen",
+    "inputPlaceholder": "Kaspa-Adresse / Transaktions- oder Covenant-ID",
     "searchNote": "Die konfigurierte KGW-API nur auf Anfrage verwenden. Ergebnisse sind keine Nachweise.",
     "type": "Suchtyp",
     "address": "Kaspa-Adresse",
@@ -46,8 +189,10 @@
     "authorizedOutputs": "Autorisierte Ausgaben (JSON-Array)",
     "verifyClaim": "Behauptung prüfen"
   },
-  "kgwSettingsNav": {"filesLogs": "Dateien & Protokolle"},
-"actions": {
+  "kgwSettingsNav": {
+    "filesLogs": "Dateien & Protokolle"
+  },
+  "actions": {
     "add": "Hinzufügen",
     "backup": "Sichern",
     "browse": "Durchsuchen...",
@@ -157,13 +302,6 @@
       }
     }
   },
-  "analysis.counterparties": "Counterparties",
-  "analysis.counterparty": "Counterparty",
-  "analysis.incoming": "Incoming",
-  "analysis.net": "Net",
-  "analysis.noCounterpartyRowsAvailable": "No counterparty rows available.",
-  "analysis.outgoing": "Outgoing",
-  "analysis.transactions": "Transactions",
   "app": {
     "title": "Kaspa-Gateway"
   },
@@ -1835,7 +1973,6 @@
     "kaspaBridge": "Kaspa-Bridge",
     "topAddresses": "Top-Adressen"
   },
-  "tabs.analysis": "Analyse",
   "tabs.explorer": "Explorer",
   "tabs.log": "Protokoll",
   "tabs.settings": "Einstellungen",
@@ -2132,7 +2269,7 @@
             "tabs": "API and performance tabs"
           }
         },
-        "key": "api_key"
+        "key": "API-Schlüssel"
       },
       "english": {
         "en": "English (en)"
@@ -2230,7 +2367,7 @@
           "endpoints": "⊟ Kaspa API Endpoints"
         },
         "address": {
-          "sort": "Kaspa Address ↕"
+          "sort": "Kaspa-Adresse ↕"
         }
       },
       "local": {
@@ -2310,15 +2447,15 @@
         "address": "Delete Address"
       },
       "last": {
-        "updated": "Last Updated: —"
+        "updated": "Zuletzt aktualisiert: —"
       },
       "known": {
         "name": {
-          "sort": "Known Name ↕"
+          "sort": "Bekannter Name ↕"
         }
       },
       "balance": {
-        "sort": "Balance ↕"
+        "sort": "Kontostand ↕"
       },
       "loading": {
         "database": {
@@ -2335,6 +2472,11 @@
       },
       "managed": {
         "addresses": "Managed addresses"
+      },
+      "database": {
+        "scope": {
+          "help": "Sicherung und Wiederherstellung umfassen alle vier Datenbanken, einschließlich Transactions.sqlite. Löschen initialisiert nur die ausgewählte DuckDB-Datenbank neu; das SQLite-Transaktionsregister ist vor dem Löschen geschützt."
+        }
       }
     },
     "top": {
@@ -2367,11 +2509,6 @@
       }
     }
   },
-  "ui.analysis.net": "Net",
-  "ui.analysis.reset.filter": "Filter zurücksetzen",
-  "ui.analysis.save.as.csv": "Als CSV speichern",
-  "ui.analysis.save.as.html": "Als HTML speichern",
-  "ui.analysis.save.as.pdf": "Als PDF speichern",
   "ui.explorer.amount.kas.sort": "Betrag (KAS) ↕",
   "ui.explorer.balance": "Kontostand:",
   "ui.explorer.date.time.sort": "Datum/Uhrzeit ↕",
@@ -2437,12 +2574,6 @@
   "common.search": "Suche",
   "common.autoScroll": "Automatisch scrollen",
   "common.all": "ALLE",
-  "ui.analysis.address": "Adresse",
-  "ui.analysis.counterparty": "Gegenpartei",
-  "ui.analysis.loadAddressPrompt": "Lade eine Adresse, um die Analyse anzuzeigen.",
-  "ui.analysis.last30Days": "Letzte 30 Tage",
-  "ui.analysis.last90Days": "Letzte 90 Tage",
-  "ui.analysis.lastYear": "Letztes Jahr",
   "ui.explorer.noSavedAddresses": "Keine gespeicherten Adressen",
   "bridge.inprocessNodeSettings.title": "In-Process Node Settings",
   "bridge.inprocessNodeSettings.description": "These node arguments are used only when Bridge Node Mode is In-Process. They are appended after the -- separator.",
@@ -2500,5 +2631,18 @@
   "bridge.autofixPorts.failedButton": "Auto-Fix fehlgeschlagen",
   "bridge.autofixPorts.disabledButton": "Ports automatisch beheben",
   "bridge.autofixPorts.title": "Ports automatisch beheben",
-  "bridge.autofixPorts.changedPrefix": "Geänderte Ports"
+  "bridge.autofixPorts.changedPrefix": "Geänderte Ports",
+  "qa11": {
+    "databaseNav": {
+      "files": "Datenbankdateien",
+      "actions": "Aktionen"
+    }
+  },
+  "qa11.databaseRestore.confirm": "Die neueste Datenbanksicherung wiederherstellen? Die aktuellen Daten werden in einer Sicherheitssicherung aufbewahrt.",
+  "qa11.databaseClear.confirm": "Anwendungscache leeren? Gespeicherte Adressen und der Transaktionsverlauf werden nicht gelöscht.",
+  "qa11.databaseClear.cancelled": "Cache-Leerung abgebrochen. Keine Daten geändert.",
+  "qa11.databaseClear.running": "Anwendungscache wird geleert…",
+  "qa11.databaseClear.completed": "Cache-Einträge gelöscht: {count}.",
+  "qa11.databaseClear.unverified": "Das Ergebnis konnte nicht verifiziert werden. Aktualisieren Sie die Datenbankliste.",
+  "qa11.databaseClear.failed": "Cache-Leerung fehlgeschlagen"
 }

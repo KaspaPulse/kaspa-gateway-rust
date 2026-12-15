@@ -1,1 +1,10 @@
 /* Layout: src/styles/settings-ux.css. Status semantics: src/styles/status.css. */
+#tn10-cpu-options { margin-block: 12px; padding-block-end: 8px; border-bottom: 1px solid color-mix(in srgb,currentColor 18%,transparent); }
+#tn10-cpu-options .tn10-cpu-options-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+#tn10-cpu-options label { font-weight:600; }
+#tn10-cpu-options input[type="number"] { width:7em; min-height:32px; text-align:center; font:inherit; font-variant-numeric:tabular-nums; }
+#tn10-cpu-options button { min-height:32px; }
+#tn10-cpu-options input[aria-invalid="true"] { outline:2px solid #db8525; }
+#tn10-cpu-options #tn10-cpu-feedback:not(:empty) { margin-block-start:8px; }
+#tn10-cpu-options .kgw-settings-info { margin:8px 0 0; max-width:72ch; line-height:1.5; }
+#bridge-testnet10-cpu-controls-panel .kgw-engine-native > [role="status"]:not(:empty) { display:block; margin-block:8px; font-variant-numeric:tabular-nums; }

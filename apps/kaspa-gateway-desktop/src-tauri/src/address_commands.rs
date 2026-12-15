@@ -3,10 +3,10 @@ use crate::commands::{DesktopAddressRecord, add_address, delete_address, list_ad
 use kaspa_gateway_core::KaspaAddress;
 
 #[tauri::command]
-pub fn get_all_addresses() -> Result<Vec<DesktopAddressRecord>, String> {
+pub async fn get_all_addresses() -> Result<Vec<DesktopAddressRecord>, String> {
     app_logger::log_info("addresses", "get_all_addresses requested");
 
-    match list_addresses() {
+    match list_addresses().await {
         Ok(addresses) => {
             app_logger::log_info(
                 "addresses",

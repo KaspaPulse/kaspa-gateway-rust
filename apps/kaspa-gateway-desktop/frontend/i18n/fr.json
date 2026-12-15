@@ -1,6 +1,148 @@
 {
-  "explorerCompact": {"from": "Du:","to": "Au:","export": "Exporter:","reset": "Réinit.","fontSize": "Taille police:","address": "Adresse Kaspa","transactions": "Rechercher transactions","direction": "Sens","type": "Type","csv": "CSV","html": "HTML","pdf": "PDF"},
-
+  "bridgeControl": {
+    "testnet14": "Réseau de test 14",
+    "tn14Prompt": "Activer le réseau expérimental 14 ?",
+    "tn14Policy": "Réseau de test PQ. Ajoutez un pair TN14 de confiance dans les paramètres du nœud. Minage indisponible.",
+    "tn14Miner": "Minage désactivé en attendant la validation du moteur sur TN14.",
+    "tn14Log": "Aucune session de minage sur TN14.",
+    "tn14Monitor": "Consultez le journal RPC dans le moniteur du pont."
+  },
+  "bridgeNative": {
+    "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.": "Réseau de test PQ. Ajoutez un pair TN14 de confiance dans les paramètres du nœud. Minage indisponible."},
+  "rc21SimpleStartup": {
+    "gui": "Lancer l’application à la connexion Windows",
+    "node": "Démarrer le nœud avec l’ordinateur",
+    "bridge": "Démarrer le pont avec l’ordinateur",
+    "pending": "Préférences uniquement. Démarrage automatique indisponible.",
+    "saved": "Choix enregistré. Démarrage automatique indisponible.",
+    "saving": "Enregistrement…",
+    "conflict": "Conflit : un pont intégré ne peut partager le réseau avec un autre nœud automatique.",
+    "modeChanged": "Mode du pont modifié. Décochez puis resélectionnez le démarrage.",
+    "unavailable": "Démarrage automatique indisponible pour cette configuration.",
+    "error": "Enregistrement impossible. Rouvrez le programme.",
+    "loading": "Chargement des préférences de démarrage…",
+    "testnet13": "Réseau de test 13",
+    "bridges": "Ponts",
+    "mainnet": "Réseau principal",
+    "testnet10": "Réseau de test 10"
+  },
+  "rc21Startup": {
+    "tab": "Démarrage",
+    "heading": "Démarrage automatique",
+    "draftHelp": "Brouillon de test. L'enregistrement ne démarre aucun composant.",
+    "host": "Hôte",
+    "loginTitle": "Interface à la connexion Windows (test isolé)",
+    "loginHelp": "Interface seule après autorisation explicite. Aucun nœud, pont ou mineur démarré.",
+    "loginEnable": "Activer l'interface avec Windows",
+    "loginDisable": "Désactiver l'interface avec Windows",
+    "loginRefresh": "Actualiser l'état de connexion",
+    "loginChecking": "Vérification de l'inscription Windows…",
+    "draftGui": "Lancer à la connexion (brouillon)",
+    "nodes": "Nœuds",
+    "mainnet": "Réseau principal",
+    "testnet10": "Réseau de test 10",
+    "mainRetry": "Rétablir le réseau principal",
+    "testRetry": "Rétablir le réseau de test 10",
+    "bridgePrefs": "Préférences des ponts",
+    "bridgeHelp": "Identifiants du brouillon ; identité réelle du pont non vérifiée.",
+    "addBridge": "Ajouter une préférence de pont",
+    "reload": "Recharger",
+    "saveDraft": "Enregistrer le brouillon",
+    "disableDraft": "Désactiver le brouillon",
+    "qaTitle": "Services de test isolés",
+    "qaHelp": "Contrôle manuel de test uniquement. Activation en production suspendue.",
+    "qaRefresh": "Actualiser les services de test",
+    "osTitle": "État Windows et exécution (lecture seule)",
+    "osRefresh": "Actualiser l'état réel",
+    "notObserved": "Non observé",
+    "notLoaded": "Non chargé",
+    "bridgeId": "Identifiant",
+    "network": "Réseau",
+    "mode": "Mode",
+    "external": "Externe",
+    "inprocess": "Dans le processus",
+    "enable": "Activer",
+    "retry": "Réessayer après échec",
+    "remove": "Supprimer",
+    "checking": "Vérification…",
+    "draftVerified": "Brouillon vérifié ; activation automatique indisponible.",
+    "draftError": "Échec du brouillon. Voir les détails techniques.",
+    "windowsLogin": "Interface à la connexion Windows",
+    "active": "Actif",
+    "yes": "Oui",
+    "no": "Non",
+    "unknown": "Inconnu",
+    "enabled": "Activé",
+    "disabled": "Désactivé",
+    "conflict": "Conflit",
+    "unavailable": "Indisponible",
+    "missing": "Non installé",
+    "stopped": "Arrêté",
+    "running": "En cours",
+    "startPending": "Démarrage",
+    "stopPending": "Arrêt en cours",
+    "paused": "En pause",
+    "pausePending": "Mise en pause",
+    "continuePending": "Reprise",
+    "loginActive": "Enregistré et actif pour l'interface seule.",
+    "loginDisabled": "Démarrage de l'interface à la connexion désactivé.",
+    "loginConflict": "Inscription différente ; inchangée.",
+    "loginMismatch": "Inscription et autorisation incompatibles ; lancement bloqué.",
+    "loginUnavailable": "Installation de test isolée requise.",
+    "loginError": "État inconnu. Actualiser avant toute modification.",
+    "mainNode": "Nœud du réseau principal",
+    "testNode": "Nœud du réseau de test 10",
+    "mainBridge": "Pont externe du réseau principal",
+    "testBridge": "Pont externe du réseau de test 10",
+    "bindingOk": "Association vérifiée",
+    "bindingHeld": "Association indisponible",
+    "parentPid": "PID du service",
+    "workerPid": "PID du processus de travail",
+    "startQa": "Démarrer le test",
+    "stopQa": "Arrêt sûr",
+    "checkingServices": "Vérification des services Windows…",
+    "startRequested": "Démarrage demandé",
+    "stopRequested": "Arrêt demandé",
+    "requestSubmitted": "Demande envoyée ; voir l'état réel ci-dessus.",
+    "servicesRefreshed": "Services actualisés. Activation en production suspendue.",
+    "servicesError": "État inconnu ou action refusée. Voir les détails techniques.",
+    "serviceMissing": "Service de test isolé non installé ; aucune action.",
+    "startAvailable": "Démarrage manuel de test vérifié disponible.",
+    "stopAvailable": "Propriétaire vérifié ; arrêt sûr disponible.",
+    "transition": "Service en transition ou non vérifié ; contrôles suspendus.",
+    "dependent": "Arrêtez d'abord le pont dépendant vérifié.",
+    "dependentNode": "Le nœud de test dépendant ne fonctionne pas.",
+    "unsynced": "Synchronisation du nœud incomplète ; pont bloqué.",
+    "ownerUnverified": "Impossible de vérifier le propriétaire ou le port d'écoute.",
+    "bindingInvalid": "Impossible de vérifier l'autorisation ou l'association du service.",
+    "accessDenied": "Autorisations insuffisantes pour le service Windows.",
+    "portUnavailable": "Port local requis indisponible.",
+    "technical": "Détails techniques (original)",
+    "checkingOs": "Vérification de Windows et des processus détenus…",
+    "osError": "Échec de l'observation ; état inconnu.",
+    "osScope": "Lecture seule : services de production et processus de cette interface. Les nœuds externes ne sont pas présumés arrêtés.",
+    "nodeRole": "Nœud",
+    "bridgeRole": "Pont",
+    "notOwned": "Aucun processus actif détenu par cette interface n'a été vérifié.",
+    "observedRunning": "Le processus détenu est signalé en cours d'exécution.",
+    "osConflict": "L'inscription existante appartient à un autre exécutable ; inchangée.",
+    "exitCode": "Code de sortie Windows",
+    "osLogin": "Connexion Windows"
+  },
+  "explorerCompact": {
+    "from": "Du:",
+    "to": "Au:",
+    "export": "Exporter:",
+    "reset": "Réinit.",
+    "fontSize": "Taille police:",
+    "address": "Adresse Kaspa",
+    "transactions": "Rechercher transactions",
+    "direction": "Sens",
+    "type": "Type",
+    "csv": "CSV",
+    "html": "HTML",
+    "pdf": "PDF"
+  },
   "kgwExplorerKcvNav": {
     "sections": "Sections de l’explorateur",
     "blocksTransactions": "Blocs et transactions",
@@ -10,6 +152,7 @@
     "title": "Vérification des contrats",
     "tagline": "Trouver une transaction ne prouve pas un contrat. Vérifiez les assertions séparément.",
     "search": "Rechercher des données Kaspa",
+    "inputPlaceholder": "Adresse Kaspa / identifiant de transaction ou covenant",
     "searchNote": "Utilise l’API configurée de KGW à la demande. Les résultats ne sont pas des preuves.",
     "type": "Type de recherche",
     "address": "Adresse Kaspa",
@@ -46,8 +189,10 @@
     "authorizedOutputs": "Sorties autorisées (tableau JSON)",
     "verifyClaim": "Vérifier l’assertion"
   },
-  "kgwSettingsNav": {"filesLogs": "Fichiers et journaux"},
-"actions": {
+  "kgwSettingsNav": {
+    "filesLogs": "Fichiers et journaux"
+  },
+  "actions": {
     "add": "Ajouter",
     "backup": "Sauvegarder",
     "browse": "Parcourir...",
@@ -158,13 +303,6 @@
       }
     }
   },
-  "analysis.counterparties": "Counterparties",
-  "analysis.counterparty": "Counterparty",
-  "analysis.incoming": "Incoming",
-  "analysis.net": "Net",
-  "analysis.noCounterpartyRowsAvailable": "No counterparty rows available.",
-  "analysis.outgoing": "Outgoing",
-  "analysis.transactions": "Transactions",
   "app": {
     "title": "Passerelle Kaspa"
   },
@@ -1836,7 +1974,6 @@
     "kaspaBridge": "Pont Kaspa",
     "topAddresses": "Adresses Principales"
   },
-  "tabs.analysis": "Analyse",
   "tabs.explorer": "Explorateur",
   "tabs.log": "Journal",
   "tabs.settings": "Paramètres",
@@ -2133,7 +2270,7 @@
             "tabs": "API and performance tabs"
           }
         },
-        "key": "api_key"
+        "key": "Clé API"
       },
       "english": {
         "en": "English (en)"
@@ -2231,7 +2368,7 @@
           "endpoints": "⊟ Kaspa API Endpoints"
         },
         "address": {
-          "sort": "Kaspa Address ↕"
+          "sort": "Adresse Kaspa ↕"
         }
       },
       "local": {
@@ -2300,7 +2437,7 @@
         "list": "Refresh List"
       },
       "name": {
-        "sort": "Name ↕"
+        "sort": "Nom ↕"
       },
       "add": {
         "edit": {
@@ -2311,15 +2448,15 @@
         "address": "Delete Address"
       },
       "last": {
-        "updated": "Last Updated: —"
+        "updated": "Dernière mise à jour : —"
       },
       "known": {
         "name": {
-          "sort": "Known Name ↕"
+          "sort": "Nom connu ↕"
         }
       },
       "balance": {
-        "sort": "Balance ↕"
+        "sort": "Solde ↕"
       },
       "loading": {
         "database": {
@@ -2336,6 +2473,11 @@
       },
       "managed": {
         "addresses": "Managed addresses"
+      },
+      "database": {
+        "scope": {
+          "help": "La sauvegarde et la restauration couvrent les quatre bases de données, y compris Transactions.sqlite. La suppression réinitialise uniquement la base DuckDB sélectionnée ; le registre SQLite est protégé contre la suppression."
+        }
       }
     },
     "top": {
@@ -2368,11 +2510,6 @@
       }
     }
   },
-  "ui.analysis.net": "Net",
-  "ui.analysis.reset.filter": "Réinitialiser le filtre",
-  "ui.analysis.save.as.csv": "Enregistrer en CSV",
-  "ui.analysis.save.as.html": "Enregistrer en HTML",
-  "ui.analysis.save.as.pdf": "Enregistrer en PDF",
   "ui.explorer.amount.kas.sort": "Montant (KAS) ↕",
   "ui.explorer.balance": "Solde :",
   "ui.explorer.date.time.sort": "Date/Heure ↕",
@@ -2438,12 +2575,6 @@
   "common.search": "Rechercher",
   "common.autoScroll": "Défilement automatique",
   "common.all": "TOUT",
-  "ui.analysis.address": "Adresse",
-  "ui.analysis.counterparty": "Contrepartie",
-  "ui.analysis.loadAddressPrompt": "Chargez une adresse pour voir l’analyse.",
-  "ui.analysis.last30Days": "30 derniers jours",
-  "ui.analysis.last90Days": "90 derniers jours",
-  "ui.analysis.lastYear": "Dernière année",
   "ui.explorer.noSavedAddresses": "Aucune adresse enregistrée",
   "bridge.inprocessNodeSettings.title": "In-Process Node Settings",
   "bridge.inprocessNodeSettings.description": "These node arguments are used only when Bridge Node Mode is In-Process. They are appended after the -- separator.",
@@ -2501,5 +2632,18 @@
   "bridge.autofixPorts.failedButton": "Correction automatique échouée",
   "bridge.autofixPorts.disabledButton": "Corriger les ports automatiquement",
   "bridge.autofixPorts.title": "Corriger les ports automatiquement",
-  "bridge.autofixPorts.changedPrefix": "Ports modifiés"
+  "bridge.autofixPorts.changedPrefix": "Ports modifiés",
+  "qa11": {
+    "databaseNav": {
+      "files": "Fichiers des bases de données",
+      "actions": "Actions"
+    }
+  },
+  "qa11.databaseRestore.confirm": "Restaurer la sauvegarde de bases de données la plus récente ? Les données actuelles seront conservées dans une sauvegarde de sécurité.",
+  "qa11.databaseClear.confirm": "Vider le cache de l’application ? Les adresses enregistrées et l’historique des transactions ne seront pas supprimés.",
+  "qa11.databaseClear.cancelled": "Vidage du cache annulé. Aucune donnée modifiée.",
+  "qa11.databaseClear.running": "Vidage du cache de l’application…",
+  "qa11.databaseClear.completed": "Lignes de cache supprimées : {count}.",
+  "qa11.databaseClear.unverified": "Impossible de vérifier le résultat. Actualisez la liste des bases de données.",
+  "qa11.databaseClear.failed": "Échec du vidage du cache"
 }

@@ -35,8 +35,21 @@ async fn main() {
     }
 }
 
+// This standalone binary has no profile store or TLS credentials. Never
+// forward a user-supplied URL to the plaintext client, even for diagnostics.
+fn local_probe_uri(endpoint: &str) -> Result<String, &'static str> {
+    const POLICY: &str = "KGW_RPC_REQUIRES_MTLS";
+    let value = endpoint.strip_prefix("grpc://").ok_or(POLICY)?;
+    let addr = value.parse::<std::net::SocketAddr>().map_err(|_| POLICY)?;
+    if !addr.ip().is_loopback() || addr.port() == 0 || value.contains('%') {
+        return Err(POLICY);
+    }
+    Ok(format!("grpc://{addr}"))
+}
+
 async fn probe(endpoint: &str, expected_network: &str) -> Result<String, String> {
-    let client = GrpcClient::connect(endpoint.to_string())
+    let endpoint = local_probe_uri(endpoint)?;
+    let client = GrpcClient::connect(endpoint.clone())
         .await
         .map_err(|error| format!("RPC connect failed for {endpoint}: {error}"))?;
 
@@ -82,4 +95,24 @@ async fn probe(endpoint: &str, expected_network: &str) -> Result<String, String>
         "tipCount": dag.tip_hashes.len()
     })
     .to_string())
+}
+
+#[cfg(test)]
+#[test]
+fn cli_diagnostic_uses_only_explicit_local_grpc_uris() {
+    for uri in ["grpc://127.0.0.1:16110", "grpc://[::1]:16110"] {
+        assert_eq!(local_probe_uri(uri).as_deref(), Ok(uri));
+    }
+    for uri in [
+        "grpc://localhost:16110",
+        "grpc://127.0.0.1:0",
+        "grpc://127.0.0.1:16110/path",
+        "grpc://[::1%0]:16110",
+        "grpc://[::ffff:127.0.0.1]:16110",
+        "grpc://192.0.2.1:16110",
+        "grpc://100.64.1.1:36229",
+        "https://127.0.0.1:16110",
+    ] {
+        assert_eq!(local_probe_uri(uri), Err("KGW_RPC_REQUIRES_MTLS"));
+    }
 }

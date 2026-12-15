@@ -333,6 +333,12 @@ pub fn explorer_cache_force_live_records(records: JsValue) {
 }
 
 fn reset_transaction_cache() {
+    // Prevent an older async day fetch from poisoning a new address/filter
+    // generation after the user changes the query or Force Fetch promotes.
+    let win = window();
+    let old_epoch = crate::js_number(&property(&win, "__kgwExplorerDayLoadEpoch"));
+    let next_epoch = if old_epoch.is_finite() { old_epoch + 1.0 } else { 1.0 };
+    set(&win, "__kgwExplorerDayLoadEpoch", &JsValue::from_f64(next_epoch));
     let cache: JsValue = Map::new().into();
     let offsets: JsValue = Map::new().into();
     let win = window();
@@ -393,6 +399,7 @@ fn selected_address(root: &JsValue) -> String {
 fn spawn_day_page_load(root: JsValue, status_text: String, day: String, offset: u32) {
     spawn_local(async move {
         let address = selected_address(&root);
+        let request_epoch = crate::js_number(&property(&window(), "__kgwExplorerDayLoadEpoch"));
         let key = page_cache_key(&day, offset);
         let loaded = crate::explorer_runtime::explorer_clean2_load_day_transaction_page(
             root.clone(),
@@ -402,28 +409,71 @@ fn spawn_day_page_load(root: JsValue, status_text: String, day: String, offset: 
         )
         .await;
 
+        // A completed request from a previous query must never write into
+        // the next query's page cache, even if the date string is the same.
+        let now_epoch = crate::js_number(&property(&window(), "__kgwExplorerDayLoadEpoch"));
+        if now_epoch != request_epoch || selected_address(&root) != address {
+            console_warn("[KGW Explorer] ignored stale day-page response");
+            return;
+        }
+
         let cache = transaction_cache();
         match loaded {
             Ok(rows) if Array::is_array(&rows) => {
                 map_set(&cache, &key, &rows);
             }
             Ok(_) => {
-                let empty: JsValue = Array::new().into();
-                map_set(&cache, &key, &empty);
+                // Never turn a malformed IPC reply into a successful empty page.
+                let marker = Object::new();
+                set(marker.as_ref(), "status", &JsValue::from_str("error"));
+                map_set(&cache, &key, marker.as_ref());
             }
             Err(error) => {
                 console_error(&format!(
                     "[KGW Explorer][clean2] day transaction page load failed: {}",
                     js_text(&error),
                 ));
-                let empty: JsValue = Array::new().into();
-                map_set(&cache, &key, &empty);
+                // An error is not zero transactions. Render explicit retry.
+                let marker = Object::new();
+                set(marker.as_ref(), "status", &JsValue::from_str("error"));
+                map_set(&cache, &key, marker.as_ref());
             }
         }
 
         let rows = property(&state(), "rows");
         let _ = render_summaries_impl(root, rows, status_text);
     });
+}
+
+fn append_day_retry(fragment: &JsValue, day: &str, offset: u32, reason: &str) {
+    let row = create_element("tr");
+    set(&row, "className", &JsValue::from_str("kgw-transaction-row"));
+    let cell = create_element("td");
+    let _ = call2(
+        &cell,
+        "setAttribute",
+        &JsValue::from_str("colspan"),
+        &JsValue::from_str("6"),
+    );
+    let label = create_element("span");
+    set(&label, "textContent", &JsValue::from_str(reason));
+    append(&cell, &label);
+    let button = create_element("button");
+    set(&button, "type", &JsValue::from_str("button"));
+    set(&button, "textContent", &JsValue::from_str("Retry day"));
+    set(
+        &property(&button, "dataset"),
+        "kgwRetryDay",
+        &JsValue::from_str(day),
+    );
+    set(
+        &property(&button, "dataset"),
+        "kgwRetryOffset",
+        &JsValue::from_f64(offset as f64),
+    );
+    append(&cell, &button);
+    append(&row, &cell);
+    append(fragment, &row);
 }
 
 fn append_day_pager(fragment: &JsValue, day: &str, total_count: u32, offset: u32, rows_len: u32) {
@@ -499,7 +549,7 @@ fn append_day_pager(fragment: &JsValue, day: &str, total_count: u32, offset: u32
 
 fn locale_number(value: f64) -> String {
     let source = JsValue::from_f64(value);
-    let rendered = call0(&source, "toLocaleString");
+    let rendered = call1(&source, "toLocaleString", &JsValue::from_str("en-US"));
     if present(&rendered) {
         js_text(&rendered)
     } else {
@@ -593,7 +643,7 @@ fn render_summaries_impl(
     let total_tr = create_element("tr");
     set(&total_tr, "className", &JsValue::from_str("kgw-total-row"));
     let total_html = format!(
-        "<td data-i18n=\"explorer.total\">Total</td><td>{} transactions</td><td></td><td>{}</td><td>{}</td><td></td>",
+        "<td title=\"Amount is net KAS; Value is gross USD transaction volume\">Total (net/gross)</td><td>{} transactions</td><td></td><td title=\"Net: incoming minus outgoing KAS\">{}</td><td title=\"Gross USD volume: incoming plus outgoing KAS at current price\">{}</td><td></td>",
         locale_number(total_count),
         format_kas(total_net_kas),
         format_usd(total_usd),
@@ -629,7 +679,7 @@ fn render_summaries_impl(
             &JsValue::from_str(&day),
         );
         let day_html = format!(
-            "<td>{sign} {}</td><td>{} transactions</td><td></td><td>{}</td><td>{}</td><td></td>",
+            "<td>{sign} {}</td><td>{} transactions</td><td></td><td title=\"Net KAS (incoming minus outgoing)\">{}</td><td title=\"Gross USD turnover (incoming plus outgoing)\">{}</td><td></td>",
             safe_text(&day),
             locale_number(count),
             format_kas(net_kas),
@@ -679,10 +729,25 @@ fn render_summaries_impl(
 
         let cached = map_get(&cache, &cache_key);
         if !Array::is_array(&cached) {
+            append_day_retry(
+                &fragment,
+                &day,
+                page_offset,
+                "Could not load day transactions. No data was removed. ",
+            );
             continue;
         }
 
         let cached_rows = Array::from(&cached);
+        if cached_rows.length() == 0 && total_count > 0 {
+            append_day_retry(
+                &fragment,
+                &day,
+                page_offset,
+                "Day summary has transactions but the detail page returned no rows. ",
+            );
+            continue;
+        }
         let current_price =
             crate::explorer_summary::explorer_summary_current_usd_price().unwrap_or(0.0);
         for tx in cached_rows.iter() {
@@ -840,6 +905,37 @@ fn render_summaries_impl(
         }) as Box<dyn FnMut(JsValue)>);
         let _ = call2(
             &row,
+            "addEventListener",
+            &JsValue::from_str("click"),
+            callback.as_ref().unchecked_ref(),
+        );
+        callback.forget();
+    }
+
+    // Retry is explicit. A failed or empty IPC page never becomes a false
+    // "Transactions 0-0 of N" entry, and the original DB stays unchanged.
+    for button in query_all(&body, "[data-kgw-retry-day]") {
+        let root_for_click = root.clone();
+        let status_for_click = status_text.clone();
+        let button_for_click = button.clone();
+        let callback = Closure::wrap(Box::new(move |_event: JsValue| {
+            let dataset = property(&button_for_click, "dataset");
+            let day = js_text(&property(&dataset, "kgwRetryDay"));
+            if day.is_empty() {
+                return;
+            }
+            let offset = crate::js_number(&property(&dataset, "kgwRetryOffset"))
+                .max(0.0)
+                .floor()
+                .min(u32::MAX as f64) as u32;
+            let cache = transaction_cache();
+            let _ = call1(&cache, "delete", &JsValue::from_str(&page_cache_key(&day, offset)));
+            let rows = property(&state(), "rows");
+            let _ = render_summaries_impl(root_for_click.clone(), rows, status_for_click.clone());
+            spawn_day_page_load(root_for_click.clone(), status_for_click.clone(), day, offset);
+        }) as Box<dyn FnMut(JsValue)>);
+        let _ = call2(
+            &button,
             "addEventListener",
             &JsValue::from_str("click"),
             callback.as_ref().unchecked_ref(),

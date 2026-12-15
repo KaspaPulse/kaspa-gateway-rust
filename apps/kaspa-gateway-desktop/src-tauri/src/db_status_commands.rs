@@ -77,28 +77,46 @@ fn file_status(
     }
 }
 
+fn database_status_blocking() -> Result<Vec<SettingsDatabaseStatusRow>, String> {
+    crate::db_state::with_repository_manager("settings.db_status", database_status_for_manager)
+}
+
 #[tauri::command]
-pub fn kgw_settings_database_status() -> Result<Vec<SettingsDatabaseStatusRow>, String> {
-    crate::db_state::with_database_manager("settings.db_status", database_status_for_manager)
+pub async fn kgw_settings_database_status() -> Result<Vec<SettingsDatabaseStatusRow>, String> {
+    tauri::async_runtime::spawn_blocking(database_status_blocking)
+        .await
+        .map_err(|error| format!("database status worker join failed: {error}"))?
 }
 
 fn database_status_for_manager(
     manager: &kaspa_gateway_db::DatabaseManager,
 ) -> Result<Vec<SettingsDatabaseStatusRow>, String> {
     let root = &manager.paths().root;
-    let address_count = manager
-        .addresses_repository()
+    // Status is an observation, not an initialization or repair operation.
+    // Count only the canonical existing address store; never manufacture a
+    // missing database just to populate the maintenance screen.
+    let address_details = if manager
+        .paths()
+        .addresses
+        .try_exists()
         .map_err(|error| error.to_string())?
-        .list()
-        .map_err(|error| error.to_string())?
-        .len();
+    {
+        let count = manager
+            .addresses_repository()
+            .map_err(|error| error.to_string())?
+            .count()
+            .map_err(|error| error.to_string())?;
+        format!("{count} addresses")
+    } else {
+        "address count unavailable: canonical database absent".to_string()
+    };
 
     let rows = vec![
         file_status(
             root,
             "Addresses.duckdb",
             &["Addresses.duckdb", "addresses.duckdb"],
-            format!("{address_count} addresses"),
+            address_details,
         ),
         file_status(
             root,
@@ -110,7 +128,13 @@ fn database_status_for_manager(
             root,
             "Transactions.duckdb",
             &["Transactions.duckdb", "transactions.duckdb"],
-            "transaction store".to_string(),
+            "DuckDB transaction store / indexes".to_string(),
+        ),
+        file_status(
+            root,
+            "Transactions.sqlite",
+            &["Transactions.sqlite", "transactions.sqlite"],
+            "historical transaction ledger (SQLite); included in backup / restore".to_string(),
         ),
     ];
 
@@ -133,7 +157,7 @@ fn db_operation_result(
         ok: true,
         message: message.into(),
         backup_path: backup_path.map(|p| p.display().to_string()),
-        rows: kgw_settings_database_status()?,
+        rows: database_status_blocking()?,
     })
 }
 
@@ -141,10 +165,22 @@ fn database_paths_for_root(root: &Path) -> Result<kaspa_gateway_db::DatabasePath
     kaspa_gateway_db::DatabasePaths::new(root).map_err(|error| error.to_string())
 }
 
+fn backup_manager_databases(
+    manager: &kaspa_gateway_db::DatabaseManager,
+    label: &str,
+) -> Result<PathBuf, String> {
+    // A fresh application can have the three DuckDB stores but no SQLite
+    // transaction ledger yet. Establish the canonical four-store snapshot
+    // before native backup validation. Drop the ledger connection before
+    // snapshotting, while retaining the caller's database-operation lock.
+    drop(manager.transactions_repository().map_err(|error| error.to_string())?);
+    kaspa_gateway_db::backup_restore::backup_databases(&manager.paths().root, label)
+        .map_err(|error| error.to_string())
+}
+
 fn backup_all_databases_with_label(label: &str) -> Result<PathBuf, String> {
     crate::db_state::with_database_manager("settings.db.backup", |manager| {
-        kaspa_gateway_db::backup_restore::backup_databases(&manager.paths().root, label)
-            .map_err(|error| error.to_string())
+        backup_manager_databases(manager, label)
     })
 }
 
@@ -154,9 +190,7 @@ fn parse_database_kind(value: &str) -> Result<kaspa_gateway_db::DatabaseKind, St
             Ok(kaspa_gateway_db::DatabaseKind::AppData)
         }
         "addresses" | "addresses.duckdb" => Ok(kaspa_gateway_db::DatabaseKind::Addresses),
-        "transactions" | "transactions.duckdb" | "transactions.sqlite" => {
-            Ok(kaspa_gateway_db::DatabaseKind::Transactions)
-        }
+        "transactions" | "transactions.duckdb" => Ok(kaspa_gateway_db::DatabaseKind::Transactions),
         other => Err(format!("unknown database kind: {other}")),
     }
 }
@@ -234,4 +268,107 @@ pub fn kgw_settings_database_delete(
         format!("Database deleted and reinitialized: {database}."),
         Some(backup),
     )
+}
+
+
+#[cfg(test)]
+mod scoped_status_tests {
+    use super::*;
+
+    fn private_manager(label: &str) -> kaspa_gateway_db::DatabaseManager {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "kgw-qa11-rc6-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        assert!(!root.exists());
+        let paths = database_paths_for_root(&root).expect("private paths");
+        kaspa_gateway_db::DatabaseManager::new(paths)
+    }
+
+    #[test]
+    fn backup_includes_lazy_sqlite_before_address_deletion_and_restores_records() {
+        use kaspa_gateway_db::AddressRecord;
+        let manager = private_manager("backup-before-ledger");
+        manager.initialize_all().expect("initial DuckDB schema");
+        assert!(!manager.paths().transactions_sqlite.exists());
+        let address = "kaspa:qz0yqq8z3twwgg7lq2mjzg6w4edqys45w2wslz7tym2tc6s84580vvx9zr44g";
+        {
+            let repo = manager.addresses_repository().expect("addresses");
+            let record = AddressRecord::new(address, "backup fixture".to_owned(), "mainnet")
+                .expect("record");
+            repo.upsert(&record).expect("save fixture");
+        }
+        {
+            let settings = manager.app_settings_repository().expect("settings");
+            settings.set("qa11.backup.fixture", "before").expect("save setting");
+        }
+        let backup = backup_manager_databases(&manager, "kgw-db-backup").expect("four-store backup");
+        for name in ["Addresses.duckdb", "AppData.duckdb", "Transactions.duckdb", "Transactions.sqlite"] {
+            assert!(backup.join(name).is_file(), "missing snapshot {name}");
+        }
+        assert!(manager.paths().transactions_sqlite.is_file());
+        {
+            let repo = manager.addresses_repository().expect("addresses");
+            repo.delete(address).expect("delete fixture");
+            assert_eq!(repo.count().expect("after delete"), 0);
+            let tx = manager.transactions_repository().expect("existing ledger");
+            tx.delete_for_address(address).expect("delete cached transactions");
+        }
+        {
+            let settings = manager.app_settings_repository().expect("settings");
+            settings.set("qa11.backup.fixture", "after").expect("mutate setting");
+        }
+        let restored = kaspa_gateway_db::backup_restore::restore_latest(&manager.paths().root)
+            .expect("strict compatible restore");
+        assert_eq!(
+            restored.restored_from.canonicalize().expect("canonical restored path"),
+            backup.canonicalize().expect("canonical pinned backup path"),
+            "restoration must target the exact original snapshot"
+        );
+        assert!(restored.safety_backup.join("Transactions.sqlite").is_file());
+        {
+            let repo = manager.addresses_repository().expect("restored address store");
+            let rows = repo.list().expect("restored records");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].address, address);
+            assert_eq!(rows[0].name, "backup fixture");
+        }
+        {
+            let settings = manager.app_settings_repository().expect("restored settings");
+            assert_eq!(settings.get("qa11.backup.fixture").unwrap().as_deref(), Some("before"));
+        }
+        std::fs::remove_dir_all(&manager.paths().root).expect("remove private test root");
+    }
+
+    #[test]
+    fn status_of_missing_databases_does_not_create_them() {
+        let manager = private_manager("missing");
+        let rows = database_status_for_manager(&manager).expect("status");
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|row| !row.exists && row.details == "missing"));
+        assert!(!manager.paths().root.exists());
+    }
+
+    #[test]
+    fn status_counts_existing_addresses_without_opening_unrelated_stores() {
+        let manager = private_manager("existing");
+        {
+            let repo = manager.addresses_repository().expect("address store");
+            assert_eq!(repo.count().expect("count"), 0);
+        }
+        let rows = database_status_for_manager(&manager).expect("status");
+        assert_eq!(rows.len(), 4);
+        let addresses = rows.iter().find(|row| row.file == "Addresses.duckdb").expect("addresses");
+        assert!(addresses.exists);
+        assert_eq!(addresses.details, "0 addresses");
+        assert_eq!(rows.iter().filter(|row| row.exists).count(), 1);
+        assert!(!manager.paths().app_data.exists());
+        assert!(!manager.paths().transactions.exists());
+        assert!(!manager.paths().transactions_sqlite.exists());
+        std::fs::remove_dir_all(&manager.paths().root).expect("remove private test root");
+    }
 }

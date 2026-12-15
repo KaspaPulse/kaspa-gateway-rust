@@ -191,12 +191,24 @@ fn launch_parallel_history_workers(
                     }).await;
                     return;
                 }
+                if count > page_limit {
+                    let _ = tx.send(ParallelHistoryEvent::Failed {
+                        lane, error: format!("API returned overfull accepted page lane={lane} page={page_no} rows={count} limit={page_limit}")
+                    }).await;
+                    return;
+                }
                 let next = page.next_before;
                 let reason = if count == 0 {
                     Some("empty_page")
                 } else if oldest.is_some_and(|ts| ts < lane_start) {
                     Some("crossed_verified_time_floor")
                 } else if next.is_none() {
+                    if count >= page_limit {
+                        let _ = tx.send(ParallelHistoryEvent::Failed {
+                            lane, error: format!("unverifiable accepted history: full parallel page without next cursor lane={lane} page={page_no} rows={count} limit={page_limit}")
+                        }).await;
+                        return;
+                    }
                     Some("no_next_page_header")
                 } else {
                     None
@@ -418,36 +430,53 @@ impl Drop for ForceRefreshStageGuard<'_> {
     }
 }
 
-struct ForceDeleteFirstGuard<'a> {
+struct ForceRevalidateGuard<'a> {
     repo: &'a TransactionsRepository,
-    deleted: i64,
+    address: String,
+    start_ms: i64,
+    end_ms: i64,
+    previous_scope_rows: i64,
     committed: bool,
 }
-impl<'a> ForceDeleteFirstGuard<'a> {
+impl<'a> ForceRevalidateGuard<'a> {
     fn begin(
         repo: &'a TransactionsRepository,
         address: &str,
         start_ms: i64,
         end_ms: i64,
     ) -> Result<Self, String> {
-        let deleted = repo
-            .begin_force_rebuild_scope(address, start_ms, end_ms)
-            .map_err(|e| format!("Force Fetch atomic predelete failed: {e}"))?;
+        let previous_scope_rows = repo
+            .begin_force_revalidate_scope(address, start_ms, end_ms)
+            .map_err(|e| format!("Force Fetch safe revalidate begin failed: {e}"))?;
         Ok(Self {
             repo,
-            deleted,
+            address: address.to_owned(),
+            start_ms,
+            end_ms,
+            previous_scope_rows,
             committed: false,
         })
     }
-    fn commit(&mut self) -> Result<(), String> {
+    fn mark_page(&self, rows: &[TransactionRecord]) -> Result<(), String> {
         self.repo
-            .complete_force_rebuild_scope()
-            .map_err(|e| format!("Force Fetch atomic savepoint commit failed: {e}"))?;
+            .mark_force_revalidate_seen_many(&self.address, rows)
+            .map_err(|e| format!("force page validation failed: {e}"))
+    }
+    fn seen_count(&self) -> Result<i64, String> {
+        self.repo
+            .force_revalidate_seen_count(&self.address)
+            .map_err(|e| format!("force seen-page proof failed: {e}"))
+    }
+    fn commit(&mut self) -> Result<i64, String> {
+        let removed = self
+            .repo
+            .complete_force_revalidate_scope(&self.address, self.start_ms, self.end_ms)
+            .map_err(|e| format!("Force Fetch finalize stale scope failed: {e}"))?;
         self.committed = true;
-        Ok(())
+        Ok(removed)
     }
 }
-impl Drop for ForceDeleteFirstGuard<'_> {
+impl Drop for ForceRevalidateGuard<'_> {
     fn drop(&mut self) {
         if !self.committed
             && let Err(error) = self.repo.rollback_force_rebuild_scope()
@@ -817,10 +846,10 @@ async fn sync_transactions_with_config(
             .end_ts
             .map(seconds_to_ms)
             .ok_or_else(|| "Force Fetch requires To Date".to_string())?;
-        let guard = ForceDeleteFirstGuard::begin(repo, &address, start_ms, end_ms)?;
+        let guard = ForceRevalidateGuard::begin(repo, &address, start_ms, end_ms)?;
         eprintln!(
-            "[KGW][transactions][FetchWorker] Force Fetch deleted old scoped rows within recoverable SQLite savepoint address={} deleted={} range={}..{}",
-            address, guard.deleted, start_ms, end_ms
+            "[KGW][transactions][FetchWorker] Force Fetch started immediate shared-page scan with protected original rows address={} previous_rows={} range={}..{}",
+            address, guard.previous_scope_rows, start_ms, end_ms
         );
         Some(guard)
     } else {
@@ -833,7 +862,9 @@ async fn sync_transactions_with_config(
     } else {
         None
     };
-    let deleted_before_fetch = force_rebuild.as_ref().map_or(0, |s| s.deleted);
+    // No physical predelete: accepted pages appear immediately and trusted
+    // rows remain safely recoverable on API failure or cancellation.
+    let deleted_before_fetch = 0;
     let mut existing_txids: HashSet<String> = HashSet::new();
 
     if request.force {
@@ -872,6 +903,13 @@ async fn sync_transactions_with_config(
 
     let mut fetched_from_api = 0usize;
     let mut accepted_for_range = 0usize;
+    // Diagnostics only: these counters cannot alter the fetch/commit path.
+    // Distinguish API response rows from unique in-range accepted records.
+    let mut skipped_unaccepted_total = 0usize;
+    let mut skipped_parallel_overlap_total = 0usize;
+    let mut skipped_requested_range_total = 0usize;
+    let mut skipped_existing_total = 0usize;
+    let mut skipped_transform_none_total = 0usize;
     let mut stored = 0usize;
     let mut pages = 0usize;
     let stopped_by_existing_txid = false;
@@ -1047,6 +1085,30 @@ async fn sync_transactions_with_config(
         pages += 1;
 
         let raw_count = page.transactions.len();
+        if raw_count > page_limit {
+            return Err(format!(
+                "API returned overfull accepted transaction page address={} page={} rows={} limit={}",
+                address, page_number, raw_count, page_limit
+            ));
+        }
+        let mut unique_page_ids = HashSet::with_capacity(raw_count);
+        for (index, raw) in page.transactions.iter().enumerate() {
+            let accepted = raw.get("is_accepted").and_then(Value::as_bool) == Some(true);
+            let id = transaction_id(raw);
+            if !accepted || block_time_seconds(raw) <= 0 || id.is_none() {
+                return Err(format!(
+                    "invalid accepted-only transaction page address={} page={} item={} accepted={} timestamp_valid={} id_present={}",
+                    address, page_number, index + 1, accepted,
+                    block_time_seconds(raw) > 0, id.is_some()
+                ));
+            }
+            if !unique_page_ids.insert(id.unwrap_or_default()) {
+                return Err(format!(
+                    "duplicate transaction within accepted page address={} page={} item={}",
+                    address, page_number, index + 1
+                ));
+            }
+        }
 
         if let Some(error) = transaction_sync_cancel_error(
             &cancellation_token,
@@ -1214,6 +1276,7 @@ async fn sync_transactions_with_config(
                 accepted_timestamps.push(block_time_seconds(raw));
             } else {
                 page_unaccepted_skipped += 1;
+                skipped_unaccepted_total += 1;
 
                 eprintln!(
                     "[KGW][transactions][FetchWorker][WARN] Accepted-only endpoint returned unaccepted tx address={} page={} item={}/{} txid={}",
@@ -1228,6 +1291,7 @@ async fn sync_transactions_with_config(
                 // Both independently paginated windows have an exclusive integer-second
                 // boundary. Never double-count transactions fetched on a crossing page.
                 if (lane == 0 && tx_timestamp <= split) || (lane == 1 && tx_timestamp > split) {
+                    skipped_parallel_overlap_total += 1;
                     continue;
                 }
             }
@@ -1241,13 +1305,14 @@ async fn sync_transactions_with_config(
                     .map(|start| tx_timestamp < start)
                     .unwrap_or(false)
             {
+                skipped_requested_range_total += 1;
                 continue;
             }
-
             if let Some(txid) = transaction_id(raw)
                 && existing_txids.contains(&txid)
             {
                 page_existing_skipped += 1;
+                skipped_existing_total += 1;
                 continue;
             }
 
@@ -1257,6 +1322,7 @@ async fn sync_transactions_with_config(
                 Ok(Some(record)) => record,
                 Ok(None) => {
                     page_transform_none += 1;
+                    skipped_transform_none_total += 1;
 
                     eprintln!(
                         "[KGW][transactions][FetchWorker] Tx transform none address={} page={} item={}/{} txid={} elapsed_ms={}",
@@ -1388,6 +1454,9 @@ async fn sync_transactions_with_config(
                 }
             };
 
+            if let Some(guard) = force_rebuild.as_ref() {
+                guard.mark_page(&page_records)?;
+            }
             stored += inserted;
             page_stored += inserted;
 
@@ -1548,6 +1617,16 @@ async fn sync_transactions_with_config(
                 ));
             }
 
+            if before > 0 && next_before >= before {
+                if let Some(handle) = next_prefetch.take() {
+                    handle.abort();
+                }
+                return Err(format!(
+                    "non-descending accepted transaction cursor address={} page={} before={} next_before={}",
+                    address, page_number, before, next_before
+                ));
+            }
+
             if min_after_ms > 0 && next_before <= min_after_ms {
                 stop_reason = format!("requested_date_floor_reached:page={page_number}");
                 if let Some(handle) = next_prefetch.take() {
@@ -1573,6 +1652,19 @@ async fn sync_transactions_with_config(
             after = min_after_ms;
             prefetched_page = next_prefetch.take();
         } else {
+            // OP611: A full page with no continuation cursor is ambiguous,
+            // not proof that the upstream history is complete. Fail closed for
+            // BOTH Fetch and Force Fetch; the latter's SAVEPOINT rolls back
+            // all provisional changes and preserves the trusted old history.
+            if raw_count >= page_limit {
+                if let Some(handle) = next_prefetch.take() {
+                    handle.abort();
+                }
+                return Err(format!(
+                    "unverifiable accepted transaction history: full page without next cursor address={} page={} rows={} page_limit={}",
+                    address, page_number, raw_count, page_limit
+                ));
+            }
             stop_reason = format!("no_next_page_header:{page_number}");
             if let Some(handle) = next_prefetch.take() {
                 handle.abort();
@@ -1663,9 +1755,31 @@ async fn sync_transactions_with_config(
         }
         let guard = force_rebuild
             .as_mut()
-            .ok_or_else(|| "Force Fetch atomic rebuild guard missing".to_string())?;
-        guard.commit()?;
-        stored = rebuilt;
+            .ok_or_else(|| "Force Fetch revalidate guard missing".to_string())?;
+        let seen = guard.seen_count()?;
+        if seen < local_loaded as i64 || seen == 0 && local_loaded > 0 {
+            return Err(format!(
+                "Force Fetch failed safely: API verified {} unique transactions, existing {} address={}",
+                seen, local_loaded, address
+            ));
+        }
+        let stale_removed = guard.commit()?;
+        stored = repo
+            .count_filtered_for_address(TransactionFilter {
+                address: &address,
+                start_ms: request.start_ts.map(seconds_to_ms),
+                end_ms: request.end_ts.map(seconds_to_ms),
+                tx_type: None,
+                direction: None,
+                search: None,
+                limit: None,
+                offset: None,
+            })
+            .map_err(|e| format!("Force Fetch verified post-commit count failed: {e}"))?;
+        eprintln!(
+            "[KGW][transactions][FetchWorker] Force Fetch replaced in-place after complete scan address={} unique_verified={} stale_removed={} total_rows={}",
+            address, seen, stale_removed, stored
+        );
 
         emit_transaction_sync_progress(TransactionSyncProgress {
             address: address.clone(),
@@ -1697,6 +1811,31 @@ async fn sync_transactions_with_config(
         local_loaded,
         deleted_before_fetch,
         stop_reason
+    );
+
+    // A subsequent Force Fetch can explain its fetched-vs-accepted delta
+    // exactly from the captured log; the old historical delta cannot be
+    // reverse-engineered without the original API response pages.
+    let categorized_skipped = skipped_unaccepted_total
+        .saturating_add(skipped_parallel_overlap_total)
+        .saturating_add(skipped_requested_range_total)
+        .saturating_add(skipped_existing_total)
+        .saturating_add(skipped_transform_none_total);
+    let fetched_less_accepted = fetched_from_api.saturating_sub(accepted_for_range);
+    eprintln!(
+        "[KGW][transactions][FetchWorker] R300 exclusion audit address={} fetched={} accepted={} difference={} categorized={} unaccepted={} parallel_overlap={} outside_requested_range={} already_present={} transform_none={} unresolved={} reconciliation_ok={}",
+        address,
+        fetched_from_api,
+        accepted_for_range,
+        fetched_less_accepted,
+        categorized_skipped,
+        skipped_unaccepted_total,
+        skipped_parallel_overlap_total,
+        skipped_requested_range_total,
+        skipped_existing_total,
+        skipped_transform_none_total,
+        fetched_less_accepted.saturating_sub(categorized_skipped),
+        categorized_skipped == fetched_less_accepted,
     );
 
     Ok(TransactionSyncSummary {
@@ -2523,7 +2662,7 @@ mod tests {
             .await
             .expect_err("repeated cursor must fail closed");
             server.join().expect("cycle server");
-            assert!(error.contains("cursor cycle detected"));
+            assert!(error.contains("non-descending accepted transaction cursor"), "{error}");
 
             let rows = repo
                 .list_for_address(SYNC_TARGET, 10)
@@ -2550,7 +2689,10 @@ mod tests {
                 .await
                 .expect_err("incomplete force refresh must not promote at max-pages");
             server.join().expect("max-pages server");
-            assert!(error.contains("did not prove completeness before max_pages"));
+            assert!(
+                error.contains("force refresh did not prove completeness"),
+                "{error}"
+            );
 
             let rows = repo
                 .list_for_address(SYNC_TARGET, 10)
@@ -2686,9 +2828,12 @@ mod bounded_history_parallel_tests {
     fn no_parallel_on_force_incremental_ambiguous_or_small() {
         let start = 1_650_000_000_i64;
         let end = start + 540 * 86_400;
+        // Bounded Force is explicitly allowed to use two proven API lanes
+        // even for a previously empty wallet; this is not an incremental
+        // unbounded scan. Keep checking the exact time split.
         assert_eq!(
             verified_parallel_window_split(&request(Some(start), Some(end), true), 0, 500, 10000),
-            None
+            Some(end - 180 * 86_400)
         );
         assert_eq!(
             verified_parallel_window_split(&request(Some(start), Some(end), false), 1, 500, 10000),

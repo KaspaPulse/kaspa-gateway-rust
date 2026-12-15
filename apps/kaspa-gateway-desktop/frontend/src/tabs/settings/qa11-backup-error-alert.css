@@ -1,0 +1,48 @@
+/* QA11 test candidate: an error banner only; normal Settings layout is unchanged. */
+#settings .database-panel { position: relative; }
+#settings .database-panel .kgw-db-failure-alert[hidden] { display: none !important; }
+#settings .database-panel .kgw-db-failure-alert {
+  position: absolute;
+  z-index: 60;
+  inset-inline: 8px;
+  top: 30px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-height: min(120px, 34vh);
+  min-height: 30px;
+  overflow: auto;
+  padding: 8px 10px;
+  color: #ffe9e9;
+  background: #5e2028;
+  border: 1px solid #ff8794;
+  border-radius: 7px;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, .22);
+  text-align: start;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  font-size: 12px;
+}
+#settings .database-panel .kgw-db-failure-message { flex: 1 1 auto; min-width: 0; }
+#settings .database-panel .kgw-db-failure-close {
+  flex: 0 0 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  font: inherit;
+  font-size: 18px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid rgba(255,255,255,.5);
+  border-radius: 4px;
+  cursor: pointer;
+}
+@media (max-width: 850px) {
+  #settings .database-panel .kgw-db-failure-alert {
+    top: 28px;
+    max-height: min(92px, 26vh);
+    font-size: 11px;
+    padding: 5px 7px;
+  }
+}

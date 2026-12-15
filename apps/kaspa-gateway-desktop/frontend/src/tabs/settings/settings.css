@@ -1160,10 +1160,11 @@
   align-items: center !important;
   gap: 4px !important;
   padding: 3px 8px !important;
-  overflow-x: auto !important;
+  overflow-x: hidden !important;
   overflow-y: hidden !important;
   min-height: 0 !important;
-  scrollbar-width: thin;
+  min-width: 0 !important;
+  flex-wrap: nowrap !important;
 }
 #settings.settings-flat-v2 .kgw-settings-unified-tabs .settings-python-outer-tab {
   flex: 0 0 auto !important;
@@ -1287,4 +1288,519 @@
 #settings.settings-flat-v2 .settings-python-panel[data-settings-panel="performance-settings"] .perf-row {
   min-height: 30px !important;
   gap: 8px !important;
+}
+
+/* R300 Settings full audit: keep six real navigation targets visible without scrollbars. */
+#settings.settings-flat-v2 .kgw-settings-unified-tabs {
+  display: grid !important;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+  align-items: stretch !important;
+  overflow: hidden !important;
+  min-width: 0 !important;
+  gap: 5px !important;
+}
+#settings.settings-flat-v2 .kgw-settings-unified-tabs .settings-python-outer-tab {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 3px 4px !important;
+  font-size: clamp(10px, 0.8vw, 12px) !important;
+  line-height: 1.15 !important;
+  text-align: center !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+}
+#settings.settings-flat-v2 .database-panel {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 10px !important;
+}
+#settings.settings-flat-v2 .database-panel .database-table-shell {
+  height: auto !important;
+  min-height: 0 !important;
+  flex: 0 0 auto !important;
+  overflow: visible !important;
+}
+#settings.settings-flat-v2 .database-panel .python-table {
+  table-layout: fixed !important;
+  width: 100% !important;
+}
+#settings.settings-flat-v2 .database-panel .python-table th,
+#settings.settings-flat-v2 .database-panel .python-table td {
+  padding: 10px 8px !important;
+  text-align: left !important;
+  text-overflow: ellipsis !important;
+}
+#settings.settings-flat-v2 .database-panel .python-table th:nth-child(4),
+#settings.settings-flat-v2 .database-panel .python-table td:nth-child(4) {
+  width: auto !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+}
+#settings.settings-flat-v2 .database-panel .database-action-row {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+  white-space: normal !important;
+}
+#settings.settings-flat-v2 .database-scope-help {
+  display: block !important;
+  margin: 0 !important;
+  padding: 8px 10px !important;
+  border-inline-start: 3px solid #5db8ad !important;
+  font-size: 12px !important;
+  line-height: 1.35 !important;
+  overflow-wrap: anywhere !important;
+}
+@media (max-width: 800px) {
+  #settings.settings-flat-v2 .kgw-settings-unified-tabs { gap: 2px !important; padding: 3px !important; }
+  #settings.settings-flat-v2 .kgw-settings-unified-tabs .settings-python-outer-tab {
+    padding: 2px !important;
+    font-size: 10px !important;
+  }
+  #settings.settings-flat-v2 .database-panel .python-table th,
+  #settings.settings-flat-v2 .database-panel .python-table td {
+    font-size: 11px !important;
+    padding: 7px 3px !important;
+  }
+  #settings.settings-flat-v2 .database-panel .python-table th:nth-child(1),
+  #settings.settings-flat-v2 .database-panel .python-table td:nth-child(1) { width: 22% !important; }
+  #settings.settings-flat-v2 .database-panel .python-table th:nth-child(2),
+  #settings.settings-flat-v2 .database-panel .python-table td:nth-child(2) { width: 16% !important; }
+  #settings.settings-flat-v2 .database-panel .python-table th:nth-child(3),
+  #settings.settings-flat-v2 .database-panel .python-table td:nth-child(3) { width: 28% !important; }
+}
+
+/* R300 Settings: real content paging, not hidden scrollbars. Each page is reachable. */
+#settings.settings-flat-v2 .settings-mini-pages {
+ display:flex !important;flex-wrap:wrap !important;align-items:center !important;
+ gap:6px !important;margin:2px 0 8px !important;min-height:28px !important;
+}
+#settings.settings-flat-v2 .settings-mini-pages label {
+ display:inline-flex !important;align-items:center !important;gap:4px !important;
+ padding:5px 8px !important;min-width:0 !important;white-space:normal !important;
+ cursor:pointer !important;border:1px solid var(--kgw-global-border,rgba(148,163,184,.4)) !important;
+ border-radius:5px !important;font-size:11px !important;line-height:1.2 !important;
+}
+#settings.settings-flat-v2 .settings-mini-pages input[type="radio"] {
+ margin:0 !important;flex:0 0 auto !important;accent-color:var(--kgw-global-accent,#65cabd) !important;
+}
+#settings.settings-flat-v2 [data-settings-panel="display-settings"]:has(input[name="settingsDisplayPage"][value="preferences"]:checked) #kgwRemoteSettings {
+ display:none !important;
+}
+#settings.settings-flat-v2 [data-settings-panel="display-settings"]:has(input[name="settingsDisplayPage"][value="remote"]:checked) .display-group {
+ display:none !important;
+}
+#settings.settings-flat-v2 [data-settings-panel="display-settings"] .settings-mini-pages { margin-bottom:6px !important; }
+#settings.settings-flat-v2 [data-settings-panel="display-settings"] #kgwRemoteSettings {
+ max-height:calc(100% - 42px) !important;min-height:0 !important;overflow:hidden !important;
+}
+#settings.settings-flat-v2 .api-tree-group .endpoint-catalog-page { display:none !important; }
+#settings.settings-flat-v2 .api-tree-group:has(input[name="settingsEndpointPage"][value="base"]:checked) .endpoint-catalog-page[data-endpoint-page="base"],
+#settings.settings-flat-v2 .api-tree-group:has(input[name="settingsEndpointPage"][value="kaspa-a"]:checked) .endpoint-catalog-page[data-endpoint-page="kaspa-a"],
+#settings.settings-flat-v2 .api-tree-group:has(input[name="settingsEndpointPage"][value="kaspa-b"]:checked) .endpoint-catalog-page[data-endpoint-page="kaspa-b"],
+#settings.settings-flat-v2 .api-tree-group:has(input[name="settingsEndpointPage"][value="explorer"]:checked) .endpoint-catalog-page[data-endpoint-page="explorer"],
+#settings.settings-flat-v2 .api-tree-group:has(input[name="settingsEndpointPage"][value="external"]:checked) .endpoint-catalog-page[data-endpoint-page="external"] {
+ display:block !important;
+}
+#settings.settings-flat-v2 .api-tree-group .endpoint-tree {overflow:hidden !important;min-height:0 !important;flex:0 1 auto !important;}
+#settings.settings-flat-v2 .api-tree-group {min-height:0 !important;min-width:0 !important;}
+#settings.settings-flat-v2 [data-settings-panel="files-logs"] .paths-group,
+#settings.settings-flat-v2 [data-settings-panel="files-logs"] .path-grid {
+ min-width:0 !important;max-width:100% !important;width:100% !important;
+ box-sizing:border-box !important;
+}
+#settings.settings-flat-v2 [data-settings-panel="files-logs"] .path-grid {
+ grid-template-columns:minmax(100px,120px) minmax(0,1fr) 34px 34px !important;
+ gap:5px 4px !important;overflow:hidden !important;
+}
+#settings.settings-flat-v2 [data-settings-panel="files-logs"] .path-grid input {
+ width:100% !important;min-width:0 !important;max-width:100% !important;
+ box-sizing:border-box !important;
+}
+#settings.settings-flat-v2 [data-settings-panel="files-logs"] .path-grid button {
+ min-width:0 !important;max-width:34px !important;width:34px !important;padding:0 !important;
+}
+#settings.settings-flat-v2 .manage-addresses-panel {
+ height:100% !important;min-height:0 !important;
+ display:grid !important;grid-template-rows:auto auto minmax(0,1fr) auto !important;
+ gap:5px !important;overflow:hidden !important;padding:8px !important;
+}
+#settings.settings-flat-v2 .manage-addresses-panel .address-form-row {
+ display:grid !important;grid-template-columns:minmax(40px,auto) minmax(0,.8fr) minmax(90px,auto) minmax(0,1.6fr) !important;
+ gap:4px 6px !important;width:100% !important;min-width:0 !important;height:auto !important;
+}
+#settings.settings-flat-v2 .manage-addresses-panel .address-form-row input,
+#settings.settings-flat-v2 #settingsAddressValue,
+#settings.settings-flat-v2 #settingsAddressName {
+ width:100% !important;max-width:100% !important;min-width:0 !important;
+ box-sizing:border-box !important;
+}
+#settings.settings-flat-v2 .manage-addresses-panel .address-action-row {
+ display:flex !important;flex-wrap:wrap !important;white-space:normal !important;
+ gap:4px !important;height:auto !important;
+}
+#settings.settings-flat-v2 .manage-addresses-panel .address-action-row button,
+#settings.settings-flat-v2 .manage-addresses-panel .address-export-row button {
+ padding:4px 8px !important;min-height:28px !important;max-height:34px !important;
+}
+#settings.settings-flat-v2 .manage-addresses-panel .address-table-shell {
+ height:100% !important;min-height:0 !important;max-height:100% !important;
+ flex:1 1 auto !important;overflow:hidden !important;
+}
+#settings.settings-flat-v2 .manage-addresses-panel .address-export-row {
+ margin:0 !important;height:auto !important;min-height:30px !important;
+ display:flex !important;justify-content:flex-end !important;gap:6px !important;
+}
+@media (max-width:1100px) {
+ #settings.settings-flat-v2 .manage-addresses-panel .address-form-row {
+   grid-template-columns:minmax(80px,auto) minmax(0,1fr) !important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="files-logs"] .general-bottom-grid {
+   grid-template-columns:minmax(0,1fr) !important;gap:6px !important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="files-logs"] .advanced-group,
+ #settings.settings-flat-v2 [data-settings-panel="files-logs"] .paths-group {
+   height:auto !important;min-height:0 !important;max-width:100% !important;
+ }
+}
+
+/* R300 responsive audit phase 6: no clipped controls at effective zoom sizes. */
+#settings.settings-flat-v2 [data-settings-panel="display-settings"] .display-grid>.settings-subgroup {display:none!important;}
+#settings.settings-flat-v2 [data-settings-panel="display-settings"]:has(input[name="settingsDisplayPage"][value="languages"]:checked) .display-grid>.settings-subgroup:nth-child(1),
+#settings.settings-flat-v2 [data-settings-panel="display-settings"]:has(input[name="settingsDisplayPage"][value="currencies"]:checked) .display-grid>.settings-subgroup:nth-child(2),
+#settings.settings-flat-v2 [data-settings-panel="display-settings"]:has(input[name="settingsDisplayPage"][value="tabs"]:checked) .display-grid>.settings-subgroup:nth-child(3) {display:block!important;}
+#settings.settings-flat-v2 [data-settings-panel="display-settings"]:not(:has(input[name="settingsDisplayPage"][value="remote"]:checked)) #kgwRemoteSettings {display:none!important;}
+#settings.settings-flat-v2 [data-settings-panel="display-settings"] .display-group {
+ display:block!important;max-height:calc(100% - 38px)!important;min-height:0!important;
+ height:auto!important;overflow:hidden!important;padding:7px!important;
+}
+#settings.settings-flat-v2 [data-settings-panel="display-settings"] .display-grid {
+ display:grid!important;grid-template-columns:minmax(0,1fr)!important;height:auto!important;
+ min-height:0!important;max-height:100%!important;overflow:hidden!important;
+}
+#settings.settings-flat-v2 [data-settings-panel="display-settings"] .display-grid .settings-subgroup {
+ height:auto!important;min-height:0!important;max-height:100%!important;
+}
+#settings.settings-flat-v2 [data-settings-panel="api-settings"] .api-tree-group {
+ display:flex!important;flex-direction:column!important;
+ gap:4px!important;height:100%!important;min-height:0!important;
+}
+#settings.settings-flat-v2 [data-settings-panel="api-settings"] .api-tree-group .endpoint-tree {
+ display:block!important;overflow:hidden!important;flex:0 1 auto!important;
+ height:auto!important;max-height:none!important;min-height:0!important;
+}
+#settings.settings-flat-v2 [data-settings-panel="api-settings"] .api-tree-group #settingsResetSelectedEndpoint {
+ flex:0 0 auto!important;min-height:29px!important;
+}
+#settings.settings-flat-v2 [data-settings-panel="api-settings"] .settings-api-pane-nav {
+ display:none!important;
+}
+#settings.settings-flat-v2 [data-settings-panel="performance-settings"]>.settings-performance-page-nav {
+ display:none!important;
+}
+@media (max-width:850px), (max-height:560px) {
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]>.settings-api-pane-nav {
+   display:flex!important;margin-bottom:5px!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .api-settings-grid {
+   display:grid!important;grid-template-columns:minmax(0,1fr)!important;
+   height:calc(100% - 42px)!important;gap:0!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiPane"][value="list"]:checked) .edit-endpoint-group,
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiPane"][value="edit"]:checked) .api-left-column {
+   display:none!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .api-left-column {
+   display:grid!important;grid-template-rows:auto minmax(0,1fr)!important;
+   min-width:0!important;gap:5px!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .api-profile-group {
+   min-height:0!important;height:auto!important;padding:5px!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .edit-endpoint-group {
+   min-height:0!important;height:auto!important;padding:5px!important;
+   overflow:hidden!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="performance-settings"]>.settings-performance-page-nav {
+   display:flex!important;margin-bottom:5px!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="performance-settings"]>.perf-group {
+   display:none!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="performance-settings"]:has(input[name="settingsPerformancePage"][value="first"]:checked)>.perf-group:nth-of-type(1),
+ #settings.settings-flat-v2 [data-settings-panel="performance-settings"]:has(input[name="settingsPerformancePage"][value="first"]:checked)>.perf-group:nth-of-type(2),
+ #settings.settings-flat-v2 [data-settings-panel="performance-settings"]:has(input[name="settingsPerformancePage"][value="second"]:checked)>.perf-group:nth-of-type(3),
+ #settings.settings-flat-v2 [data-settings-panel="performance-settings"]:has(input[name="settingsPerformancePage"][value="second"]:checked)>.perf-group:nth-of-type(4) {
+   display:block!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="performance-settings"]>.perf-group {
+   height:auto!important;min-height:0!important;max-height:none!important;
+   margin:4px 0!important;padding:5px!important;overflow:hidden!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="files-logs"] .path-grid {
+   grid-template-rows:repeat(4,27px)!important;
+   grid-auto-rows:27px!important;
+   min-height:116px!important;gap:2px 3px!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="files-logs"] .advanced-group,
+ #settings.settings-flat-v2 [data-settings-panel="files-logs"] .paths-group {
+   padding:4px 7px!important;
+ }
+}
+@media (max-width:700px) {
+ #settings.settings-flat-v2 .settings-mini-pages label {font-size:10px!important;padding:3px 5px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .api-tree-group .settings-endpoint-page-nav label {padding:2px 4px!important;}
+}
+
+/* Phase 7: profile/list/edit are three separate pages on compact displays. */
+@media (max-width:850px), (max-height:560px) {
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiPane"][value="profiles"]:checked) .edit-endpoint-group,
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiPane"][value="profiles"]:checked) .api-tree-group,
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiPane"][value="list"]:checked) .api-profile-group {
+  display:none!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiPane"][value="profiles"]:checked) .api-left-column,
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiPane"][value="list"]:checked) .api-left-column {
+  display:block!important;min-height:0!important;height:100%!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiPane"][value="list"]:checked) .api-tree-group {
+  height:100%!important;max-height:100%!important;min-height:0!important;
+ }
+ #settings.settings-flat-v2 .settings-python-panel[data-settings-panel="api-settings"].active,
+ #settings.settings-flat-v2 .settings-python-panel[data-settings-panel="display-settings"].active,
+ #settings.settings-flat-v2 .settings-python-panel[data-settings-panel="performance-settings"].active,
+ #settings.settings-flat-v2 .settings-python-panel[data-settings-panel="files-logs"].active {
+   padding:4px 6px 4px!important;
+ }
+}
+
+/* Phase 8: eliminate final 7px navigation/layout overflow without hiding fields. */
+@media (max-width:850px), (max-height:560px) {
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .api-settings-grid {
+   height:calc(100% - 54px)!important;
+ }
+}
+
+/* R300 phase 9: never clip remote actions, endpoint tree, or editor fields. */
+#settings.settings-flat-v2 .settings-remote-page-nav,
+#settings.settings-flat-v2 .settings-api-editor-nav {display:flex!important;flex-wrap:wrap!important;min-height:22px!important;gap:4px!important;margin:0 0 4px!important;}
+#settings.settings-flat-v2 .settings-remote-page-nav label,
+#settings.settings-flat-v2 .settings-api-editor-nav label {font-size:11px!important;padding:2px 6px!important;min-height:22px!important;}
+#settings.settings-flat-v2 #kgwRemoteSettings .kgw-remote-choice {display:flex!important;flex-wrap:wrap!important;gap:4px!important;min-width:0!important;}
+#settings.settings-flat-v2 #kgwRemoteSettings .kgw-remote-choice button {max-width:100%!important;white-space:normal!important;line-height:1.2!important;padding:4px 7px!important;}
+#settings.settings-flat-v2 #kgwRemoteSettings:has(input[name="settingsRemotePage"][value="configuration"]:checked) .kgw-remote-actions,
+#settings.settings-flat-v2 #kgwRemoteSettings:has(input[name="settingsRemotePage"][value="configuration"]:checked) #kgwRemoteStatus {display:none!important;}
+#settings.settings-flat-v2 #kgwRemoteSettings:has(input[name="settingsRemotePage"][value="controls"]:checked) .kgw-remote-settings-grid,
+#settings.settings-flat-v2 #kgwRemoteSettings:has(input[name="settingsRemotePage"][value="controls"]:checked) > p {display:none!important;}
+#settings.settings-flat-v2 #kgwRemoteSettings .kgw-remote-actions {display:flex!important;flex-wrap:wrap!important;gap:4px!important;}
+#settings.settings-flat-v2 #kgwRemoteSettings .kgw-remote-actions button {padding:3px 6px!important;min-height:25px!important;}
+#settings.settings-flat-v2 #kgwRemoteSettings > p {margin:3px 0!important;line-height:1.2!important;font-size:11px!important;}
+#settings.settings-flat-v2 .settings-api-editor-nav {display:none!important;}
+@media (max-width:850px), (max-height:560px) {
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .settings-endpoint-page-nav {display:flex!important;flex-wrap:nowrap!important;gap:2px!important;min-height:22px!important;overflow:hidden!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .settings-endpoint-page-nav label {flex:0 1 auto!important;padding:2px 4px!important;min-width:0!important;white-space:nowrap!important;font-size:10px!important;min-height:21px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .settings-endpoint-page-nav input {width:11px!important;height:11px!important;min-width:11px!important;flex:0 0 11px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .api-tree-group {padding:4px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .endpoint-tree {padding:2px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .endpoint-tree .tree-row {height:15px!important;min-height:15px!important;line-height:15px!important;font-size:11px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .endpoint-tree .tree-section {height:15px!important;min-height:15px!important;line-height:15px!important;font-size:11px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .settings-api-editor-nav {display:flex!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .edit-endpoint-group {display:block!important;box-sizing:border-box!important;height:100%!important;min-width:0!important;padding:4px 7px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .edit-endpoint-group > label,
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .edit-endpoint-group > input {display:block!important;width:100%!important;max-width:100%!important;height:auto!important;min-height:0!important;box-sizing:border-box!important;margin:3px 0!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .edit-endpoint-group > input {min-height:27px!important;height:27px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .edit-endpoint-group .url-components {padding:4px 7px!important;margin:2px 0!important;height:auto!important;min-height:0!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .edit-endpoint-group .url-grid {gap:3px 4px!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiEditPage"][value="identity"]:checked) .edit-endpoint-group > .url-components,
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiEditPage"][value="identity"]:checked) .edit-endpoint-group > label[for="settingsApiPreview"],
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiEditPage"][value="identity"]:checked) .edit-endpoint-group > #settingsApiPreview {display:none!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiEditPage"][value="url"]:checked) .edit-endpoint-group > label[for="settingsApiKey"],
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiEditPage"][value="url"]:checked) .edit-endpoint-group > #settingsApiKey,
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiEditPage"][value="url"]:checked) .edit-endpoint-group > label[for="settingsApiDescription"],
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"]:has(input[name="settingsApiEditPage"][value="url"]:checked) .edit-endpoint-group > #settingsApiDescription {display:none!important;}
+ #settings.settings-flat-v2 [data-settings-panel="display-settings"] #kgwRemoteSettings {max-height:calc(100% - 46px)!important;padding:5px 7px!important;}
+}
+
+/* R300 phase 10: keep help accessible and fit endpoint final rows at 150%. */
+#settings.settings-flat-v2 #kgwRemoteSettings:has(input[name="settingsRemotePage"][value="help"]:checked) .kgw-remote-settings-grid,
+#settings.settings-flat-v2 #kgwRemoteSettings:has(input[name="settingsRemotePage"][value="help"]:checked) .kgw-remote-actions,
+#settings.settings-flat-v2 #kgwRemoteSettings:has(input[name="settingsRemotePage"][value="help"]:checked) #kgwRemoteStatus {display:none!important;}
+@media (max-width:850px), (max-height:560px) {
+ #settings.settings-flat-v2 #kgwRemoteSettings:has(input[name="settingsRemotePage"][value="configuration"]:checked) > p {display:none!important;}
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .settings-endpoint-page-nav {
+   margin:0 0 2px!important;padding:0!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .endpoint-tree .tree-row {
+   height:13px!important;min-height:13px!important;line-height:13px!important;
+   font-size:10.5px!important;
+ }
+ #settings.settings-flat-v2 [data-settings-panel="api-settings"] .endpoint-tree .tree-section {
+   height:13px!important;min-height:13px!important;line-height:13px!important;
+   font-size:10.5px!important;
+ }
+}
+
+/* R300_QA6_FIX: ensure every database cell, note, and action remains legible. */
+#settings.settings-flat-v2 .database-panel { gap: 6px !important; padding: 8px 10px !important; }
+#settings.settings-flat-v2 .database-panel .python-table th,
+#settings.settings-flat-v2 .database-panel .python-table td {
+  padding: 6px 7px !important; line-height: 1.25 !important;
+}
+#settings.settings-flat-v2 .database-panel .python-table th:nth-child(1),
+#settings.settings-flat-v2 .database-panel .python-table td:nth-child(1) { width: 178px !important; white-space: nowrap !important; overflow: visible !important; text-overflow: clip !important; }
+#settings.settings-flat-v2 .database-panel .python-table th:nth-child(2),
+#settings.settings-flat-v2 .database-panel .python-table td:nth-child(2) { width: 132px !important; white-space: nowrap !important; overflow: visible !important; text-overflow: clip !important; font-variant-numeric: tabular-nums !important; }
+#settings.settings-flat-v2 .database-panel .python-table th:nth-child(3),
+#settings.settings-flat-v2 .database-panel .python-table td:nth-child(3) { width: 196px !important; white-space: nowrap !important; }
+#settings.settings-flat-v2 .database-panel .database-scope-help { padding: 5px 8px !important; font-size: 11px !important; line-height: 1.25 !important; }
+#settings.settings-flat-v2 .database-panel .database-action-row { gap: 5px !important; }
+#settings.settings-flat-v2 [data-settings-panel="display-settings"] .display-grid > .settings-subgroup:nth-child(1) .check-columns.two { grid-template-columns: minmax(0,0.8fr) minmax(0,1.2fr) !important; column-gap: 6px !important; font-size: 12px !important; }
+#settings.settings-flat-v2 [data-settings-panel="api-settings"] .url-grid { grid-template-columns: 64px minmax(0,1fr) 26px !important; }
+#settings.settings-flat-v2 [data-settings-panel="api-settings"] .url-grid > label { white-space: nowrap !important; overflow-wrap: normal !important; }
+@media (max-height: 720px) {
+  #settings.settings-flat-v2 [data-settings-panel="database-maintenance"].active { padding: 4px 6px !important; }
+  #settings.settings-flat-v2 .database-panel { gap: 4px !important; padding: 6px 8px !important; }
+  #settings.settings-flat-v2 .database-panel .python-table th,
+  #settings.settings-flat-v2 .database-panel .python-table td { padding-block: 4px !important; font-size: 12px !important; }
+  #settings.settings-flat-v2 .database-panel .database-scope-help { padding: 3px 6px !important; }
+  #settings.settings-flat-v2 .database-panel .database-action-row button { min-height: 26px !important; }
+}
+
+/* R300_QA6_FIX: allow the long Chinese option to wrap without hiding it. */
+#settings.settings-flat-v2 [data-settings-panel="display-settings"] .check-columns label:has(input[data-settings-language="zh-CN"]) { height: auto !important; min-height: 18px !important; max-height: none !important; line-height: 1.15 !important; white-space: normal !important; overflow: visible !important; overflow-wrap: normal !important; font-size: 11px !important; }
+
+/* QA8 responsive Settings: six genuine tabs in two rows on compact Windows.
+   No scrollbars are used to hide unreachable navigation or destructive actions. */
+@media (max-width: 1200px) {
+  #settings.settings-flat-v2 .settings-python-frame {
+    grid-template-rows: 79px minmax(0, 1fr) 48px !important;
+  }
+  #settings.settings-flat-v2 .kgw-settings-unified-tabs {
+    display: grid !important;
+    height: 79px !important;
+    min-height: 79px !important;
+    max-height: 79px !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-template-rows: repeat(2, minmax(0, 1fr)) !important;
+    gap: 3px 5px !important;
+    padding: 3px 6px !important;
+    overflow: hidden !important;
+  }
+  #settings.settings-flat-v2 .kgw-settings-unified-tabs .settings-python-outer-tab {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    height: 35px !important;
+    min-height: 35px !important;
+    width: 100% !important;
+    padding: 2px 5px !important;
+    font-size: 11px !important;
+    line-height: 1.15 !important;
+    overflow-wrap: normal !important;
+    white-space: normal !important;
+    text-align: center !important;
+  }
+  #settings.settings-flat-v2 .settings-python-main {
+    padding: 0 5px !important;
+    min-width: 0 !important;
+  }
+  #settings.settings-flat-v2 .settings-python-panel.active {
+    padding: 5px 6px 3px !important;
+    min-width: 0 !important;
+  }
+  #settings.settings-flat-v2 .database-panel {
+    min-width: 0 !important;
+    gap: 4px !important;
+    padding: 5px !important;
+  }
+  #settings.settings-flat-v2 .database-panel .database-scope-help,
+  #settings.settings-flat-v2 .database-panel [data-status-tone],
+  #settings.settings-flat-v2 .database-panel #settingsDbStatus {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    overflow-wrap: anywhere !important;
+    white-space: normal !important;
+    font-size: 11px !important;
+    line-height: 1.25 !important;
+  }
+  #settings.settings-flat-v2 .database-panel .database-action-row {
+    flex-wrap: wrap !important;
+    gap: 4px !important;
+  }
+  #settings.settings-flat-v2 .settings-bottom-actions {
+    height: 48px !important;
+    min-height: 48px !important;
+  }
+}
+
+/* QA9_COMPACT_SETTINGS_20261114 — compact layout validated in 3 native Windows viewports; no Explorer toolbar order changes. */
+@media (max-width:1200px) {
+  #settings.settings-flat-v2 .settings-python-frame { grid-template-rows: 64px minmax(0, 1fr) 38px !important; }
+  #settings.settings-flat-v2 .kgw-settings-unified-tabs { height: 64px !important; min-height: 64px !important; max-height: 64px !important; gap: 2px 4px !important; padding: 2px 4px !important; grid-template-rows: repeat(2, minmax(0, 1fr)) !important; }
+  #settings.settings-flat-v2 .kgw-settings-unified-tabs .settings-python-outer-tab { height: 28px !important; min-height: 28px !important; padding: 1px 4px !important; font-size: 11px !important; }
+  #settings.settings-flat-v2 .settings-bottom-actions { height: 38px !important; min-height: 38px !important; }
+  #settings.settings-flat-v2 .database-panel { gap: 2px !important; padding: 3px !important; }
+  #settings.settings-flat-v2 .database-panel .database-action-row { gap: 3px !important; }
+}
+
+
+/* QA11_COMPACT_DATABASE_PAGES_20261124: status and actions on separate
+   compact pages; all six actions stay reachable without scrollbars. */
+#settings.settings-flat-v2 .database-panel .settings-database-page-nav {display:none!important;}
+@media (max-width:850px), (max-height:560px) {
+ #settings.settings-flat-v2 [data-settings-panel="database-maintenance"].active {
+   padding:3px 5px!important;overflow:hidden!important;min-height:0!important;
+ }
+ #settings.settings-flat-v2 .database-panel {
+   display:flex!important;flex-direction:column!important;min-height:0!important;
+   max-height:100%!important;height:100%!important;padding:2px 4px!important;
+   gap:4px!important;overflow:hidden!important;
+ }
+ #settings.settings-flat-v2 .database-panel .settings-database-page-nav {
+   display:flex!important;align-items:center!important;gap:5px!important;
+   height:26px!important;min-height:26px!important;flex:0 0 26px!important;
+   margin:0!important;padding:0!important;overflow:hidden!important;
+ }
+ #settings.settings-flat-v2 .database-panel .settings-database-page-nav label {
+   padding:3px 8px!important;font-size:11px!important;min-height:24px!important;
+   line-height:16px!important;white-space:nowrap!important;
+ }
+ #settings.settings-flat-v2 .database-panel:has(input[name="settingsDbPage"][value="files"]:checked) .database-scope-help,
+ #settings.settings-flat-v2 .database-panel:has(input[name="settingsDbPage"][value="files"]:checked) .database-action-row {
+   display:none!important;
+ }
+ #settings.settings-flat-v2 .database-panel:has(input[name="settingsDbPage"][value="actions"]:checked) .database-table-shell {
+   display:none!important;
+ }
+ #settings.settings-flat-v2 .database-panel .database-table-shell {
+   height:auto!important;max-height:calc(100% - 30px)!important;
+   flex:1 1 auto!important;min-height:0!important;overflow:hidden!important;
+ }
+ #settings.settings-flat-v2 .database-panel .python-table th,
+ #settings.settings-flat-v2 .database-panel .python-table td {
+   padding:3px 4px!important;font-size:10.5px!important;line-height:1.15!important;
+   max-height:none!important;
+ }
+ #settings.settings-flat-v2 .database-panel .database-scope-help {
+   flex:0 0 auto!important;margin:0!important;font-size:10px!important;
+   line-height:1.18!important;padding:4px 6px!important;max-height:none!important;
+ }
+ #settings.settings-flat-v2 .database-panel .database-action-row {
+   flex:0 0 auto!important;display:grid!important;
+   grid-template-columns:repeat(3,minmax(0,1fr))!important;
+   grid-template-rows:repeat(2,29px)!important;align-items:stretch!important;
+   gap:4px!important;padding:0!important;margin:0!important;
+   height:62px!important;min-height:62px!important;
+ }
+ #settings.settings-flat-v2 .database-panel .database-action-row button {
+   box-sizing:border-box!important;height:29px!important;min-height:29px!important;
+   max-height:29px!important;width:100%!important;min-width:0!important;
+   padding:2px 4px!important;font-size:10.5px!important;line-height:1.15!important;
+   white-space:normal!important;overflow-wrap:anywhere!important;
+ }
 }

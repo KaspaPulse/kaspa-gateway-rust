@@ -1,0 +1,67 @@
+[package]
+name = "kaspa-stratum-bridge"
+description = "Kaspa Stratum Bridge - Mining connectivity for Kaspa Stratum miners"
+rust-version = "1.91.0"
+version = "2.0.1"
+edition = "2024"
+authors = ["Kaspa developers"]
+include = ["src/**/*.rs", "src/**/*.s", "src/**/*.r", "proto/**/*.proto", "benches/**/*.rs", "build.rs", "Cargo.toml", "Cargo.lock", "static/**/*", "LICENSE"]
+license = "ISC"
+repository = "https://github.com/kaspanet/rusty-kaspa"
+
+[dependencies]
+kaspa-consensus-core = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-hashes = { version = "=2.0.1", default-features = false, git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-pow = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-addresses = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-rpc-core = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-rpc-service = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-grpc-client = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-notify = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-core = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-utils = { version = "=2.0.1", default-features = false, git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspad = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+kaspa-alloc = { version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3" }
+dirs = "5.0.1"
+tokio = { version = "1.42.1", features = ["sync", "full"] }
+serde = { version = "1.0.190", features = ["derive", "rc", "alloc"], default-features = false }
+serde_json = "1.0.107"
+thiserror = { version = "2.0.18", default-features = false }
+hex = { version = "0.4.3", features = ["serde"] }
+num-traits = "0.2.17"
+async-trait = "0.1.88"
+once_cell = { version = "1.18.0", default-features = false }
+futures-util = { version = "0.3.29", default-features = false, features = ["alloc"] }
+parking_lot = "0.12.1"
+regex = "1.10.2"
+uuid = { version = "1.16.0", default-features = false }
+clap = { version = "4.5.35", features = ["derive", "string", "cargo", "derive"] }
+anyhow = "1.0"
+tracing = "0.1"
+tracing-log = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+blake2 = "0.10"
+num-bigint = "0.4"
+prometheus = "0.14.0"
+serde_yaml = "0.9"
+faster-hex = "0.1"
+chrono = "0.4.31"
+include_dir = "0.7"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[target.'cfg(all(not(target_os = "macos"), target_env = "musl"))'.dependencies]
+mimalloc = { version = "0.1.48", default-features = false }
+
+[features]
+rkstratum_cpu_miner = []
+
+[lints.clippy]
+empty_docs = "allow"
+uninlined_format_args = "allow"
+
+[[bin]]
+name = "stratum-bridge"
+path = "src/main.rs"

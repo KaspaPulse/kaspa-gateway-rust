@@ -52,6 +52,26 @@ fn enter(root: &Path) -> Result<RootGuard> {
     }
     Ok(RootGuard(root))
 }
+struct WorkCleanupGuard {
+    path: PathBuf,
+    keep_for_diagnostics: bool,
+}
+impl WorkCleanupGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path, keep_for_diagnostics: false }
+    }
+    fn preserve(&mut self) {
+        self.keep_for_diagnostics = true;
+    }
+}
+impl Drop for WorkCleanupGuard {
+    fn drop(&mut self) {
+        if !self.keep_for_diagnostics {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
 fn work_directory(root: &Path) -> Result<PathBuf> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -121,7 +141,11 @@ fn native_backup(source: &Path, destination: &Path, name: &str) -> Result<()> {
         connection.execute("VACUUM INTO ?1", [destination.to_string_lossy().as_ref()])?;
     } else {
         let connection = Connection::open_in_memory()?;
-        connection.execute_batch(&format!("ATTACH {} AS aud_live (READ_ONLY); ATTACH {} AS aud_snapshot; COPY FROM DATABASE aud_live TO aud_snapshot; DETACH aud_snapshot; DETACH aud_live;", path_sql(source)?, path_sql(destination)?))?;
+        connection.execute_batch(&format!("ATTACH {} AS aud_live (READ_ONLY);", path_sql(source)?))?;
+        if name == "AppData.duckdb" {
+            validate_protected_rows(&connection, "aud_live")?;
+        }
+        connection.execute_batch(&format!("ATTACH {} AS aud_snapshot; COPY FROM DATABASE aud_live TO aud_snapshot; DETACH aud_snapshot; DETACH aud_live;", path_sql(destination)?))?;
     }
     fs::OpenOptions::new()
         .read(true)
@@ -130,6 +154,73 @@ fn native_backup(source: &Path, destination: &Path, name: &str) -> Result<()> {
         .sync_all()?;
     Ok(())
 }
+type SecureSettingVerifier = fn(&str, &str) -> bool;
+static SECURE_SETTING_VERIFIER: OnceLock<SecureSettingVerifier> = OnceLock::new();
+
+/// Register the trusted account's native verifier before starting the desktop.
+/// It receives only a scoped key and ciphertext, and must not call the database.
+/// Without a verifier, backup/restore is available only for non-secret settings.
+pub fn register_secure_setting_verifier(verify: SecureSettingVerifier) -> Result<()> {
+    SECURE_SETTING_VERIFIER
+        .set(verify)
+        .map_err(|_| invalid("secure setting verifier already installed"))
+}
+
+fn validate_protected_rows(connection: &Connection, alias: &str) -> Result<()> {
+    validate_protected_rows_with(connection, alias, SECURE_SETTING_VERIFIER.get().copied())
+}
+
+fn validate_protected_rows_with(
+    connection: &Connection,
+    alias: &str,
+    verifier: Option<SecureSettingVerifier>,
+) -> Result<()> {
+    // Public settings can legitimately exist in just one table. Secure rows
+    // require a one-to-one, case-sensitive match of key and ciphertext.
+    let mut mirrors = std::collections::HashMap::new();
+    let mismatch = || invalid("secure setting mirrors are missing or inconsistent");
+    for table in ["app_settings", "user_state"] {
+        let mut query = connection.prepare(&format!(
+            "SELECT key, value FROM {alias}.main.{table}"
+        ))?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            if !super::reserved_setting_key(&key) {
+                continue;
+            }
+            let value: String = row.get(1)?;
+            let canonical = key.strip_prefix(super::SECURE_SETTING_PREFIX).is_some_and(|name| {
+                !name.is_empty()
+                    && name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+            });
+            let valid = value.strip_prefix(super::SEALED_VALUE_PREFIX).is_some_and(|hex| {
+                (2..=131_072).contains(&hex.len()) && hex.len() % 2 == 0
+                    && hex.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            });
+            if !canonical || !valid {
+                return Err(invalid("unprotected or invalid secure setting in database"));
+            }
+            if table == "app_settings" {
+                if mirrors.insert(key, value).is_some() {
+                    return Err(mismatch());
+                }
+            } else {
+                if mirrors.remove(&key).as_deref() != Some(value.as_str()) {
+                    return Err(mismatch());
+                }
+                if !verifier.is_some_and(|verify| verify(&key, &value)) {
+                    return Err(invalid("secure setting could not be authenticated for this account"));
+                }
+            }
+        }
+    }
+    if !mirrors.is_empty() {
+        return Err(mismatch());
+    }
+    Ok(())
+}
+
 fn duck_signature(connection: &Connection, alias: &str, name: &str) -> Result<Vec<String>> {
     let mut statement = connection.prepare(&format!("SELECT table_name FROM information_schema.tables WHERE table_catalog={} AND table_schema='main' AND table_type='BASE TABLE' ORDER BY table_name", sql_string(alias)))?;
     let actual = statement
@@ -137,6 +228,9 @@ fn duck_signature(connection: &Connection, alias: &str, name: &str) -> Result<Ve
         .collect::<std::result::Result<Vec<_>, _>>()?;
     if actual != tables(name) {
         return Err(invalid(format!("incompatible table set in {name}")));
+    }
+    if name == "AppData.duckdb" {
+        validate_protected_rows(connection, alias)?;
     }
     let version: i64 = connection.query_row(
         &format!("SELECT COALESCE(MAX(version),0) FROM {alias}.main.schema_migrations"),
@@ -328,6 +422,7 @@ fn operate(live: &Path, snapshot: &Path, name: &str, action: Action) -> Result<(
 fn backup_inner(root: &Path, label: &str) -> Result<PathBuf> {
     let names = database_names(root)?;
     let temporary = work_directory(root)?;
+    let _work_cleanup = WorkCleanupGuard::new(temporary.clone());
     let snapshot = temporary.join("snapshot");
     fs::create_dir(&snapshot)?;
     for name in &names {
@@ -424,6 +519,7 @@ struct PinnedBackup {
     original_bytes: PathBuf,
     source: PathBuf,
     inventory: Vec<(String, u64, SystemTime)>,
+    cleanup: WorkCleanupGuard,
 }
 impl PinnedBackup {
     fn unchanged(&self) -> Result<()> {
@@ -445,6 +541,7 @@ impl PinnedBackup {
         let path = selected.canonicalize()?;
         let before = inventory(&path)?;
         let work = work_directory(root)?;
+        let cleanup = WorkCleanupGuard::new(work.clone());
         let original_bytes = work.join("pinned-bytes");
         let source = work.join("restore-source");
         fs::create_dir(&original_bytes)?;
@@ -460,6 +557,7 @@ impl PinnedBackup {
             original_bytes,
             source,
             inventory: before,
+            cleanup,
         };
         pinned.unchanged()?;
         Ok(pinned)
@@ -488,7 +586,7 @@ fn restore_with_hook(
 ) -> Result<RestoreOutcome> {
     let _guard = enter(root)?;
     let selected = latest_backup(root)?;
-    let pinned = PinnedBackup::capture(root, selected)?;
+    let mut pinned = PinnedBackup::capture(root, selected)?;
     let names = database_names(root)?;
     if database_names(&pinned.source)? != names {
         return Err(invalid(
@@ -553,6 +651,8 @@ fn restore_with_hook(
         } else {
             format!("RECOVERY FAILED: {}", recovery_errors.join("; "))
         };
+        // A partial restore needs its evidence retained for investigation.
+        pinned.cleanup.preserve();
         return Err(invalid(format!(
             "Restore failed: {error}; {recovery}; retained safety backup: {}; diagnostic workspace: {}",
             safety.display(),
@@ -562,6 +662,9 @@ fn restore_with_hook(
     let cleanup_warning = fs::remove_dir_all(&pinned.work).err().map(|error| {
         format!("restored and verified, but temporary workspace cleanup failed: {error}")
     });
+    if cleanup_warning.is_some() {
+        pinned.cleanup.preserve();
+    }
     Ok(RestoreOutcome {
         restored_from: pinned.path,
         safety_backup: safety,
@@ -572,3 +675,56 @@ fn restore_with_hook(
 #[cfg(test)]
 #[path = "backup_restore_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn backup_rejects_legacy_values_in_either_settings_table() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("ATTACH ':memory:' AS test_store; USE test_store;").unwrap();
+    super::initialize_app_data_schema(&db).unwrap();
+    for table in ["app_settings", "user_state"] {
+        for invalid_value in ["plain", "kgw.dpapi.v1:", "kgw.dpapi.v1:abc", "kgw.dpapi.v1:zz"] {
+            db.execute(&format!("INSERT INTO {table} VALUES (' SECURE.setting.token', ?1, 1)"), [invalid_value]).unwrap();
+            assert!(validate_protected_rows(&db, "test_store").is_err());
+            db.execute(&format!("DELETE FROM {table}"), []).unwrap();
+        }
+    }
+    validate_protected_rows(&db, "test_store").unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn secure_backups_require_matching_canonical_mirrors_and_native_verification() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("ATTACH ':memory:' AS test_store; USE test_store;").unwrap();
+    super::initialize_app_data_schema(&db).unwrap();
+    let check = |verifier| validate_protected_rows_with(&db, "test_store", verifier);
+    let approve: SecureSettingVerifier = |_, _| true;
+    let deny: SecureSettingVerifier = |_, _| false;
+    db.execute_batch("INSERT INTO app_settings VALUES ('ordinary', 'unpaired', 1)").unwrap();
+    check(None).unwrap();
+    db.execute_batch("INSERT INTO app_settings VALUES ('secure.setting.token', 'kgw.dpapi.v1:aa', 1)").unwrap();
+    assert!(check(Some(approve)).is_err());
+    db.execute_batch("INSERT INTO user_state VALUES ('secure.setting.token', 'kgw.dpapi.v1:bb', 1)").unwrap();
+    assert!(check(Some(approve)).is_err());
+    db.execute_batch("UPDATE user_state SET value = 'kgw.dpapi.v1:aa'").unwrap();
+    assert!(check(None).is_err());
+    assert!(check(Some(deny)).is_err());
+    check(Some(approve)).unwrap();
+    db.execute_batch("DELETE FROM app_settings").unwrap();
+    assert!(check(Some(approve)).is_err());
+    db.execute_batch("INSERT INTO app_settings SELECT * FROM user_state").unwrap();
+    for value in ["plain", "616263", "kgw.dpapi.v1:", "kgw.dpapi.v1:a", "kgw.dpapi.v1:AA", "kgw.dpapi.v2:00"] {
+        for table in ["app_settings", "user_state"] {
+            db.execute(&format!("UPDATE {table} SET value = ?1"), [value]).unwrap();
+        }
+        assert!(check(Some(approve)).is_err());
+    }
+    for key in ["secure.setting.", " SECURE.setting.token", "secure.setting.one two", "secure.setting./"] {
+        db.execute_batch("DELETE FROM app_settings; DELETE FROM user_state;").unwrap();
+        for table in ["app_settings", "user_state"] {
+            db.execute(&format!("INSERT INTO {table} VALUES (?1, 'kgw.dpapi.v1:aa', 1)"), [key]).unwrap();
+        }
+        assert!(check(Some(approve)).is_err());
+    }
+}

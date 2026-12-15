@@ -796,6 +796,8 @@ fn verify_draft(ctx: &Context, release_id: u64, stage: &Path) -> Result<(), Stri
 }
 
 pub fn run(root: &Path) -> Result<String, String> {
+    // A blocked candidate must never reach remote artifact or release actions.
+    crate::security_advisories::check_release_holds()?;
     let ctx = Context::from_env()?;
     validate_request(&ctx)?;
     validate_remote_preconditions(&ctx)?;

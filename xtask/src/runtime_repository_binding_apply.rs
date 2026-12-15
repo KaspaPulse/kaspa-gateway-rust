@@ -4,6 +4,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const EXPECTED_NETWORKS: [&str; 3] = ["mainnet", "testnet10", "testnet13"];
+const RUNTIME_FILES: [&str; 3] = [
+    "crates/kaspa-gateway-rk-node/src/kgw_service_controller.rs",
+    "crates/kaspa-gateway-rk-node/src/official_kaspa_runtime.rs",
+    "crates/kaspa-gateway-rk-bridge/src/lib.rs",
+];
+const MODIFIED_FILES: [&str; 7] = [
+    "crates/kaspa-gateway-rk-node/Cargo.toml",
+    "crates/kaspa-gateway-rk-bridge/Cargo.toml",
+    "apps/kaspa-gateway-cli/Cargo.toml",
+    "crates/kaspa-gateway-core/Cargo.toml",
+    RUNTIME_FILES[0],
+    RUNTIME_FILES[1],
+    RUNTIME_FILES[2],
+];
 
 pub fn run_cli(
     args: &mut impl Iterator<Item = String>,
@@ -296,9 +310,77 @@ fn replace_rust_function(
     write_if_changed(&path, &before, &after)
 }
 
+// The V1 writer cannot describe vendored packages or a fourth network.
+// Never let an obsolete manifest rewrite an already upgraded topology.
+fn require_legacy_topology(root: &Path, manifest: &Value) -> Result<(), String> {
+    let nets = networks(manifest)?;
+    if manifest.get("schemaVersion").and_then(Value::as_u64) != Some(1)
+        || nets.len() != EXPECTED_NETWORKS.len()
+        || !EXPECTED_NETWORKS.iter().all(|key| nets.contains_key(*key))
+    {
+        return Err("unsupported runtime binding schema/network set; no files changed".into());
+    }
+    let workspace = fs::read_to_string(root.join("Cargo.toml"))
+        .map_err(|e| format!("workspace manifest unavailable; no files changed: {e}"))?;
+    if workspace.contains("vendor/rusty-kaspa-mainline-hardened")
+        || workspace.contains("[patch.\"https://github.com/kaspanet/rusty-kaspa.git\"]")
+    {
+        return Err(
+            "legacy runtime binding apply refuses vendored Kaspa patches; no files changed".into(),
+        );
+    }
+    let unsupported = Regex::new(r"\b(?:Testnet14|testnet14|PQ_REV)\b").unwrap();
+    for relative in RUNTIME_FILES {
+        let source = fs::read_to_string(root.join(relative)).map_err(|e| {
+            format!("runtime topology unavailable; no files changed: {relative}: {e}")
+        })?;
+        if unsupported.is_match(&source) {
+            return Err(format!(
+                "legacy runtime binding apply refuses four-network runtime: {relative}; no files changed"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn apply(root: &Path) -> Result<(), String> {
     let manifest = load_manifest(root)?;
-    let networks = networks(&manifest)?;
+    require_legacy_topology(root, &manifest)?;
+    // Validate all edits on disposable copies before the first real write.
+    // The legacy tool remains explicit; it never updates Cargo.lock.
+    let staging = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut originals = Vec::new();
+    for relative in MODIFIED_FILES {
+        let path = root.join(relative);
+        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            return Err(format!("invalid runtime binding target: {relative}"));
+        }
+        let before = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let staged = staging.path().join(relative);
+        fs::create_dir_all(staged.parent().ok_or("binding target parent missing")?)
+            .map_err(|e| e.to_string())?;
+        fs::write(&staged, before.as_bytes()).map_err(|e| e.to_string())?;
+        originals.push((relative, before));
+    }
+    apply_legacy(staging.path(), &manifest)?;
+    // Refuse a concurrent edit before publishing any planned changes.
+    for (relative, before) in &originals {
+        if fs::read_to_string(root.join(relative)).map_err(|e| e.to_string())? != *before {
+            return Err(format!(
+                "binding input changed during preflight: {relative}"
+            ));
+        }
+    }
+    for (relative, before) in originals {
+        let after = fs::read_to_string(staging.path().join(relative)).map_err(|e| e.to_string())?;
+        write_if_changed(&root.join(relative), &before, &after)?;
+    }
+    Ok(())
+}
+
+fn apply_legacy(root: &Path, manifest: &Value) -> Result<(), String> {
+    let networks = networks(manifest)?;
     let mainline = binding_by_family(networks, "mainline")?;
 
     let node_cargo = "crates/kaspa-gateway-rk-node/Cargo.toml";
@@ -434,6 +516,7 @@ mod tests {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
     const FIXTURE_FILES: &[&str] = &[
+        "Cargo.toml",
         "config/runtime-repository-bindings.json",
         "crates/kaspa-gateway-rk-node/Cargo.toml",
         "crates/kaspa-gateway-rk-bridge/Cargo.toml",
@@ -479,6 +562,120 @@ mod tests {
         Fixture { root }
     }
 
+    fn legacy_fixture() -> Fixture {
+        let fixture = fixture();
+        let root = &fixture.root;
+        fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+        let mut manifest = load_manifest(root).unwrap();
+        manifest["schemaVersion"] = serde_json::json!(1);
+        manifest.as_object_mut().unwrap().remove("vendor");
+        manifest["networks"]
+            .as_object_mut()
+            .unwrap()
+            .remove("testnet14");
+        fs::write(
+            root.join("config/runtime-repository-bindings.json"),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        let nets = networks(&manifest).unwrap();
+        let groups = family_groups(nets).unwrap();
+        let branch =
+            string_function(&groups, "pub fn branch(self) -> &'static str", "branch").unwrap();
+        let revision =
+            string_function(&groups, "pub fn revision(self) -> &'static str", "rev").unwrap();
+        for (path, enum_name, family_type) in [
+            (RUNTIME_FILES[0], "KgwNetwork", None),
+            (
+                RUNTIME_FILES[1],
+                "KaspaRuntimeNetwork",
+                Some("KaspaRuntimeFamily"),
+            ),
+            (
+                RUNTIME_FILES[2],
+                "BridgeRuntimeNetwork",
+                Some("BridgeRuntimeFamily"),
+            ),
+        ] {
+            let mut source = format!(
+                "enum {enum_name} {{ Mainnet, Testnet10, Testnet13 }}\nimpl {enum_name} {{\n{branch}\n{revision}\n"
+            );
+            if let Some(family_type) = family_type {
+                let family = family_function(
+                    &groups,
+                    &format!("pub fn family(self) -> {family_type}"),
+                    family_type,
+                )
+                .unwrap();
+                source.push_str(&family);
+                source.push('\n');
+            }
+            source.push_str("}\n");
+            fs::write(root.join(path), source).unwrap();
+        }
+        apply(root).unwrap();
+        fixture
+    }
+
+    #[test]
+    fn modern_topology_is_refused_without_any_writes() {
+        let fixture = fixture();
+        let before: Vec<_> = FIXTURE_FILES
+            .iter()
+            .map(|p| bytes(&fixture.root, p))
+            .collect();
+        let error = apply(&fixture.root).unwrap_err();
+        assert!(
+            error.contains("unsupported runtime binding schema"),
+            "{error}"
+        );
+        assert_eq!(
+            before,
+            FIXTURE_FILES
+                .iter()
+                .map(|p| bytes(&fixture.root, p))
+                .collect::<Vec<_>>()
+        );
+        let mut manifest = load_manifest(&fixture.root).unwrap();
+        manifest["schemaVersion"] = serde_json::json!(1);
+        manifest["networks"]
+            .as_object_mut()
+            .unwrap()
+            .remove("testnet14");
+        fs::write(
+            fixture.root.join("config/runtime-repository-bindings.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        let before: Vec<_> = FIXTURE_FILES
+            .iter()
+            .map(|p| bytes(&fixture.root, p))
+            .collect();
+        let error = apply(&fixture.root).unwrap_err();
+        assert!(error.contains("vendored Kaspa patches"), "{error}");
+        assert_eq!(
+            before,
+            FIXTURE_FILES
+                .iter()
+                .map(|p| bytes(&fixture.root, p))
+                .collect::<Vec<_>>()
+        );
+        fs::write(fixture.root.join("Cargo.toml"), "[workspace]\n").unwrap();
+        let before: Vec<_> = FIXTURE_FILES
+            .iter()
+            .map(|p| bytes(&fixture.root, p))
+            .collect();
+        let error = apply(&fixture.root).unwrap_err();
+        assert!(error.contains("four-network runtime"), "{error}");
+        assert_eq!(
+            before,
+            FIXTURE_FILES
+                .iter()
+                .map(|p| bytes(&fixture.root, p))
+                .collect::<Vec<_>>()
+        );
+    }
+
     fn mutate(root: &Path, relative: &str, from: &str, to: &str) {
         let path = root.join(relative);
         let text = fs::read_to_string(&path).unwrap();
@@ -495,7 +692,11 @@ mod tests {
 
     #[test]
     fn repairs_manifest_driven_drift_and_is_idempotent() {
-        let fixture = fixture();
+        let fixture = legacy_fixture();
+        let expected: Vec<_> = FIXTURE_FILES
+            .iter()
+            .map(|p| bytes(&fixture.root, p))
+            .collect();
         mutate(
             &fixture.root,
             "crates/kaspa-gateway-rk-node/Cargo.toml",
@@ -511,10 +712,10 @@ mod tests {
 
         apply(&fixture.root).unwrap();
 
-        for relative in FIXTURE_FILES {
+        for (relative, expected) in FIXTURE_FILES.iter().zip(expected) {
             assert_eq!(
                 bytes(&fixture.root, relative),
-                bytes(&repository_root(), relative),
+                expected,
                 "post-apply mismatch for {relative}"
             );
         }
@@ -533,7 +734,7 @@ mod tests {
 
     #[test]
     fn missing_alias_fails_closed() {
-        let fixture = fixture();
+        let fixture = legacy_fixture();
         let path = fixture.root.join("crates/kaspa-gateway-rk-node/Cargo.toml");
         let text = fs::read_to_string(&path).unwrap();
         let filtered = text
@@ -543,8 +744,19 @@ mod tests {
             .join("\n")
             + "\n";
         fs::write(path, filtered).unwrap();
+        let before: Vec<_> = FIXTURE_FILES
+            .iter()
+            .map(|p| bytes(&fixture.root, p))
+            .collect();
         let error = apply(&fixture.root).unwrap_err();
         assert!(error.contains("Missing Cargo alias: kaspad-lib-mainline"));
+        assert_eq!(
+            before,
+            FIXTURE_FILES
+                .iter()
+                .map(|p| bytes(&fixture.root, p))
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]

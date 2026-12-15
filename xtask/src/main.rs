@@ -37,6 +37,7 @@ mod effective_node_settings;
 mod frontend_template_codegen;
 mod frontend_wasm_codegen;
 mod full_local_gate;
+mod hermetic_regressions;
 mod fuzz_build;
 mod global_owner;
 mod i18n_contracts;
@@ -44,6 +45,7 @@ mod i18n_contracts;
 mod ksss;
 mod language_policy;
 mod live_raw_log_matrix;
+mod native_cache_audit;
 mod network_generation;
 mod npm_dependency_policy;
 mod parallel_self_worker;
@@ -57,6 +59,7 @@ mod runtime_automation_claims;
 mod runtime_repository_binding;
 mod runtime_repository_binding_apply;
 mod runtime_trace_owner;
+mod runtime_vendor_inventory;
 mod security_advisories;
 mod settings_contract_regressions;
 mod start_button;
@@ -65,6 +68,8 @@ mod static_contracts;
 mod true_raw_log;
 mod true_raw_log_frontend;
 mod trufflehog_policy;
+#[cfg(test)]
+mod webview2_ipc_body_regressions;
 mod windows_runtime_dependencies;
 mod writer_claim;
 mod zero_touch_e2e;
@@ -101,6 +106,8 @@ fn usage() -> &'static str {
   cargo run -p xtask -- aud013-navigation-regressions
   cargo run -p xtask -- bridge-node-mode-routing-audit <repo-root> <report-dir>
   cargo run -p xtask -- bridge-readiness-frontend-regressions
+  cargo run -p xtask -- native-cache-audit <target-directory> <native-unit> <package-directory>
+  cargo run -p xtask -- native-cache-mode-audit <check|build> <target-directory> <native-unit> <package-directory>
   cargo run -p xtask -- language-policy <check|strict|inventory>
   cargo run -p xtask -- live-raw-log-matrix [--repository <path>] [--timeout-seconds <n>]
   cargo run -p xtask -- check-clippy-results <cargo-clippy-jsonl>
@@ -138,7 +145,7 @@ fn usage() -> &'static str {
   cargo run -p xtask -- e2e-windows-evidence --repository <path> --output-directory <path> [--ports <csv>] [--desktop-pid <pid>]
   cargo run -p xtask -- e2e-workspace-checks
   cargo run -p xtask -- frontend-template-codegen <check|write>
-  cargo run -p xtask -- frontend-wasm-codegen <check|write>
+  cargo run -p xtask -- frontend-wasm-codegen <check|materialize|write>
   cargo run -p xtask -- full-local-gate [--repository <path>] [--reuse-successful-e2e-artifact <path>] [--commit-on-success]
   cargo run -p xtask -- release-admission local --version <X.Y.Z> [--repository <path>]
   cargo run -p xtask -- global-owner-gate [--strict] [--json] [--owner <name>] [--changed-files <files...>]
@@ -154,6 +161,7 @@ fn usage() -> &'static str {
   cargo run -p xtask -- runtime-repository-binding-gate [--strict] [--online|--fresh] [--offline] [--json]
   cargo run -p xtask -- runtime-repository-binding-apply [--root <path>]
   cargo run -p xtask -- runtime-trace-owner-audit <repo-root> <report-dir>
+  cargo run -p xtask -- hermetic-regressions <frontend|explorer-date|database-alert|chain-links|header-evidence|fetch-lock|bootstrap|memory-evidence|raw-log-evidence|scoped-startup-evidence|e2e>
   cargo run -p xtask -- settings-contract-regressions
   cargo run -p xtask -- start-button-gate
   cargo run -p xtask -- static-contract-regressions
@@ -226,6 +234,31 @@ fn run() -> Result<(), CliError> {
                 .map_err(CliError::failure)?;
             println!("{message}");
             Ok(())
+        }
+        "native-cache-mode-audit" => {
+            let mode = args.next().ok_or_else(|| CliError::usage("missing native mode"))?;
+            let target = args.next().ok_or_else(|| CliError::usage("missing target directory"))?;
+            let unit = args.next().ok_or_else(|| CliError::usage("missing native cache unit"))?;
+            let package = exactly_one(&mut args, "package directory")?;
+            if native_cache_audit::run_mode(Path::new(&target), &unit, Path::new(&package), &mode)
+                .map_err(CliError::failure)?
+            {
+                Ok(())
+            } else {
+                Err(CliError::failure("mode-specific native cache prerequisites not satisfied"))
+            }
+        }
+        "native-cache-audit" => {
+            let target = args.next().ok_or_else(|| CliError::usage("missing target directory"))?;
+            let unit = args.next().ok_or_else(|| CliError::usage("missing native cache unit"))?;
+            let package = exactly_one(&mut args, "package directory")?;
+            if native_cache_audit::run(Path::new(&target), &unit, Path::new(&package))
+                .map_err(CliError::failure)?
+            {
+                Ok(())
+            } else {
+                Err(CliError::failure("native cache prerequisites not satisfied; Cargo must decide or perform a cold build"))
+            }
         }
         "language-policy" => run_language_policy_command(&mut args),
         "check-clippy-results" => {
@@ -673,6 +706,18 @@ fn run() -> Result<(), CliError> {
                     message: String::new(),
                 })
             }
+        }
+        "hermetic-regressions" => {
+            let suite = args.next().ok_or_else(|| CliError::usage(format!(
+                "hermetic-regressions requires frontend, explorer-date, database-alert, chain-links, header-evidence, fetch-lock, bootstrap, memory-evidence, raw-log-evidence, scoped-startup-evidence, or e2e\n{}", usage()
+            )))?;
+            if args.next().is_some() {
+                return Err(CliError::usage("hermetic-regressions takes exactly one suite"));
+            }
+            let message = hermetic_regressions::run(&repo_root()?, &suite)
+                .map_err(CliError::failure)?;
+            println!("{message}");
+            Ok(())
         }
         "settings-contract-regressions" => {
             if args.next().is_some() {

@@ -1,0 +1,6 @@
+{
+  "git": {
+    "sha1": "2d25cb2a4e6c477e9d48db9b22fa67d80c859b1e"
+  },
+  "path_in_vcs": "crates/libduckdb-sys"
+}

@@ -30,7 +30,7 @@ fn document() -> JsValue {
 }
 fn default_bridge_instances() -> JsValue {
     let output = Object::new();
-    for net in ["mainnet", "testnet10", "testnet13"] {
+    for net in ["mainnet", "testnet10", "testnet13", "testnet14"] {
         let items = Array::new();
         let item = Object::new();
         set(item.as_ref(), "id", &JsValue::from_f64(1.0));
@@ -42,7 +42,7 @@ fn default_bridge_instances() -> JsValue {
 
 fn default_active_instance() -> JsValue {
     let output = Object::new();
-    for net in ["mainnet", "testnet10", "testnet13"] {
+    for net in ["mainnet", "testnet10", "testnet13", "testnet14"] {
         set(output.as_ref(), net, &JsValue::from_f64(1.0));
     }
     output.into()
@@ -550,6 +550,11 @@ fn copy_value(action: String, net: String) {
     });
 }
 async fn copy_value_inner(action: &str, net: &str) -> Result<(), JsValue> {
+    if action == "copy-path"
+        && crate::bridge_frontend_helpers::bridge_node_mode(net.to_owned()) != "inprocess"
+    {
+        return Err(JsValue::from_str("An external bridge does not own a node data directory."));
+    }
     let mut text =
         crate::bridge_frontend_helpers::bridge_value(net.to_owned(), "appdir".to_owned());
     if action == "copy-command" {
@@ -578,9 +583,7 @@ async fn copy_value_inner(action: &str, net: &str) -> Result<(), JsValue> {
                 "Settings changed while copying. Try again.",
             ));
         }
-        text = js_sys::JSON::stringify(&preview)
-            .map(|value| crate::js_string_owned(value.as_ref()))
-            .unwrap_or_default();
+        text = crate::bridge_frontend_helpers::bridge_preview_native_options(&preview)?;
     }
     if text.is_empty() {
         return Err(JsValue::from_str("There is no validated value to copy."));
@@ -667,7 +670,104 @@ fn root_action_settings_callbacks(callbacks: &Object) {
         callback.forget();
     }
 }
+// Explicit read-only probe. No start, no persistent session, no admission change.
+fn rpc_probe_text(en: &str, ar: &str) -> String {
+    let lang = property(&property(&document(), "documentElement"), "lang")
+        .as_string().unwrap_or_default();
+    if lang.to_ascii_lowercase().starts_with("ar") { ar.to_owned() } else { en.to_owned() }
+}
+pub(crate) fn rpc_mtls_message() -> String {
+    rpc_probe_text(
+        "Remote RPC requires mutual TLS. Use a supported authenticated profile or a local loopback address.",
+        "يتطلب اتصال RPC البعيد توثيقًا متبادلًا عبر TLS. استخدم ملف اتصال موثّقًا مدعومًا أو عنوانًا محليًا على هذا الجهاز.",
+    )
+}
+fn rpc_probe_message(net: &str, message: &str) {
+    let status = crate::bridge_frontend_helpers::bridge_by_id(format!("bridge-{net}-rpcProbeStatus"));
+    set(&status, "textContent", &JsValue::from_str(message));
+}
+fn bridge_check_connection(net: String, button: JsValue) {
+    use crate::bridge_frontend_helpers::{bridge_node_mode, bridge_value};
+    let endpoint = bridge_value(net.clone(), "kaspadAddress".to_owned());
+    let dataset = property(&button, "dataset");
+    if !matches!(net.as_str(), "mainnet" | "testnet10" | "testnet14")
+        || bridge_node_mode(net.clone()) != "external"
+        || crate::bridge_command_options::bridge_has_config(net.clone())
+        || endpoint.is_empty()
+        || property(&dataset, "rpcProbeBusy").as_string().as_deref() == Some("true")
+    { return; }
+    set(&dataset, "rpcProbeBusy", &JsValue::from_str("true"));
+    set(&dataset, "rpcProbeEndpoint", &JsValue::from_str(&endpoint));
+    set(&button, "disabled", &JsValue::TRUE);
+    rpc_probe_message(&net, &rpc_probe_text("Checking RPC (read-only)…", "جارٍ اختبار اتصال RPC للقراءة فقط…"));
+    spawn_local(async move {
+        let payload = Object::new();
+        set(payload.as_ref(), "network", &JsValue::from_str(&net));
+        set(payload.as_ref(), "endpoint", &JsValue::from_str(&endpoint));
+        let result = crate::bridge_start_trace::bridge_invoke_runtime_command(
+            "kgw_remote_probe_envelope_v2".to_owned(), payload.into()
+        ).await;
+        set(&dataset, "rpcProbeBusy", &JsValue::from_str("false"));
+        let still_current = property(&dataset, "rpcProbeEndpoint").as_string().as_deref() == Some(endpoint.as_str())
+            && bridge_value(net.clone(), "kaspadAddress".to_owned()) == endpoint
+            && bridge_node_mode(net.clone()) == "external"
+            && !crate::bridge_command_options::bridge_has_config(net.clone());
+        if still_current {
+            let expected = match net.as_str() {"mainnet"=>"mainnet", "testnet14"=>"testnet-14", _=>"testnet-10"};
+            let message = match result {
+                Ok(envelope) if property(&envelope,"ok").as_bool() == Some(true) => {
+                    let r = property(&envelope,"result");
+                    let expected_endpoint = endpoint.strip_prefix("grpc://").unwrap_or(&endpoint);
+                    let valid = property(&r,"expected_network_id").as_string().as_deref() == Some(expected)
+                        && property(&r,"observed_network_id").as_string().as_deref() == Some(expected)
+                        && property(&r,"endpoint").as_string().as_deref() == Some(expected_endpoint)
+                        && property(&r,"attestation_scope").as_string().as_deref() == Some("one-shot-read-only")
+                        && property(&r,"local_core_started").as_bool() == Some(false)
+                        && property(&r,"persistent_connection").as_bool() == Some(false)
+                        && property(&envelope,"localCoreStarted").as_bool() == Some(false)
+                        && property(&envelope,"persistentConnection").as_bool() == Some(false);
+                    if !valid {
+                        rpc_probe_text("RPC identity could not be verified.", "تعذّر التحقق من هوية عقدة RPC.")
+                    } else if property(&r,"is_synced").as_bool() == Some(true)
+                        && property(&r,"virtual_daa_score").as_f64().is_some_and(|n| n.is_finite() && n > 0.0) {
+                        rpc_probe_text("RPC reachable · correct network · synced (read-only check).", "اتصال RPC ناجح · الشبكة صحيحة · العقدة متزامنة (اختبار قراءة فقط).")
+                    } else if property(&r,"is_synced").as_bool() == Some(false) {
+                        rpc_probe_text("RPC reachable · correct network · not synced.", "اتصال RPC ناجح · الشبكة صحيحة · المزامنة غير مكتملة.")
+                    } else {
+                        rpc_probe_text("RPC synchronization could not be verified.", "تعذّر التحقق من مزامنة العقدة.")
+                    }
+                }
+                Ok(envelope) => {
+                    let reason = property(&envelope,"error").as_string().unwrap_or_default();
+                    let lower = reason.to_ascii_lowercase();
+                    if reason.contains("KGW_RPC_REQUIRES_MTLS") {
+                        rpc_mtls_message()
+                    } else if lower.contains("network") && (lower.contains("mismatch") || lower.contains("identity")) {
+                        rpc_probe_text("RPC network identity mismatch.", "شبكة عقدة RPC لا تطابق الشبكة المختارة.")
+                    } else if lower.contains("exceeded") || lower.contains("timeout") || lower.contains("unavailable") {
+                        rpc_probe_text("RPC did not respond. Check the node address and listening interface.", "لا توجد استجابة من RPC. تحقّق من عنوان العقدة وواجهة الاستماع.")
+                    } else {
+                        rpc_probe_text("RPC check failed; connectivity not verified.", "فشل اختبار RPC؛ الاتصال غير مؤكّد.")
+                    }
+                }
+                Err(error) if crate::js_string_owned(&error).contains("KGW_RPC_REQUIRES_MTLS") => rpc_mtls_message(),
+                Err(_) => rpc_probe_text("RPC check failed; connectivity not verified.", "فشل اختبار RPC؛ الاتصال غير مؤكّد."),
+            };
+            rpc_probe_message(&net,&message);
+        }
+        let enabled = bridge_node_mode(net.clone()) == "external"
+            && !crate::bridge_command_options::bridge_has_config(net.clone())
+            && !bridge_value(net.clone(),"kaspadAddress".to_owned()).is_empty();
+        set(&button,"disabled",&JsValue::from_bool(!enabled));
+    });
+}
+
 fn root_action_misc_callbacks(callbacks: &Object) {
+    let probe = Closure::wrap(Box::new(move |net: JsValue, button: JsValue| {
+        bridge_check_connection(crate::js_string_owned(&net), button);
+    }) as Box<dyn FnMut(JsValue, JsValue)>);
+    set(callbacks.as_ref(), "checkConnection", probe.as_ref());
+    probe.forget();
     let log = Closure::wrap(
         Box::new(move |action: JsValue, net: JsValue, button: JsValue| {
             let action = crate::js_string_owned(&action);
@@ -934,7 +1034,7 @@ pub fn bridge_init_kaspa_bridge_tab(root: JsValue) -> bool {
     let _ =
         crate::bridge_instance_settings::bridge_r51_capture_factory_defaults(persistence.clone());
     let _ = crate::bridge_instance_settings::bridge_r51_load_saved_settings(persistence);
-    for net in ["mainnet", "testnet10", "testnet13"] {
+    for net in ["mainnet", "testnet10", "testnet13", "testnet14"] {
         crate::bridge_runtime_core::bridge_r51_set_runtime_buttons(
             net.to_owned(),
             false,
@@ -950,6 +1050,7 @@ pub fn bridge_init_kaspa_bridge_tab(root: JsValue) -> bool {
         active_instance(),
     );
     install_actions(bridge_root.clone());
+    crate::bridge_independent_miner_ui::install();
     crate::bridge_frontend_helpers::bridge_sync_all_mode_controls_ui(bridge_instances());
     crate::bridge_frontend_helpers::bridge_update_all_commands_ui(
         bridge_instances(),
@@ -958,7 +1059,7 @@ pub fn bridge_init_kaspa_bridge_tab(root: JsValue) -> bool {
         command_lines_builder(),
     );
 
-    for net in ["mainnet", "testnet10", "testnet13"] {
+    for net in ["mainnet", "testnet10", "testnet13", "testnet14"] {
         if let Ok(update) = update_command_callback().dyn_into::<Function>() {
             crate::bridge_frontend_helpers::bridge_apply_rusty_kaspa_root_only_default_paths_soon_r5(
                 net.to_owned(), update,
@@ -998,4 +1099,13 @@ pub fn bridge_init_kaspa_bridge_tab(root: JsValue) -> bool {
     });
     crate::bridge_port_ui::bridge_autofix_button_initial_label_ui_r111g(document());
     true
+}
+
+pub(crate) fn tn14_confirmation() -> String {
+    let key = "bridgeControl.tn14Prompt";
+    let translator = property(&js_sys::global(), "kgwT");
+    if let Some(f) = translator.dyn_ref::<js_sys::Function>() {
+        if let Some(value) = f.call1(&JsValue::NULL, &JsValue::from_str(key)).ok().and_then(|x|x.as_string()).filter(|v| !v.is_empty() && v != key) {return value;}
+    }
+    rpc_probe_text("Enable experimental Testnet 14?", "هل تريد تفعيل شبكة الاختبار 14 التجريبية؟")
 }

@@ -5,6 +5,7 @@ use std::path::Path;
 const INTEGRATED_PATH: &str =
     "apps/kaspa-gateway-desktop/src-tauri/src/integrated_runtime_commands.rs";
 const CONTROLLER_PATH: &str = "crates/kaspa-gateway-rk-node/src/kgw_service_controller.rs";
+const NETWORK_PROFILES_PATH: &str = "crates/kaspa-gateway-core/src/network_profiles.rs";
 const LIB_PATH: &str = "apps/kaspa-gateway-desktop/src-tauri/src/lib.rs";
 const NODE_FRONTEND_PATH: &str =
     "apps/kaspa-gateway-desktop/frontend/src/tabs/kaspa-node/kaspa-node.js";
@@ -12,6 +13,7 @@ const NODE_FRONTEND_PATH: &str =
 struct Sources {
     integrated: String,
     controller: String,
+    network_profiles: String,
     lib_rs: String,
     node_frontend: String,
 }
@@ -20,6 +22,7 @@ pub fn run(root: &Path) -> Result<String, String> {
     let sources = Sources {
         integrated: read(root, INTEGRATED_PATH)?,
         controller: read(root, CONTROLLER_PATH)?,
+        network_profiles: read(root, NETWORK_PROFILES_PATH)?,
         lib_rs: normalize_newlines(&read(root, LIB_PATH)?),
         node_frontend: read(root, NODE_FRONTEND_PATH)?,
     };
@@ -46,13 +49,18 @@ fn regex(pattern: &str) -> Regex {
 
 fn close_handler(lib_rs: &str) -> Result<&str, String> {
     let start_marker = ".on_window_event(|window, event| {";
-    let end_marker = "\n        })\n        .run(context)";
+    let end_markers = [
+        "\n        })\n        .build(context)",
+        "\n        })\n        .run(context)",
+    ];
     let start = lib_rs
         .find(start_marker)
         .ok_or_else(|| "close handler missing".to_owned())?;
     let tail = &lib_rs[start + start_marker.len()..];
-    let end = tail
-        .find(end_marker)
+    let end = end_markers
+        .iter()
+        .filter_map(|marker| tail.find(marker))
+        .min()
         .ok_or_else(|| "close handler missing".to_owned())?;
     Ok(&tail[..end])
 }
@@ -148,7 +156,12 @@ fn validate(s: &Sources) -> Result<(), String> {
         &mut failures,
     );
     require(
-        s.controller.contains("16110") && s.controller.contains("16210"),
+        s.controller
+            .contains("network_profiles::by_key(self.as_str())")
+            && regex(r#"key:\s*"mainnet",\s*id:\s*"mainnet",\s*rpc:\s*"127\.0\.0\.1:16110""#)
+                .is_match(&s.network_profiles)
+            && regex(r#"key:\s*"testnet10",\s*id:\s*"testnet-10",\s*rpc:\s*"127\.0\.0\.1:16210""#)
+                .is_match(&s.network_profiles),
         "distinct rpc ports",
         &mut failures,
     );
@@ -242,6 +255,7 @@ mod tests {
         Sources {
             integrated: read(&root, INTEGRATED_PATH).unwrap(),
             controller: read(&root, CONTROLLER_PATH).unwrap(),
+            network_profiles: read(&root, NETWORK_PROFILES_PATH).unwrap(),
             lib_rs: normalize_newlines(&read(&root, LIB_PATH).unwrap()),
             node_frontend: read(&root, NODE_FRONTEND_PATH).unwrap(),
         }
@@ -249,7 +263,25 @@ mod tests {
 
     #[test]
     fn real_repository_contract_passes() {
-        assert!(validate(&sources()).is_ok());
+        validate(&sources()).unwrap();
+    }
+
+    #[test]
+    fn centralized_rpc_profile_drift_fails_closed() {
+        let mut s = sources();
+        s.network_profiles = s
+            .network_profiles
+            .replace("127.0.0.1:16210", "127.0.0.1:16110");
+        let err = validate(&s).unwrap_err();
+        assert!(err.contains("distinct rpc ports"), "{err}");
+    }
+
+    #[test]
+    fn missing_close_handler_end_marker_fails_closed() {
+        let mut s = sources();
+        s.lib_rs = s.lib_rs.replace(".build(context)", ".build(other_context)");
+        let err = validate(&s).unwrap_err();
+        assert!(err.contains("close request intercepted"), "{err}");
     }
 
     #[test]

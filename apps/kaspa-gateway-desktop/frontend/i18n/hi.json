@@ -1,6 +1,148 @@
 {
-  "explorerCompact": {"from": "से:","to": "तक:","export": "निर्यात:","reset": "रीसेट","fontSize": "फ़ॉन्ट आकार:","address": "Kaspa पता","transactions": "लेनदेन खोजें","direction": "दिशा","type": "प्रकार","csv": "CSV","html": "HTML","pdf": "PDF"},
-
+  "bridgeControl": {
+    "testnet14": "टेस्टनेट 14",
+    "tn14Prompt": "प्रायोगिक टेस्टनेट 14 चालू करें?",
+    "tn14Policy": "PQ टेस्टनेट। नोड सेटिंग में भरोसेमंद TN14 पीयर जोड़ें। माइनिंग उपलब्ध नहीं है।",
+    "tn14Miner": "इंजन के TN14 परीक्षण सफल होने तक माइनिंग बंद है।",
+    "tn14Log": "TN14 पर कोई माइनिंग सत्र नहीं है।",
+    "tn14Monitor": "ब्रिज मॉनिटर में RPC लॉग देखें।"
+  },
+  "bridgeNative": {
+    "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.": "PQ टेस्टनेट। नोड सेटिंग में भरोसेमंद TN14 पीयर जोड़ें। माइनिंग उपलब्ध नहीं है।"},
+  "rc21SimpleStartup": {
+    "gui": "Windows साइन-इन पर ऐप शुरू करें",
+    "node": "कंप्यूटर के साथ नोड शुरू करें",
+    "bridge": "कंप्यूटर के साथ ब्रिज शुरू करें",
+    "pending": "केवल प्राथमिकताएँ। स्वचालित प्रारंभ अभी उपलब्ध नहीं है।",
+    "saved": "चयन सहेजा गया। स्वचालित प्रारंभ अभी उपलब्ध नहीं है।",
+    "saving": "सहेज रहे हैं…",
+    "conflict": "विरोध: एकीकृत ब्रिज उसी नेटवर्क पर दूसरे स्वचालित नोड के साथ नहीं चल सकता।",
+    "modeChanged": "ब्रिज मोड बदल गया। प्रारंभ विकल्प हटाकर फिर चुनें।",
+    "unavailable": "इस कॉन्फ़िगरेशन के लिए स्वचालित प्रारंभ उपलब्ध नहीं है।",
+    "error": "प्रारंभ प्राथमिकताएँ सहेजी नहीं जा सकीं। ऐप फिर खोलें।",
+    "loading": "प्रारंभ प्राथमिकताएँ लोड हो रही हैं…",
+    "testnet13": "परीक्षण नेटवर्क 13",
+    "bridges": "ब्रिज",
+    "mainnet": "मुख्य नेटवर्क",
+    "testnet10": "परीक्षण नेटवर्क 10"
+  },
+  "rc21Startup": {
+    "tab": "स्टार्टअप",
+    "heading": "स्वचालित प्रारंभ",
+    "draftHelp": "केवल परीक्षण मसौदा। सहेजने से कोई घटक शुरू नहीं होता।",
+    "host": "होस्ट",
+    "loginTitle": "Windows लॉगिन पर GUI (पृथक परीक्षण)",
+    "loginHelp": "स्पष्ट अनुमति पर केवल GUI। नोड, ब्रिज या माइनर शुरू नहीं होंगे।",
+    "loginEnable": "Windows के साथ GUI सक्षम करें",
+    "loginDisable": "Windows के साथ GUI अक्षम करें",
+    "loginRefresh": "लॉगिन स्थिति ताज़ा करें",
+    "loginChecking": "Windows पंजीकरण की जाँच…",
+    "draftGui": "लॉगिन पर प्रारंभ (मसौदा)",
+    "nodes": "नोड",
+    "mainnet": "मुख्य नेटवर्क",
+    "testnet10": "परीक्षण नेटवर्क 10",
+    "mainRetry": "मुख्य नेटवर्क पुनर्प्राप्ति",
+    "testRetry": "परीक्षण नेटवर्क 10 पुनर्प्राप्ति",
+    "bridgePrefs": "ब्रिज प्राथमिकताएँ",
+    "bridgeHelp": "मसौदा पहचानकर्ता; वास्तविक ब्रिज की पहचान अभी सत्यापित नहीं है।",
+    "addBridge": "ब्रिज प्राथमिकता जोड़ें",
+    "reload": "फिर लोड करें",
+    "saveDraft": "मसौदा सहेजें",
+    "disableDraft": "मसौदा अक्षम करें",
+    "qaTitle": "पृथक परीक्षण सेवाएँ",
+    "qaHelp": "केवल मैनुअल परीक्षण नियंत्रण। उत्पादन सक्रियण रुका है।",
+    "qaRefresh": "परीक्षण सेवाएँ ताज़ा करें",
+    "osTitle": "Windows और रनटाइम स्थिति (केवल पढ़ें)",
+    "osRefresh": "वास्तविक स्थिति ताज़ा करें",
+    "notObserved": "अभी जाँच नहीं हुई",
+    "notLoaded": "लोड नहीं हुआ",
+    "bridgeId": "पहचानकर्ता",
+    "network": "नेटवर्क",
+    "mode": "मोड",
+    "external": "बाहरी",
+    "inprocess": "प्रक्रिया के भीतर",
+    "enable": "सक्षम करें",
+    "retry": "विफलता पर पुनः प्रयास",
+    "remove": "हटाएँ",
+    "checking": "जाँच हो रही है…",
+    "draftVerified": "मसौदा सत्यापित; स्वचालित सक्रियण अनुपलब्ध।",
+    "draftError": "मसौदा कार्रवाई विफल। तकनीकी विवरण देखें।",
+    "windowsLogin": "Windows GUI लॉगिन",
+    "active": "सक्रिय",
+    "yes": "हाँ",
+    "no": "नहीं",
+    "unknown": "अज्ञात",
+    "enabled": "सक्षम",
+    "disabled": "अक्षम",
+    "conflict": "टकराव",
+    "unavailable": "अनुपलब्ध",
+    "missing": "स्थापित नहीं",
+    "stopped": "बंद",
+    "running": "चल रहा है",
+    "startPending": "शुरू हो रहा है",
+    "stopPending": "बंद हो रहा है",
+    "paused": "रुका हुआ",
+    "pausePending": "रोक रहा है",
+    "continuePending": "फिर शुरू हो रहा है",
+    "loginActive": "केवल GUI के लिए पंजीकृत और सक्रिय।",
+    "loginDisabled": "लॉगिन पर GUI प्रारंभ अक्षम है।",
+    "loginConflict": "अलग पंजीकरण; अपरिवर्तित।",
+    "loginMismatch": "पंजीकरण और स्वीकृति मेल नहीं खाते; प्रारंभ रोका गया।",
+    "loginUnavailable": "पृथक परीक्षण स्थापना आवश्यक है।",
+    "loginError": "स्थिति अज्ञात। बदलाव से पहले ताज़ा करें।",
+    "mainNode": "मुख्य नेटवर्क नोड",
+    "testNode": "परीक्षण नेटवर्क 10 नोड",
+    "mainBridge": "मुख्य नेटवर्क बाहरी ब्रिज",
+    "testBridge": "परीक्षण नेटवर्क 10 बाहरी ब्रिज",
+    "bindingOk": "बाइंडिंग सत्यापित",
+    "bindingHeld": "बाइंडिंग अनुपलब्ध",
+    "parentPid": "सेवा PID",
+    "workerPid": "वर्कर PID",
+    "startQa": "परीक्षण शुरू करें",
+    "stopQa": "सुरक्षित रूप से रोकें",
+    "checkingServices": "Windows सेवाओं की स्थिति जाँची जा रही है…",
+    "startRequested": "प्रारंभ का अनुरोध",
+    "stopRequested": "रोकने का अनुरोध",
+    "requestSubmitted": "अनुरोध भेजा गया; ऊपर वास्तविक स्थिति देखें।",
+    "servicesRefreshed": "सेवा स्थिति ताज़ा हुई। उत्पादन सक्रियण रुका है।",
+    "servicesError": "स्थिति अज्ञात या कार्रवाई अस्वीकृत। तकनीकी विवरण देखें।",
+    "serviceMissing": "पृथक परीक्षण सेवा स्थापित नहीं; कोई कार्रवाई उपलब्ध नहीं।",
+    "startAvailable": "सत्यापित मैनुअल परीक्षण प्रारंभ उपलब्ध है।",
+    "stopAvailable": "परीक्षण सेवा स्वामी सत्यापित; सुरक्षित रोक उपलब्ध है।",
+    "transition": "सेवा संक्रमण में या असत्यापित; नियंत्रण रुका है।",
+    "dependent": "पहले सत्यापित आश्रित ब्रिज रोकें।",
+    "dependentNode": "आश्रित परीक्षण नोड नहीं चल रहा है।",
+    "unsynced": "नोड समन्वयन अधूरा; ब्रिज रोका गया।",
+    "ownerUnverified": "सेवा स्वामी या लिसनर सत्यापित नहीं हुआ।",
+    "bindingInvalid": "स्थापित सेवा की स्वीकृति या बाइंडिंग सत्यापित नहीं हुई।",
+    "accessDenied": "Windows सेवा की अनुमतियाँ अपर्याप्त हैं।",
+    "portUnavailable": "आवश्यक स्थानीय पोर्ट अनुपलब्ध है।",
+    "technical": "तकनीकी विवरण (मूल)",
+    "checkingOs": "Windows और स्वामित्व वाले रनटाइम की जाँच…",
+    "osError": "निरीक्षण विफल; स्थिति अज्ञात।",
+    "osScope": "केवल पढ़ें: उत्पादन सेवाएँ और इस GUI के वर्कर। बाहरी नोड बंद नहीं माने जाते।",
+    "nodeRole": "नोड",
+    "bridgeRole": "ब्रिज",
+    "notOwned": "इस GUI का कोई सक्रिय वर्कर सत्यापित नहीं हुआ।",
+    "observedRunning": "स्वामित्व वाला वर्कर चलने की सूचना देता है।",
+    "osConflict": "मौजूदा पंजीकरण किसी अन्य निष्पादन योग्य फ़ाइल का है; अपरिवर्तित।",
+    "exitCode": "Windows निकास कोड",
+    "osLogin": "Windows लॉगिन"
+  },
+  "explorerCompact": {
+    "from": "से:",
+    "to": "तक:",
+    "export": "निर्यात:",
+    "reset": "रीसेट",
+    "fontSize": "फ़ॉन्ट आकार:",
+    "address": "Kaspa पता",
+    "transactions": "लेनदेन खोजें",
+    "direction": "दिशा",
+    "type": "प्रकार",
+    "csv": "CSV",
+    "html": "HTML",
+    "pdf": "PDF"
+  },
   "kgwExplorerKcvNav": {
     "sections": "एक्सप्लोरर अनुभाग",
     "blocksTransactions": "ब्लॉक और लेनदेन",
@@ -10,6 +152,7 @@
     "title": "कवेनेंट सत्यापन",
     "tagline": "लेनदेन मिलना कवेनेंट का प्रमाण नहीं है। दावों की अलग जाँच करें।",
     "search": "Kaspa डेटा खोजें",
+    "inputPlaceholder": "Kaspa पता / ट्रांज़ैक्शन या कॉवनेंट ID",
     "searchNote": "KGW की चुनी हुई API केवल अनुरोध पर इस्तेमाल करें। परिणाम प्रमाण नहीं हैं।",
     "type": "खोज प्रकार",
     "address": "Kaspa पता",
@@ -46,8 +189,10 @@
     "authorizedOutputs": "अधिकृत आउटपुट (JSON सूची)",
     "verifyClaim": "दावा सत्यापित करें"
   },
-  "kgwSettingsNav": {"filesLogs": "फ़ाइलें और लॉग"},
-"actions": {
+  "kgwSettingsNav": {
+    "filesLogs": "फ़ाइलें और लॉग"
+  },
+  "actions": {
     "add": "जोड़ें",
     "backup": "बैकअप",
     "browse": "ब्राउज़ करें...",
@@ -157,13 +302,6 @@
       }
     }
   },
-  "analysis.counterparties": "Counterparties",
-  "analysis.counterparty": "Counterparty",
-  "analysis.incoming": "Incoming",
-  "analysis.net": "Net",
-  "analysis.noCounterpartyRowsAvailable": "No counterparty rows available.",
-  "analysis.outgoing": "Outgoing",
-  "analysis.transactions": "Transactions",
   "app": {
     "title": "Kaspa Gateway"
   },
@@ -1777,7 +1915,12 @@
     "working": {
       "directory": "कार्यरत निर्देशिका"
     },
-    "general": "सामान्य"
+    "general": "सामान्य",
+    "feedback": {
+      "restored": "पुनर्स्थापित",
+      "saved": "सहेजा गया",
+      "setAsDefaults": "डिफ़ॉल्ट के रूप में सेट करें"
+    }
   },
   "settings.language": "भाषा",
   "settings.logDiagnostics": "Log & Diagnostics",
@@ -1831,7 +1974,6 @@
     "kaspaBridge": "कास्पा ब्रिज",
     "topAddresses": "शीर्ष पते"
   },
-  "tabs.analysis": "विश्लेषण",
   "tabs.explorer": "एक्सप्लोरर",
   "tabs.log": "लॉग",
   "tabs.settings": "सेटिंग्स",
@@ -2128,7 +2270,7 @@
             "tabs": "API and performance tabs"
           }
         },
-        "key": "api_key"
+        "key": "API कुंजी"
       },
       "english": {
         "en": "English (en)"
@@ -2226,7 +2368,7 @@
           "endpoints": "⊟ Kaspa API Endpoints"
         },
         "address": {
-          "sort": "Kaspa Address ↕"
+          "sort": "कास्पा पता ↕"
         }
       },
       "local": {
@@ -2295,7 +2437,7 @@
         "list": "Refresh List"
       },
       "name": {
-        "sort": "Name ↕"
+        "sort": "नाम ↕"
       },
       "add": {
         "edit": {
@@ -2306,15 +2448,15 @@
         "address": "Delete Address"
       },
       "last": {
-        "updated": "Last Updated: —"
+        "updated": "अंतिम अपडेट: —"
       },
       "known": {
         "name": {
-          "sort": "Known Name ↕"
+          "sort": "ज्ञात नाम ↕"
         }
       },
       "balance": {
-        "sort": "Balance ↕"
+        "sort": "शेष ↕"
       },
       "loading": {
         "database": {
@@ -2331,6 +2473,11 @@
       },
       "managed": {
         "addresses": "Managed addresses"
+      },
+      "database": {
+        "scope": {
+          "help": "बैकअप और पुनर्स्थापना में Transactions.sqlite सहित चारों डेटाबेस शामिल हैं। हटाने की क्रिया केवल चुने गए DuckDB डेटाबेस को फिर से आरंभ करती है; SQLite लेजर हटाने से सुरक्षित है।"
+        }
       }
     },
     "top": {
@@ -2363,11 +2510,6 @@
       }
     }
   },
-  "ui.analysis.net": "Net",
-  "ui.analysis.reset.filter": "फ़िल्टर रीसेट करें",
-  "ui.analysis.save.as.csv": "CSV के रूप में सहेजें",
-  "ui.analysis.save.as.html": "HTML के रूप में सहेजें",
-  "ui.analysis.save.as.pdf": "PDF के रूप में सहेजें",
   "ui.explorer.amount.kas.sort": "राशि (KAS) ↕",
   "ui.explorer.balance": "शेष राशि:",
   "ui.explorer.date.time.sort": "दिनांक/समय ↕",
@@ -2433,12 +2575,6 @@
   "common.search": "खोज",
   "common.autoScroll": "ऑटो-स्क्रॉल",
   "common.all": "सभी",
-  "ui.analysis.address": "पता",
-  "ui.analysis.counterparty": "प्रतिपक्ष",
-  "ui.analysis.loadAddressPrompt": "विश्लेषण देखने के लिए एक पता लोड करें।",
-  "ui.analysis.last30Days": "पिछले 30 दिन",
-  "ui.analysis.last90Days": "पिछले 90 दिन",
-  "ui.analysis.lastYear": "पिछला वर्ष",
   "ui.explorer.noSavedAddresses": "कोई सहेजा गया पता नहीं",
   "bridge.inprocessNodeSettings.title": "In-Process Node Settings",
   "bridge.inprocessNodeSettings.description": "These node arguments are used only when Bridge Node Mode is In-Process. They are appended after the -- separator.",
@@ -2485,5 +2621,29 @@
   "bridge.autofixPorts.failedButton": "Auto Fix Failed",
   "bridge.autofixPorts.disabledButton": "Auto Fix Ports",
   "bridge.autofixPorts.title": "पोर्ट अपने-आप ठीक करें",
-  "bridge.autofixPorts.changedPrefix": "बदले गए पोर्ट"
+  "bridge.autofixPorts.changedPrefix": "बदले गए पोर्ट",
+  "qa11": {
+    "databaseNav": {
+      "files": "डेटाबेस फ़ाइलें",
+      "actions": "कार्रवाइयाँ"
+    }
+  },
+  "calendar.close": "बंद करें",
+  "explorer.export.modal.cancelButton": "रद्द करें",
+  "explorer.export.modal.closeButton": "बंद करें",
+  "explorer.export.modal.openButton": "फ़ाइल खोलें",
+  "explorer.export.modal.pathLabel": "फ़ाइल का पथ",
+  "explorer.export.modal.pdfPending": "PDF निर्यात चरण 2 में लंबित है।",
+  "explorer.export.modal.saveButton": "सहेजें",
+  "explorer.export.modal.saveMessage": "फ़ाइल सहेजने का स्थान चुनें।",
+  "explorer.export.modal.saveTitle": "निर्यात सहेजें",
+  "explorer.export.modal.savedMessage": "सहेजा गया। क्या आप फ़ाइल खोलना चाहते हैं?",
+  "explorer.export.modal.savedTitle": "सहेजा गया",
+  "qa11.databaseRestore.confirm": "क्या डेटाबेस का नवीनतम बैकअप पुनर्स्थापित करना है? वर्तमान डेटा एक सुरक्षा बैकअप में रखा जाएगा।",
+  "qa11.databaseClear.confirm": "ऐप्लिकेशन कैश की पंक्तियाँ हटाएँ? सहेजे गए पते और लेन-देन का इतिहास नहीं हटेगा।",
+  "qa11.databaseClear.cancelled": "कैश हटाना रद्द किया गया। डेटा में कोई बदलाव नहीं हुआ।",
+  "qa11.databaseClear.running": "ऐप्लिकेशन कैश हटाया जा रहा है…",
+  "qa11.databaseClear.completed": "हटाई गई कैश पंक्तियाँ: {count}।",
+  "qa11.databaseClear.unverified": "कैश हटाने के परिणाम की पुष्टि नहीं हो सकी। डेटाबेस सूची रीफ़्रेश करें।",
+  "qa11.databaseClear.failed": "कैश हटाना विफल रहा"
 }

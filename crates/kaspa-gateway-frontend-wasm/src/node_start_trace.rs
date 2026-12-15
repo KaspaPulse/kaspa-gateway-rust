@@ -208,6 +208,7 @@ fn clipboard_placeholder_text(net: &str) -> String {
         "mainnet" => "Mainnet",
         "testnet10" => "Testnet 10",
         "testnet13" => "Testnet 13",
+        "testnet14" => "Testnet 14",
         other => other,
     };
     format!("{label} log is empty.")
@@ -296,7 +297,7 @@ fn node_root(root: &JsValue) -> JsValue {
 
 fn network_from_trace_text(raw: &str) -> Option<&'static str> {
     let raw = raw.to_ascii_lowercase();
-    if raw.contains("testnet13") || raw.contains("tn13") {
+    if raw.contains("testnet14") || raw.contains("tn14") { Some("testnet14") } else if raw.contains("testnet13") || raw.contains("tn13") {
         Some("testnet13")
     } else if raw.contains("testnet10") || raw.contains("tn10") {
         Some("testnet10")
@@ -538,7 +539,7 @@ fn trace_rendered_start_controls(root: &JsValue) -> bool {
     if !present(&root) {
         return false;
     }
-    for net in ["mainnet", "testnet10", "testnet13"] {
+    for net in ["mainnet", "testnet10", "testnet13", "testnet14"] {
         let settings_panel = query(
             &root,
             &format!("[data-node-network-panel=\"{net}\"] [data-node-inner-panel=\"settings\"]"),
@@ -627,6 +628,9 @@ fn small_owner_invoke() -> Option<Function> {
 }
 
 fn small_owner_trace(net: JsValue, action: JsValue, phase: JsValue, details: JsValue) -> bool {
+    if !crate::ui_trace_enabled() {
+        return false;
+    }
     let safe_net = truthy_text_or(&net, "unknown");
     let safe_action = truthy_text_or(&action, "small-owner");
     let safe_phase = truthy_text_or(&phase, "unknown");
@@ -680,6 +684,9 @@ fn small_owner_trace(net: JsValue, action: JsValue, phase: JsValue, details: JsV
 }
 
 fn explicit_trace(net: JsValue, action: JsValue, phase: JsValue, details: JsValue) -> bool {
+    if !crate::ui_trace_enabled() {
+        return false;
+    }
     let safe_net = truthy_text_or(&net, "unknown");
     let safe_action = truthy_text_or(&action, "internal-navigation");
     let safe_phase = truthy_text_or(&phase, "unknown");
@@ -733,6 +740,9 @@ fn explicit_trace(net: JsValue, action: JsValue, phase: JsValue, details: JsValu
 }
 
 fn explicit_owner_trace(net: JsValue, action: JsValue, phase: JsValue, details: JsValue) -> bool {
+    if !crate::ui_trace_enabled() {
+        return false;
+    }
     let safe_net = truthy_text_or(&net, "unknown");
     let safe_action = truthy_text_or(&action, "unknown");
     let safe_phase = truthy_text_or(&phase, "unknown");

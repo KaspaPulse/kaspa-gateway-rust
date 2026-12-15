@@ -139,3 +139,21 @@ artifacts/desktop-diagnostics/
 artifacts/live-raw-log-matrix/
 artifacts/cargo-targets/
 .kgw-cargo-targets/
+
+# Compile-time txscript vectors in the vendored dependency
+!/vendor/rusty-kaspa-mainline-hardened/crypto/txscript/src/zk_precompiles/tests/data/
+/vendor/rusty-kaspa-mainline-hardened/crypto/txscript/src/zk_precompiles/tests/data/*
+!/vendor/rusty-kaspa-mainline-hardened/crypto/txscript/src/zk_precompiles/tests/data/succinct.*.hex
+!/vendor/libduckdb-sys-1.10506.1-kgw-prebuilt-attested/duckdb.tar.gz
+
+# Source-only repository. Keep desktop build outputs and hosted automation local.
+/.github/workflows/
+/.github/dependabot.yml
+/.github/dependabot.yaml
+*.exe
+*.msi
+*.dmg
+*.wasm
+*.dll
+*.pfx
+*.p12

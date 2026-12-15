@@ -1,6 +1,6 @@
 {
   "name": "kaspa-gateway-desktop",
-  "version": "0.1.6",
+  "version": "0.1.11",
   "private": true,
   "description": "Kaspa Gateway Desktop Shell",
   "type": "module",
@@ -10,7 +10,7 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@tauri-apps/cli": "2.12.1",
-    "eslint": "10.11.0",
+    "eslint": "10.15.0",
     "globals": "17.13.0"
   },
   "dependencies": {

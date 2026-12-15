@@ -1,3 +1,5 @@
+#[path="local_miner_raw_logs.rs"]
+mod local_miner_raw_logs;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -55,60 +57,82 @@ fn controller() -> &'static Arc<kaspa_gateway_rk_node::KgwServiceController> {
     KGW_CONTROLLER.get_or_init(kaspa_gateway_rk_node::KgwServiceController::spawn)
 }
 
-type KgwObservationCacheV1 = HashMap<
-    String,
-    (
-        u32,
-        std::time::Instant,
-        kaspa_gateway_rk_bridge::observation::RuntimeObservation,
-    ),
->;
-static KGW_OBSERVATIONS_V1: OnceLock<Mutex<KgwObservationCacheV1>> = OnceLock::new();
-// The stderr observer frame is an internal control message, NOT an official
-// Kaspa node/bridge log. Route it into the typed status cache BEFORE any raw
-// log/trace/export buffer sees it; preserve every native stderr/stdout line.
-// A malformed reserved control frame is discarded (never mistaken for raw).
-fn kgw_capture_observation_v1(
-    role: &str,
-    network: &str,
-    child_pid: u32,
-    stream: &str,
-    line: &str,
-) -> bool {
-    use kaspa_gateway_rk_bridge::observation::{OBSERVATION_PREFIX, RuntimeObservation};
-    if stream != "stderr" {
-        return false;
-    }
-    let Some(json) = line.strip_prefix(OBSERVATION_PREFIX) else {
-        return false;
-    };
-    if line.len() > 16384 {
-        return true;
-    }
-    let Ok(value) = serde_json::from_str::<RuntimeObservation>(json) else {
-        return true;
-    };
-    if value.version != 1
-        || value.role != role
-        || value.network != network
-        || value.worker_pid != child_pid
-    {
-        return true;
-    }
-    if value
-        .cpu_hashrate_hs
-        .is_some_and(|rate| !rate.is_finite() || rate < 0.0)
-    {
-        return true;
-    }
-    if let Ok(mut cache) = KGW_OBSERVATIONS_V1.get_or_init(Default::default).lock() {
-        cache.insert(
-            kgw_worker_key(role, network),
-            (child_pid, std::time::Instant::now(), value),
-        );
-    }
-    true
+type KgwObservationV1 = kaspa_gateway_rk_bridge::observation::RuntimeObservation;
+
+/// One read-only cache belongs to one captured child stderr pipe. It is
+/// allocated per child (not indexed by a reusable PID or network). A retired
+/// pipe has no reference to its replacement's cache.
+#[derive(Debug)]
+struct KgwOwnedObservationV1 {
+    role: String,
+    network: String,
+    pid: u32,
+    inner: Mutex<KgwObservationSlotV1>,
 }
+#[derive(Debug, Default)]
+struct KgwObservationSlotV1 {
+    closed: bool,
+    latest: Option<(std::time::Instant, KgwObservationV1)>,
+}
+impl KgwOwnedObservationV1 {
+    fn new(role: &str, network: &str, pid: u32) -> Self {
+        Self { role: role.into(), network: network.into(), pid,
+            inner: Mutex::new(KgwObservationSlotV1::default()) }
+    }
+
+    /// Returns true only for a reserved internal stderr frame. Invalid
+    /// reserved frames are consumed and invalidate current telemetry. Ordinary
+    /// native output is neither modified nor removed.
+    fn capture(&self, stream: &str, line: &str, now: std::time::Instant) -> bool {
+        use kaspa_gateway_rk_bridge::observation::OBSERVATION_PREFIX;
+        if stream != "stderr" { return false; }
+        let Some(json) = line.strip_prefix(OBSERVATION_PREFIX) else { return false; };
+        if let Ok(mut slot) = self.inner.lock() {
+            if slot.closed { return true; }
+            let next = if line.len() <= 16_384 {
+                serde_json::from_str::<KgwObservationV1>(json).ok()
+                    .filter(|v| self.valid(v))
+            } else { None };
+            if slot.latest.as_ref().is_some_and(|(at, _)| now < *at) {
+                slot.latest = None;
+            } else {
+                slot.latest = next.map(|v| (now, v));
+            }
+        }
+        true
+    }
+
+    fn valid(&self, v: &KgwObservationV1) -> bool {
+        v.version == 1 && v.role == self.role && v.network == self.network
+            && self.pid != 0 && v.worker_pid == self.pid
+            && (v.rpc_ready || v.synced.is_none())
+            && v.miner_backend.as_deref().is_none_or(|name| matches!(name, "cpu" | "cuda"))
+            && (!v.cpu_enabled || self.role == "bridge")
+            && (v.cpu_enabled || (v.miner_backend.is_none()
+                && v.cpu_hashes_tried.is_none() && v.cpu_blocks_submitted.is_none()
+                && v.cpu_blocks_confirmed_blue.is_none() && v.cpu_hashrate_hs.is_none()))
+            && !matches!((v.cpu_blocks_confirmed_blue, v.cpu_blocks_submitted),
+                (Some(blue), Some(submitted)) if blue > submitted)
+            && v.cpu_hashrate_hs.is_none_or(|rate| v.cpu_enabled && v.rpc_ready
+                && v.synced == Some(true) && rate.is_finite() && rate >= 0.0)
+    }
+
+    fn close(&self) {
+        if let Ok(mut slot) = self.inner.lock() {
+            slot.closed = true;
+            slot.latest = None;
+        }
+    }
+
+    fn snapshot(&self, now: std::time::Instant) -> Option<KgwObservationV1> {
+        let slot = self.inner.lock().ok()?;
+        if slot.closed { return None; }
+        let (at, value) = slot.latest.as_ref()?;
+        (now.checked_duration_since(*at)? < std::time::Duration::from_secs(10))
+            .then(|| value.clone())
+    }
+}
+
 fn kgw_semantic_readiness_from_observation_v1(
     running: bool,
     observation: Option<&kaspa_gateway_rk_bridge::observation::RuntimeObservation>,
@@ -132,54 +156,23 @@ fn kgw_semantic_readiness_from_observation_v1(
     }
 }
 
-fn kgw_semantic_readiness_v1(worker: &KgwParallelSelfWorker, running: bool) -> &'static str {
-    let value = KGW_OBSERVATIONS_V1
-        .get()
-        .and_then(|cache| {
-            cache
-                .lock()
-                .ok()?
-                .get(&kgw_worker_key(&worker.role, &worker.network))
-                .cloned()
-        })
-        .filter(|(pid, at, _)| {
-            *pid == worker.spawned_pid && at.elapsed() < std::time::Duration::from_secs(10)
-        });
-
-    kgw_semantic_readiness_from_observation_v1(
-        running,
-        value.as_ref().map(|(_, _, observation)| observation),
-    )
-}
-
-fn kgw_observation_fields_v1(worker: &KgwParallelSelfWorker, running: bool) -> String {
+fn kgw_observation_fields_v1(running: bool, value: Option<&KgwObservationV1>) -> String {
     if !running {
         return "observation_state=stopped;rpc_ready=unknown;synced=unknown".into();
     }
-    let value = KGW_OBSERVATIONS_V1
-        .get()
-        .and_then(|cache| {
-            cache
-                .lock()
-                .ok()?
-                .get(&kgw_worker_key(&worker.role, &worker.network))
-                .cloned()
-        })
-        .filter(|(pid, at, _)| {
-            *pid == worker.spawned_pid && at.elapsed() < std::time::Duration::from_secs(10)
-        });
-    let Some((_, _, value)) = value else {
+    let Some(value) = value else {
         return "observation_state=unavailable;rpc_ready=unknown;synced=unknown".into();
     };
     let number = |n: Option<u64>| n.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into());
     format!(
-        "observation_state=fresh;rpc_ready={};synced={};virtual_daa_score={};cpu_enabled={};cpu_hashes_tried={};cpu_blocks_submitted={};cpu_blocks_confirmed_blue={};cpu_hashrate_hs={};observation_error={}",
+        "observation_state=fresh;rpc_ready={};synced={};virtual_daa_score={};miner_backend={};cpu_enabled={};cpu_hashes_tried={};cpu_blocks_submitted={};cpu_blocks_confirmed_blue={};cpu_hashrate_hs={};observation_error={}",
         value.rpc_ready,
         value
             .synced
             .map(|v| v.to_string())
             .unwrap_or_else(|| "unknown".into()),
         number(value.virtual_daa_score),
+        value.miner_backend.as_deref().unwrap_or("none"),
         value.cpu_enabled,
         number(value.cpu_hashes_tried),
         number(value.cpu_blocks_submitted),
@@ -218,12 +211,19 @@ struct KgwParallelSelfWorker {
     stop_request_path: std::path::PathBuf,
     stop_outcome_path: std::path::PathBuf,
     reader_handles: Vec<std::thread::JoinHandle<()>>,
+    observation: Arc<KgwOwnedObservationV1>,
+    independent_owner: Option<kaspa_gateway_rk_bridge::independent_miner_owner::ReadOnlyOwnerBinding>,
+    independent_owner_error: Option<String>,
+    #[cfg(windows)]
+    independent_pipe: Option<Arc<kaspa_gateway_rk_bridge::independent_miner_winpipe::ParentPipe>>,
     // Keeps the registry-owned buffer alive with the runtime owner; insertion
     // remains exclusive to `kgw_worker_spawn_reader`.
     _raw_logs: KgwRawProcessLogBufferV1,
     started_ms: u128,
     exit_logged: bool,
     readiness_evidence: String,
+    #[cfg(windows)]
+    operator_restore_settings: Option<kaspa_gateway_rk_node::NodeSettings>,
     terminal_error: Option<String>,
     lease_path: std::path::PathBuf,
     lease_worker_path: std::path::PathBuf,
@@ -417,7 +417,7 @@ fn kgw_worker_stopping_status_v1(
         network?.trim().to_ascii_lowercase().as_str(),
     );
     kgw_worker_stopping_registry_v1()
-        .lock()
+        .try_lock()
         .ok()?
         .get(&key)
         .cloned()
@@ -1119,7 +1119,45 @@ fn kgw_start_trace_json_escape_v1(value: &str) -> String {
     out
 }
 
+/// Shared by native startup traces, application logs and the diagnostics IPC.
+/// A sensitive value may span tokens or embedded JSON. Suppress its entire
+/// field instead of copying the tail of a quoted or multi-line credential.
+pub(crate) fn kgw_diagnostic_sensitive_v1(value: &str) -> bool {
+    if value.len() > 64 * 1024 {
+        return true;
+    }
+    // Treat URL userinfo and query/fragment payloads as private regardless
+    // of provider-specific parameter names. Include JSON-escaped slashes.
+    if (value.contains("://") || value.contains(r":\/\/")) && value.contains(['@', '?', '#']) {
+        return true;
+    }
+    let lower = value.to_ascii_lowercase();
+    if lower.contains("sk-proj-")
+        || lower.split(|ch: char| !ch.is_ascii_alphanumeric()).any(|word| {
+            matches!(word, "auth" | "pwd" | "seed")
+        })
+    {
+        return true;
+    }
+    let key: String = lower
+        .bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(char::from)
+        .collect();
+    [
+        "apikey", "accesskey", "clientkey", "privatekey", "securesetting",
+        "kgwdpapiv1", "bearer", "authorization", "cookie", "password",
+        "passwd", "passphrase", "token", "secret", "mnemonic", "seedphrase",
+        "seedwords", "recoveryphrase", "credential", "authheader", "rpcpass",
+    ]
+    .iter()
+    .any(|marker| key.contains(*marker))
+}
+
 fn kgw_start_trace_clean_field_v1(value: &str, fallback: &str) -> String {
+    if kgw_diagnostic_sensitive_v1(value) {
+        return "[redacted]".into();
+    }
     let clean = value
         .chars()
         .map(|ch| {
@@ -1141,10 +1179,11 @@ fn kgw_start_trace_clean_field_v1(value: &str, fallback: &str) -> String {
 }
 
 fn kgw_start_trace_safe_details_v1(value: &str) -> String {
+    if kgw_diagnostic_sensitive_v1(value) {
+        return "{\"redacted\":true,\"reason\":\"sensitive-field\"}".to_string();
+    }
     let lowered = value.to_ascii_lowercase();
-    if lowered.contains("secret")
-        || lowered.contains("token")
-        || lowered.contains("private")
+    if lowered.contains("private")
         || lowered.contains("mnemonic")
         || lowered.contains("wallet")
         || lowered.contains("address")
@@ -1515,8 +1554,8 @@ pub(crate) fn kgw_validate_live_smoke_parent_settings_v1(
         "disable".to_string(),
     )
     .map_err(|error| error.to_string())?;
-    if settings.network == kaspa_gateway_rk_node::KgwNetwork::Testnet13 {
-        return Err("live smoke parent does not start experimental testnet13".to_string());
+    if matches!(settings.network, kaspa_gateway_rk_node::KgwNetwork::Testnet13 | kaspa_gateway_rk_node::KgwNetwork::Testnet14) {
+        return Err("live smoke parent does not start experimental networks".to_string());
     }
     let appdir_path = std::path::Path::new(appdir);
     if !appdir_path.is_absolute()
@@ -1779,6 +1818,8 @@ fn kgw_worker_remove_stop_request_v1(worker: &KgwParallelSelfWorker) {
 }
 
 fn kgw_worker_finalize_ownership_v1(worker: &mut KgwParallelSelfWorker) {
+    #[cfg(windows)]
+    if let Some(pipe) = worker.independent_pipe.take() { pipe.close(); }
     kgw_runtime_owner_remove_files_v1(&worker.lease_path, &worker.lease_worker_path);
     kgw_worker_remove_stop_control_v1(worker);
 }
@@ -1976,14 +2017,13 @@ fn kgw_worker_spawn_reader<R>(
     child_pid: u32,
     reader: R,
     logs: Arc<Mutex<VecDeque<KgwRuntimeRawLogEntryV1>>>,
+    observation: Arc<KgwOwnedObservationV1>,
 ) -> std::thread::JoinHandle<()>
 where
     R: std::io::Read + Send + 'static,
 {
-    // Reset observations for the new owned pipe, independent of Clear Log.
-    if let Ok(mut cache) = KGW_OBSERVATIONS_V1.get_or_init(Default::default).lock() {
-        cache.remove(&kgw_worker_key(&role, &network));
-    }
+    // This reader receives only its own child's private observation slot.
+    let miner_logs=local_miner_raw_logs::attach(&role,&network,&stream,child_pid);
     std::thread::spawn(move || {
         let buffered = BufReader::new(reader);
 
@@ -1993,9 +2033,10 @@ where
                     // Strict native Raw Node/Bridge Log: internal status frames
                     // are consumed by the control channel and never published
                     // to the raw buffer, live UI, log copy, or exported text.
-                    if kgw_capture_observation_v1(&role, &network, child_pid, &stream, &line) {
+                    if observation.capture(&stream, &line, std::time::Instant::now()) {
                         continue;
                     }
+                    if miner_logs.as_ref().is_some_and(|h|local_miner_raw_logs::capture(h,&line)){continue;}
                     if kgw_start_trace_enabled_v1() {
                         let mirror = kgw_worker_format_child_mirror_line_v1(
                             &role,
@@ -2031,6 +2072,13 @@ where
                 }
             }
         }
+        // Dropping the lease marks only this local miner source as ended, retaining its raw text.
+        drop(miner_logs);
+        // EOF/error on the observation pipe invalidates telemetry immediately.
+        // A stdout reader ending cannot alter the stderr observation slot.
+        if stream == "stderr" {
+            observation.close();
+        }
     })
 }
 
@@ -2060,6 +2108,7 @@ where
         1,
         reader,
         logs,
+        Arc::new(KgwOwnedObservationV1::new(role, network, 1)),
     )
 }
 
@@ -2181,6 +2230,8 @@ fn kgw_worker_command(
         command
             .arg("--exact")
             .arg("integrated_runtime_commands::kgw_test_self_worker_hold")
+            // Exercise serial libtest framing regardless of the outer harness.
+            .arg("--test-threads=1")
             .arg("--nocapture")
             .env("KGW_TEST_SELF_WORKER_CHILD", "1")
             .env("KGW_TEST_SELF_WORKER_ROLE", role)
@@ -2265,6 +2316,9 @@ fn kgw_worker_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null());
+
+    #[cfg(all(windows, feature = "official-kaspa-runtime-mainline", not(test)))]
+    crate::scoped_node_worker_v64::apply_parent_args(&mut command, role, settings)?;
 
     Ok(command)
 }
@@ -2396,6 +2450,9 @@ fn kgw_validate_network_start_policy(
     network: kaspa_gateway_rk_node::KgwNetwork,
     experimental_network_opt_in: Option<bool>,
 ) -> Result<(), String> {
+    if network == kaspa_gateway_rk_node::KgwNetwork::Testnet14 && experimental_network_opt_in != Some(true) {
+        return Err("start_blocked=true;start_allowed=false;network=testnet14;block_reason=experimental-network-opt-in-required;message=Enable Testnet 14 explicitly in its network tab.".into());
+    }
     if network == kaspa_gateway_rk_node::KgwNetwork::Testnet13
         && experimental_network_opt_in != Some(true)
     {
@@ -2558,7 +2615,7 @@ fn kgw_runtime_listener_preflight_v1(
     bridge_node_mode: &str,
 ) -> Result<(), String> {
     if role == "bridge" {
-        if kgw_bridge_test_loopback_required_v1() {
+        if kgw_bridge_test_loopback_required_v1() || settings.network == kaspa_gateway_rk_node::KgwNetwork::Testnet14 {
             kgw_validate_isolated_bridge_e2e_settings_v1(settings)?;
         } else if settings.network == kaspa_gateway_rk_node::KgwNetwork::Mainnet {
             // Production defaults to loopback. Private/Tailscale ASIC exposure
@@ -2591,6 +2648,7 @@ fn kgw_runtime_listener_preflight_v1(
             kaspa_gateway_rk_node::KgwNetwork::Mainnet => 16111,
             kaspa_gateway_rk_node::KgwNetwork::Testnet10 => 16211,
             kaspa_gateway_rk_node::KgwNetwork::Testnet13 => 16711,
+            kaspa_gateway_rk_node::KgwNetwork::Testnet14 => 16811,
         };
         endpoints.push((
             "P2P",
@@ -2648,10 +2706,19 @@ fn kgw_worker_start(
     settings: &kaspa_gateway_rk_node::NodeSettings,
     bridge_instance_id: Option<String>,
     bridge_config_path: Option<String>,
+    independent_control: bool,
 ) -> Result<String, String> {
     let network = settings.network.as_str().to_string();
     let role = role.trim().to_ascii_lowercase();
     let key = kgw_worker_key(&role, &network);
+    // Approved existing stores cannot be opened while an external kaspad owner exists.
+    #[cfg(windows)]
+    if (role=="node" || settings.bridge_kind==kaspa_gateway_rk_node::BridgeNodeKind::OfficialInProcessNode) && kgw_existing_node_selection_v49(&network)?.is_some(){
+        let system=System::new_all();
+        if system.processes().values().any(|p|p.name().to_string_lossy().eq_ignore_ascii_case("kaspad.exe")){
+            return Err("External kaspad process exists; stop it gracefully before adopting its existing store".into());
+        }
+    }
     let bridge_node_mode =
         if settings.bridge_kind == kaspa_gateway_rk_node::BridgeNodeKind::OfficialInProcessNode {
             "inprocess"
@@ -2828,6 +2895,18 @@ fn kgw_worker_start(
         }
     }
 
+    // Serialize the entire cooperating worker-start transaction across Windows processes.
+    // Nonblocking: never wait for another startup while holding the local registry.
+    #[cfg(windows)]
+    let _startup_reservation = crate::memory_pressure::reserve_startup()
+        .map_err(|e|format!("start_blocked=true;start_allowed=false;block_reason=startup-reservation;message={e}"))?;
+    // Fresh OS counters only. Hold new starts, never existing runtime or stop requests.
+    #[cfg(windows)]
+    let memory_workload = if role == "node" || bridge_node_mode == "inprocess" || settings.bridge_internal_cpu_miner {
+        crate::memory_pressure::Workload::Heavy
+    } else { crate::memory_pressure::Workload::Light };
+    #[cfg(windows)]
+    crate::memory_pressure::admit_now(memory_workload).map_err(|e|format!("start_blocked=true;start_allowed=false;block_reason=memory-pressure;message={e}"))?;
     kgw_runtime_listener_preflight_v1(&role, settings, bridge_node_mode)?;
 
     kgw_start_trace_emit_v1(
@@ -2917,6 +2996,25 @@ fn kgw_worker_start(
     }
 
     let test_command = kgw_worker_uses_test_command();
+    if independent_control && (test_command || role != "bridge" || network != "testnet10" || bridge_node_mode != "external" || settings.bridge_internal_cpu_miner || !cfg!(all(windows, feature="official-kaspa-runtime-mainline", feature="rkstratum_cpu_miner"))) {
+        return Err("Independent control requires explicit native Testnet10 external bridge, no legacy mining".into());
+    }
+    #[cfg(windows)]
+    let independent_server = if independent_control {
+        let server = kaspa_gateway_rk_bridge::independent_miner_winpipe::PipeServer::new().map_err(|e| format!("private control pipe: {e}"))?;
+        let address = settings.bridge_internal_cpu_miner_address.as_deref().ok_or("Explicit Testnet10 reward address required")?;
+        command.arg("--independent-miner-epoch").arg(server.epoch().to_string());
+        command.arg("--internal-cpu-miner-address").arg(address);
+        Some(server)
+    } else { None };
+
+    // Only the explicitly opted-in local independent worker may emit miner records.
+    command.env_remove("KGW_LOCAL_MINER_RAW_EPOCH");
+    #[cfg(windows)]
+    let miner_raw_epoch=independent_server.as_ref().map(|s|s.epoch().to_string());
+    #[cfg(not(windows))]
+    let miner_raw_epoch:Option<String>=None;
+    if let Some(epoch)=miner_raw_epoch.as_deref(){command.env("KGW_LOCAL_MINER_RAW_EPOCH",epoch);}
 
     if role == "node" {
         if settings.enable_utxo_index && !test_command {
@@ -2942,6 +3040,7 @@ fn kgw_worker_start(
 
         if settings.bridge_internal_cpu_miner {
             command.arg("--internal-cpu-miner");
+            if let Some(backend) = &settings.bridge_internal_miner_backend { command.arg("--internal-miner-backend").arg(backend); }
 
             if let Some(address) = &settings.bridge_internal_cpu_miner_address {
                 command.arg("--internal-cpu-miner-address").arg(address);
@@ -3002,6 +3101,9 @@ fn kgw_worker_start(
     // independently of live child ownership. Genuine official output emitted
     // before startup failure or process exit remains queryable through logs IPC.
     let logs = kgw_worker_replace_raw_log_buffer_v1(&role, &network)?;
+    // Recheck immediately before launching the owned worker; no cached UI data.
+    #[cfg(windows)]
+    crate::memory_pressure::admit_now(memory_workload).map_err(|e|format!("start_blocked=true;start_allowed=false;block_reason=memory-pressure;message={e}"))?;
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -3024,12 +3126,14 @@ fn kgw_worker_start(
         }
     };
     let pid = child.id();
+    if role=="bridge"{local_miner_raw_logs::reset(&network,pid,miner_raw_epoch.as_deref());}
 
     // Attach output readers immediately after spawn. An intentionally short-lived
     // self-worker can terminate before Windows exposes stable executable metadata;
     // retaining the pipes first preserves complete official stdout/stderr for the
     // terminal early-exit classification without weakening live-owner identity.
     let mut reader_handles = Vec::with_capacity(2);
+    let observation = Arc::new(KgwOwnedObservationV1::new(&role, &network, pid));
     if let Some(stdout) = child.stdout.take() {
         reader_handles.push(kgw_worker_spawn_reader(
             role.clone(),
@@ -3039,6 +3143,7 @@ fn kgw_worker_start(
             pid,
             stdout,
             Arc::clone(&logs),
+            Arc::clone(&observation),
         ));
         kgw_start_trace_emit_v1(
             "native",
@@ -3068,6 +3173,7 @@ fn kgw_worker_start(
             pid,
             stderr,
             Arc::clone(&logs),
+            Arc::clone(&observation),
         ));
         kgw_start_trace_emit_v1(
             "native",
@@ -3187,6 +3293,20 @@ fn kgw_worker_start(
         }
     };
     lease_guard.set_worker_path(lease_worker_path.clone());
+    #[cfg(windows)]
+    let independent_pipe = match independent_server {
+        Some(server) => match server.accept(pid, std::time::Duration::from_secs(5)) {
+            Ok(pipe) => Some(Arc::new(pipe)),
+            Err(error) => {
+                // This opt-in path is external-only; no owned node/database is killed.
+                let _ = child.kill(); let _ = child.wait();
+                kgw_worker_join_readers_v1(reader_handles);
+                kgw_worker_remove_startup_control_v1(&startup_control_path);
+                return Err(format!("private bridge pipe identity/connection failed: {error}"));
+            }
+        },
+        None => None,
+    };
 
     let readiness_evidence = match kgw_worker_wait_for_startup_attestation_v1(
         &mut child,
@@ -3263,6 +3383,9 @@ fn kgw_worker_start(
         trace_node_mode.clone()
     };
 
+    let (independent_owner, independent_owner_error) =
+        kgw_readonly_owner_binding_v2(&role, &network, pid, worker_identity.start_time);
+
     lease_guard.disarm();
     drop(effective_settings_guard);
     drop(effective_bridge_settings_guard);
@@ -3290,10 +3413,17 @@ fn kgw_worker_start(
             stop_request_path,
             stop_outcome_path,
             reader_handles,
+            observation,
+            independent_owner,
+            independent_owner_error,
+            #[cfg(windows)]
+            independent_pipe,
             _raw_logs: logs,
             started_ms: kgw_worker_now_ms(),
             exit_logged: false,
             readiness_evidence: readiness_evidence.clone(),
+            #[cfg(windows)]
+            operator_restore_settings: (!test_command && !independent_control && !settings.bridge_internal_cpu_miner && !has_bridge_config_path).then(||settings.clone()),
             terminal_error: None,
             lease_path,
             lease_worker_path,
@@ -3400,6 +3530,51 @@ fn kgw_worker_stop(network: &str, runtime_role: Option<&str>) -> Result<Option<S
     }
 
     Ok(Some(lines.join("\n")))
+}
+
+// Native CloseRequested can use the platform's ordinary close path when
+// no application-owned node/bridge workers exist. Never inspect or stop an
+// independently running kaspad process.
+#[cfg(windows)]
+pub(crate) fn kgw_owned_memory_snapshot_v1() -> serde_json::Value {
+    use crate::owner_memory::{self, Counters};
+    fn row(role: &str, network: &str, pid: u32, counters: Result<Counters, &'static str>) -> serde_json::Value {
+        match counters {
+            Ok(c) => serde_json::json!({"role":role,"network":network,"pid":pid,
+                "status":"available","working_set_bytes":c.working_set_bytes,
+                "private_bytes":c.private_bytes,"peak_working_set_bytes":c.peak_working_set_bytes}),
+            Err(reason) => serde_json::json!({"role":role,"network":network,"pid":pid,
+                "status":"unavailable","reason":reason}),
+        }
+    }
+    let mut rows = vec![row("desktop", "", std::process::id(), owner_memory::desktop())];
+    let registry = match kgw_parallel_self_workers().try_lock() {
+        Ok(workers) if workers.len() <= kaspa_gateway_rk_bridge::network_profiles::NETWORKS.len() * 2 => {
+            let mut ordered: Vec<_> = workers.values().collect();
+            ordered.sort_by(|a,b| (&a.role,&a.network).cmp(&(&b.role,&b.network)));
+            for worker in ordered {
+                if !matches!(worker.role.as_str(), "node" | "bridge")
+                    || !matches!(worker.network.as_str(), "mainnet" | "testnet10" | "testnet13" | "testnet14") {
+                    return serde_json::json!({"version":1,"scope":"desktop_and_registry_owned_workers",
+                        "registry":"unavailable","rows":[rows.remove(0)]});
+                }
+                rows.push(row(&worker.role,&worker.network,worker.spawned_pid,
+                    owner_memory::owned_child(&worker.child,worker.spawned_pid)));
+            }
+            "available"
+        }
+        Ok(_) => "unavailable",
+        Err(std::sync::TryLockError::WouldBlock) => "busy",
+        Err(std::sync::TryLockError::Poisoned(_)) => "unavailable",
+    };
+    serde_json::json!({"version":1,"scope":"desktop_and_registry_owned_workers","registry":registry,"rows":rows})
+}
+
+pub fn kgw_has_owned_parallel_runtime_workers_v1() -> Result<bool, String> {
+    let workers = kgw_parallel_self_workers()
+        .try_lock()
+        .map_err(|_| "owned self-worker registry busy; native close remains guarded".to_string())?;
+    Ok(!workers.is_empty())
 }
 
 // Keep bounded child waits off the native window thread.
@@ -3515,6 +3690,8 @@ pub fn kgw_shutdown_all_runtime_workers_v1() -> Result<String, String> {
 fn kgw_worker_stop_one_v1(
     worker: &mut KgwParallelSelfWorker,
 ) -> Result<KgwWorkerStopResultV1, String> {
+    #[cfg(windows)]
+    if let Some(pipe) = worker.independent_pipe.take() { pipe.close(); }
     let pid = worker.child.id();
     if pid != worker.spawned_pid {
         return Err(format!(
@@ -3721,6 +3898,318 @@ fn kgw_worker_stop_one_v1(
     })
 }
 
+use kaspa_gateway_rk_bridge::independent_miner_inventory::{
+    NvidiaProbeRow as KgwReadonlyGpuV2, parse_complete_nvidia_inventory,
+};
+
+fn kgw_append_independent_control_registration_v2(
+    fields: &mut Vec<String>,
+    cpu_threads: usize,
+    gpus: &[KgwReadonlyGpuV2],
+) {
+    use kaspa_gateway_rk_bridge::independent_miner_control::{EngineId, IndependentControl};
+    use kaspa_gateway_rk_bridge::independent_miner_inventory::{
+        register_observed_hardware, ObservedGpu, ObservedHardware,
+    };
+    let hardware = ObservedHardware {
+        cpu_logical_threads: u16::try_from(cpu_threads).unwrap_or(u16::MAX),
+        gpus: gpus.iter().map(|gpu| ObservedGpu {
+            uuid: gpu.uuid.clone(),
+            name: gpu.name.clone(),
+            compute_major: gpu.compute_major,
+            compute_minor: gpu.compute_minor,
+        }).collect(),
+    };
+    let mut control = IndependentControl::default();
+    fields.push("independent_control_binding=inactive".to_owned());
+    match register_observed_hardware(&mut control, &hardware) {
+        Ok(inventory) => {
+            let cpu = inventory.registered.iter().any(|id| matches!(id, EngineId::Cpu));
+            let gpu_count = inventory.registered.iter()
+                .filter(|id| matches!(id, EngineId::Gpu(_))).count();
+            fields.push("independent_control_inventory=registered".to_owned());
+            fields.push(format!("independent_control_cpu_registered={cpu}"));
+            fields.push(format!("independent_control_gpu_registered_count={gpu_count}"));
+            fields.push(format!(
+                "independent_control_rejected_gpu_count={}",
+                inventory.rejected_gpu_ids.len()
+            ));
+            fields.push("independent_control_requested_count=0".to_owned());
+        }
+        Err(_) => {
+            fields.push("independent_control_inventory=invalid".to_owned());
+            fields.push("independent_control_cpu_registered=false".to_owned());
+            fields.push("independent_control_gpu_registered_count=0".to_owned());
+            fields.push("independent_control_rejected_gpu_count=0".to_owned());
+            fields.push("independent_control_requested_count=0".to_owned());
+        }
+    }
+}
+
+// Read-only NVIDIA hardware query. A desktop telemetry sample needs no console.
+fn kgw_readonly_nvidia_smi_v2() -> std::io::Result<Vec<u8>> {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let nvidia_smi = std::path::PathBuf::from(root).join("System32").join("nvidia-smi.exe");
+    let mut command = std::process::Command::new(&nvidia_smi);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+        .args([
+            "--query-gpu=index,uuid,name,compute_cap,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw",
+            "--format=csv,noheader,nounits",
+        ]);
+    kgw_run_gpu_probe_v2(command, std::time::Duration::from_secs(3))
+}
+
+// Drain stdout while the driver runs. A wedged query must not permanently
+// occupy the sampler or hold up a separate fresh owner inventory request.
+fn kgw_run_gpu_probe_v2(
+    mut command: Command,
+    timeout: std::time::Duration,
+) -> std::io::Result<Vec<u8>> {
+    use std::io::Error;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let started = std::time::Instant::now();
+    let result = (|| {
+        let stdout = child.stdout.take().ok_or_else(|| Error::other("GPU query pipe"))?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new().spawn(move || {
+            let mut bytes = Vec::new();
+            let read = stdout.take(16_385).read_to_end(&mut bytes).map(|_| bytes);
+            let _ = tx.send(read);
+        })?;
+        loop {
+            if let Some(exit) = child.try_wait()? {
+                if !exit.success() {
+                    return Err(Error::other("GPU query failed"));
+                }
+                break;
+            }
+            if started.elapsed() >= timeout {
+                return Err(Error::from(std::io::ErrorKind::TimedOut));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let bytes = rx.recv_timeout(timeout.saturating_sub(started.elapsed()))
+            .map_err(|_| Error::from(std::io::ErrorKind::TimedOut))??;
+        if bytes.len() > 16_384 {
+            return Err(Error::other("GPU query output too large"));
+        }
+        Ok(bytes)
+    })();
+    if result.is_err() {
+        // Only ever terminate this exact telemetry child, never a worker.
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+// A single, demand-driven sample serves all workers. This is display data
+// only. Worker liveness, readiness and control registration never use it.
+type KgwHardwareSampleV2 = (std::time::Instant, String);
+#[derive(Default)]
+struct KgwHardwareCacheV2 {
+    latest: Option<KgwHardwareSampleV2>,
+    pending: Option<std::sync::mpsc::Receiver<KgwHardwareSampleV2>>,
+}
+
+fn kgw_hardware_status_fields_v2(
+    cache: &Mutex<KgwHardwareCacheV2>,
+    sample: impl FnOnce() -> String + Send + 'static,
+) -> String {
+    use std::sync::mpsc::{TryRecvError, channel};
+    use std::time::{Duration, Instant};
+
+    const PENDING: &str = "hardware_state=pending;gpu_inventory_source=pending;gpu_count=unknown;independent_control_inventory=unknown";
+    const UNAVAILABLE: &str = "hardware_state=unavailable;gpu_inventory_source=unavailable;gpu_count=unknown;independent_control_inventory=unknown";
+    let Ok(mut cache) = cache.try_lock() else {
+        return PENDING.to_owned();
+    };
+    if let Some(rx) = cache.pending.as_ref() {
+        match rx.try_recv() {
+            Ok(value) => {
+                cache.latest = Some(value);
+                cache.pending = None;
+            }
+            Err(TryRecvError::Disconnected) => {
+                cache.latest = Some((Instant::now(), UNAVAILABLE.to_owned()));
+                cache.pending = None;
+            }
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+    if cache.pending.is_none()
+        && cache.latest.as_ref().is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(2))
+    {
+        let (tx, rx) = channel();
+        let launched = std::thread::Builder::new().name("kgw-hardware".into()).spawn(move || {
+            let fields = sample();
+            let _ = tx.send((Instant::now(), fields));
+        });
+        if launched.is_ok() {
+            cache.pending = Some(rx);
+        } else {
+            cache.latest = Some((Instant::now(), UNAVAILABLE.to_owned()));
+        }
+    }
+    match &cache.latest {
+        Some((at, fields)) if at.elapsed() < Duration::from_secs(5) => {
+            format!("{fields};hardware_sample_age_ms={}", at.elapsed().as_millis())
+        }
+        _ => PENDING.to_owned(),
+    }
+}
+
+fn kgw_readonly_hardware_fields_v2() -> String {
+    let cpu_threads = std::thread::available_parallelism().map(usize::from).unwrap_or(1);
+    let mut fields = vec![
+        "hardware_state=read_only".to_owned(),
+        format!("cpu_logical_threads={cpu_threads}"),
+    ];
+    let output = kgw_readonly_nvidia_smi_v2();
+    let Ok(output) = output else {
+        fields.push("gpu_inventory_source=unavailable".to_owned());
+        fields.push("gpu_count=unknown".to_owned());
+        fields.push("independent_control_inventory=unknown".to_owned());
+        return fields.join(";");
+    };
+    let gpus = match parse_complete_nvidia_inventory(&output) {
+        Ok(gpus) => gpus,
+        Err(_) => {
+            fields.push("gpu_inventory_source=invalid".to_owned());
+            fields.push("gpu_count=unknown".to_owned());
+            fields.push("independent_control_inventory=unknown".to_owned());
+            return fields.join(";");
+        }
+    };
+    fields.push("gpu_inventory_source=nvidia-smi".to_owned());
+    fields.push(format!("gpu_count={}", gpus.len()));
+    for (index, gpu) in gpus.iter().enumerate() {
+        fields.push(format!("gpu{index}_uuid={}", gpu.uuid));
+        fields.push(format!("gpu{index}_name={}", gpu.name));
+        fields.push(format!("gpu{index}_compute_cap={}.{}", gpu.compute_major, gpu.compute_minor));
+        let number = |value: Option<f64>| value.map(|v| format!("{v:.2}")).unwrap_or_else(|| "unknown".into());
+        let integer = |value: Option<u64>| value.map(|v| v.to_string()).unwrap_or_else(|| "unknown".into());
+        fields.push(format!("gpu{index}_temperature_c={}", number(gpu.temperature_c)));
+        fields.push(format!("gpu{index}_utilization_percent={}", number(gpu.utilization_percent)));
+        fields.push(format!("gpu{index}_memory_used_mib={}", integer(gpu.memory_used_mib)));
+        fields.push(format!("gpu{index}_memory_total_mib={}", integer(gpu.memory_total_mib)));
+        fields.push(format!("gpu{index}_power_w={}", number(gpu.power_w)));
+    }
+    kgw_append_independent_control_registration_v2(&mut fields, cpu_threads, &gpus);
+    fields.join(";")
+}
+fn kgw_readonly_observed_hardware_v2(
+    cpu_threads: usize,
+    gpus: &[KgwReadonlyGpuV2],
+) -> kaspa_gateway_rk_bridge::independent_miner_inventory::ObservedHardware {
+    use kaspa_gateway_rk_bridge::independent_miner_inventory::{ObservedGpu, ObservedHardware};
+    ObservedHardware {
+        cpu_logical_threads: u16::try_from(cpu_threads).unwrap_or(u16::MAX),
+        gpus: gpus.iter().map(|gpu| ObservedGpu {
+            uuid: gpu.uuid.clone(),
+            name: gpu.name.clone(),
+            compute_major: gpu.compute_major,
+            compute_minor: gpu.compute_minor,
+        }).collect(),
+    }
+}
+
+fn kgw_readonly_hardware_snapshot_v2() -> (usize, Vec<KgwReadonlyGpuV2>) {
+    let cpu_threads = std::thread::available_parallelism().map(usize::from).unwrap_or(1);
+    let output = kgw_readonly_nvidia_smi_v2();
+    let gpus = match output {
+        // Incomplete discovery must never create a qualified CUDA device.
+        // CPU-only registration remains independent when GPU discovery fails.
+        Ok(output) => parse_complete_nvidia_inventory(&output).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    (cpu_threads, gpus)
+}
+
+#[cfg(all(windows, feature="official-kaspa-runtime-mainline", feature="rkstratum_cpu_miner"))]
+pub(crate) fn kgw_worker_observed_hardware_v3() -> kaspa_gateway_rk_bridge::independent_miner_inventory::ObservedHardware {
+    let (threads,gpus)=kgw_readonly_hardware_snapshot_v2();
+    kgw_readonly_observed_hardware_v2(threads,&gpus)
+}
+
+fn kgw_readonly_owner_binding_v2(
+    role: &str,
+    network: &str,
+    worker_pid: u32,
+    bridge_epoch: u64,
+) -> (
+    Option<kaspa_gateway_rk_bridge::independent_miner_owner::ReadOnlyOwnerBinding>,
+    Option<String>,
+) {
+    use kaspa_gateway_rk_bridge::independent_miner_owner::ReadOnlyOwnerBinding;
+    use kaspa_gateway_rk_bridge::independent_miner_session::{Network, OwnerScope};
+    if role != "bridge" || network != "testnet10" {
+        return (None, None);
+    }
+    let (cpu_threads, gpus) = kgw_readonly_hardware_snapshot_v2();
+    let hardware = kgw_readonly_observed_hardware_v2(cpu_threads, &gpus);
+    let scope = OwnerScope {
+        network: Network::Testnet10,
+        bridge_epoch,
+        worker_pid,
+    };
+    match ReadOnlyOwnerBinding::new(scope, &hardware) {
+        Ok(binding) => (Some(binding), None),
+        Err(error) => (None, Some(format!("{error:?}"))),
+    }
+}
+
+/// Once the actual child has exited, its registration session cannot remain
+/// live. Unknown counts must not be reinterpreted as zero miners or a clean stop.
+fn kgw_readonly_owner_terminal_fields_v2(running: bool) -> Option<&'static str> {
+    (!running).then_some(
+        "independent_owner_session=closed;independent_owner_device_count=unknown;independent_owner_requested_count=unknown;independent_owner_all_stopped=unknown;independent_owner_start_gate_open=false;independent_owner_dispatch_exposed=false",
+    )
+}
+fn kgw_readonly_owner_status_fields_v2(worker: &KgwParallelSelfWorker, running: bool) -> String {
+    if worker.role != "bridge" || worker.network != "testnet10" {
+        return "independent_owner_session=unsupported".to_owned();
+    }
+    if let Some(closed) = kgw_readonly_owner_terminal_fields_v2(running) {
+        return closed.to_owned();
+    }
+    #[cfg(windows)]
+    if let Some(pipe) = &worker.independent_pipe {
+        let scope=pipe.scope();
+        // Transport capability is not fresh hardware or safety evidence.
+        return format!("independent_owner_session=unverified;independent_owner_worker_pid={};independent_owner_bridge_epoch={};independent_owner_device_count=unknown;independent_owner_requested_count=unknown;independent_owner_all_stopped=unknown;independent_owner_start_gate_open=false;independent_owner_dispatch_exposed={};independent_owner_channel_established={}",scope.worker_pid,scope.bridge_epoch,pipe.is_open(),pipe.is_open());
+    }
+    let Some(binding) = worker.independent_owner.as_ref() else {
+        return format!(
+            "independent_owner_session=unavailable;independent_owner_error={}",
+            worker.independent_owner_error.as_deref()
+                .map(kgw_worker_stop_field_v1)
+                .unwrap_or_else(|| "none".to_owned())
+        );
+    };
+    let status = binding.status_at(std::time::Instant::now());
+    format!(
+        "independent_owner_session={};independent_owner_worker_pid={};independent_owner_bridge_epoch={};independent_owner_device_count={};independent_owner_requested_count={};independent_owner_all_stopped={};independent_owner_start_gate_open={};independent_owner_dispatch_exposed={}",
+        if status.session_open { "open" } else { "closed" },
+        status.scope.worker_pid,
+        status.scope.bridge_epoch,
+        status.registered_devices,
+        status.requested_devices,
+        status.all_stopped,
+        status.start_gate_open,
+        status.dispatch_exposed
+    )
+}
 fn kgw_worker_stop_field_v1(value: &str) -> String {
     kgw_worker_safe_child_line_v1(value)
         .replace(';', ",")
@@ -3768,6 +4257,12 @@ fn kgw_worker_status(
 
         let exit_status = worker.child.try_wait().map_err(|error| error.to_string())?;
         let running = exit_status.is_none();
+
+        // Close the owner-scoped read-only registration on actual child exit.
+        // This is not a mining stop; only an in-memory observation ends.
+        if !running {
+            worker.independent_owner.take();
+        }
 
         if let Some(status) = exit_status
             && worker.terminal_error.is_none()
@@ -3825,6 +4320,8 @@ fn kgw_worker_status(
             worker.exit_logged = true;
         }
 
+        // One snapshot drives both semantic readiness and displayed telemetry.
+        let observation = running.then(|| worker.observation.snapshot(std::time::Instant::now())).flatten();
         lines.push(format!(
             "parallel-owned-self-worker status;role={};network={};pid={};worker_pid={};worker_start_time={};worker_executable={};parent_pid={};parent_start_time={};parent_executable={};running={};readiness={};readiness_scope=startup_process_only;semantic_readiness={};readiness_evidence={};runtime_error={};same_exe=true;external_kaspad_exe=false;uses_kaspa_libraries=true;appdir={};rpc={};p2p={};stratum={};started_ms={};node_mode={};node_kind={};bridge_kind={};{}",
             worker.role,
@@ -3842,7 +4339,7 @@ fn kgw_worker_status(
             } else {
                 "FAILED"
             },
-            kgw_semantic_readiness_v1(worker, running),
+            kgw_semantic_readiness_from_observation_v1(running, observation.as_ref()),
             if running {
                 worker.readiness_evidence.as_str()
             } else {
@@ -3861,15 +4358,28 @@ fn kgw_worker_status(
             worker.node_mode,
             worker.node_kind,
             worker.bridge_kind,
-            kgw_observation_fields_v1(worker, running)
+            format_args!(
+                "{};{}",
+                kgw_observation_fields_v1(running, observation.as_ref()),
+                kgw_readonly_owner_status_fields_v2(worker, running)
+            )
         ));
     }
 
+    drop(workers);
     if lines.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(lines.join("\n")))
+        return Ok(None);
     }
+    static HARDWARE: OnceLock<Mutex<KgwHardwareCacheV2>> = OnceLock::new();
+    let fields = kgw_hardware_status_fields_v2(
+        HARDWARE.get_or_init(Default::default),
+        kgw_readonly_hardware_fields_v2,
+    );
+    for line in &mut lines {
+        line.push(';');
+        line.push_str(&fields);
+    }
+    Ok(Some(lines.join("\n")))
 }
 
 fn kgw_worker_logs(
@@ -4147,11 +4657,158 @@ fn kgw_safe_runtime_appdir_root() -> std::path::PathBuf {
         })
 }
 
-fn kgw_network_runtime_appdir(network: kaspa_gateway_rk_node::KgwNetwork) -> String {
-    kgw_safe_runtime_appdir_root()
+#[cfg(windows)]
+#[path="existing_node_selection.rs"]
+mod existing_node_selection;
+
+#[cfg(windows)]
+fn kgw_existing_node_selection_v49(network:&str)->Result<Option<existing_node_selection::Selection>,String>{
+    let profile=kaspa_gateway_config::default_user_data_dir().map_err(|e|e.to_string())?;
+    let host=std::env::var("COMPUTERNAME").map_err(|_|"Host identity unavailable")?;
+    existing_node_selection::load(&profile,&host,network)
+}
+fn kgw_network_runtime_appdir(network: kaspa_gateway_rk_node::KgwNetwork) -> Result<String,String> {
+    #[cfg(windows)]
+    if let Some(s)=kgw_existing_node_selection_v49(network.as_str())?{
+        return s.appdir.to_str().map(str::to_owned).ok_or_else(||"Existing database path encoding unsupported".into());
+    }
+    Ok(kgw_safe_runtime_appdir_root()
         .join(network.as_str())
         .to_string_lossy()
-        .to_string()
+        .to_string())
+}
+
+/// Apply the previously validated, host-approved existing-node profile. This
+/// is shared by preview and start; no reset/migration or arbitrary port exposure.
+fn kgw_existing_node_profile_v49(settings:&mut kaspa_gateway_rk_node::NodeSettings,owns_node:bool)->Result<(),String>{
+    settings.app_dir_name=kgw_network_runtime_appdir(settings.network)?;
+    #[cfg(windows)]
+    if let Some(s)=kgw_existing_node_selection_v49(settings.network.as_str())?{
+        if owns_node{
+            if settings.bridge_kind==kaspa_gateway_rk_node::BridgeNodeKind::OfficialInProcessNode{
+                return Err("Existing database is reserved for the Node tab; choose an external bridge".into());
+            }
+            let e=&settings.effective_node;
+            if e.reset_db||e.archival||e.unsafe_rpc||e.enable_unsynced_mining||e.override_params_file.is_some()||e.rocksdb_wal_dir.is_some(){
+                return Err("Destructive or incompatible setting refused for approved existing database".into());
+            }
+            let port=match settings.network.as_str(){"mainnet"=>16110u16,"testnet10"=>16210u16,_=>return Err("Unapproved network".into())};
+            // Preserve the observed existing owner configuration, with explicitly
+            // bounded resources and loopback-only auxiliary listeners.
+            let mut effective=kaspa_gateway_rk_node::EffectiveNodeSettings::default();
+            effective.ram_scale=0.5;
+            effective.rpc_listen=format!("{}:{port}",s.rpc_host);
+            effective.rpc_listen_borsh=Some(format!("127.0.0.1:{}",port+1000));
+            effective.rpc_listen_json=Some(format!("127.0.0.1:{}",port+2000));
+            effective.p2p_listen=Some(format!("127.0.0.1:{}",port+1));
+            effective.outbound_target=8;
+            effective.utxo_index=true;
+            effective.disable_upnp=true;
+            settings.apply_effective_node_settings(effective).map_err(|e|e.to_string())?;
+        }
+    }
+    let _=owns_node;
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn kgw_verify_existing_child_v49(settings:&kaspa_gateway_rk_node::NodeSettings,bridge_inprocess:bool)->Result<(),String>{
+    if let Some(s)=kgw_existing_node_selection_v49(settings.network.as_str())?{
+        if bridge_inprocess{return Err("Existing database is reserved for the Node tab".into());}
+        if std::path::Path::new(&settings.app_dir_name)!=s.appdir{return Err("Worker existing database selection changed".into());}
+        let mut expected=settings.clone();
+        kgw_existing_node_profile_v49(&mut expected,true)?;
+        expected.apply_passive_sync_policy_v1().map_err(|e|e.to_string())?;
+        if expected.effective_node!=settings.effective_node{return Err("Worker existing database profile differs".into());}
+    }
+    Ok(())
+}
+
+
+#[cfg(windows)]
+#[path="operator_session_policy_v50.rs"]
+pub(crate) mod operator_session_policy_v50;
+
+#[cfg(windows)]
+#[derive(Debug,Clone,Serialize,Deserialize,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OperatorRestoreSpecV50{
+    pub role:String,pub network:String,pub node_kind:String,pub appdir:String,pub meta:String,pub utxo:String,
+    pub node:Option<kaspa_gateway_rk_node::EffectiveNodeSettings>,
+    pub bridge:Option<kaspa_gateway_rk_bridge::EffectiveBridgeSettings>,
+}
+
+#[cfg(windows)]
+pub(crate) fn kgw_validate_operator_restore_spec_v50(spec:&OperatorRestoreSpecV50)->Result<(),String>{
+    use operator_session_policy_v50 as p;
+    let key=format!("{}:{}",spec.role,spec.network);
+    if p::parts(&key).is_none(){return Err("Unsupported automatic component".into());}
+    let selected=kgw_existing_node_selection_v49(&spec.network)?.ok_or("No approved existing local database")?;
+    if selected.appdir!=std::path::Path::new(&spec.appdir)||selected.meta!=spec.meta||selected.utxo!=spec.utxo||!selected.rpc_host.is_loopback(){return Err("Existing database or approved local RPC identity changed".into());}
+    if spec.role=="node"{
+        if !matches!(spec.node_kind.as_str(),"integrated-as-daemon"|"integrated-inproc"|"integrated-as-passive-sync")||spec.bridge.is_some(){return Err("Unsupported automatic node owner mode".into());}
+        let effective=spec.node.clone().ok_or("Missing qualified node settings")?;
+        let mut expected=kaspa_gateway_rk_node::NodeSettings::from_strings(spec.network.clone(),spec.node_kind.clone(),"disable".into()).map_err(|e|e.to_string())?;
+        expected.apply_effective_node_settings(effective.clone()).map_err(|e|e.to_string())?;
+        kgw_existing_node_profile_v49(&mut expected,true)?;
+        expected.apply_passive_sync_policy_v1().map_err(|e|e.to_string())?;
+        if expected.effective_node!=effective||expected.app_dir_name!=spec.appdir||p::rpc(&spec.network)!=Some(expected.rpc_endpoint.as_str()){return Err("Qualified node settings no longer match existing database policy".into());}
+    }else{
+        if spec.node.is_some()||!matches!(spec.node_kind.as_str(),"remote"|"disable"){return Err("Automatic bridge must be a separately owned external bridge".into());}
+        let e=spec.bridge.as_ref().ok_or("Missing qualified bridge settings")?;
+        if !p::admit_bridge("bridge",&spec.network,&e.global.kaspa_rpc_endpoint,false,false,true){return Err("Automatic bridge requires its verified local RPC endpoint".into());}
+        let net=kaspa_gateway_rk_bridge::BridgeRuntimeNetwork::parse(&spec.network).map_err(|e|e.to_string())?;
+        e.validate_for_network(net).map_err(|e|e.to_string())?;
+        e.reject_unowned_services().map_err(|e|e.to_string())?;
+        if e.global.health_check_listen.is_some()||e.global.web_dashboard_listen.is_some(){return Err("Automatic bridge auxiliary services require separate qualification".into());}
+        if spec.network=="testnet10"&&!e.instances.is_empty(){return Err("Testnet10 automatic bridge must remain RPC-only".into());}
+        for i in &e.instances{if !p::loopback(&i.stratum_listen)||i.prometheus_listen.as_deref().is_some_and(|v|!p::loopback(v)){return Err("Automatic bridge listeners must remain loopback".into());}}
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn kgw_operator_restore_synced_v50(net:&str)->Result<(),String>{
+    let network=kaspa_gateway_rk_node::KgwNetwork::parse(net).map_err(|e|e.to_string())?;
+    let rpc=operator_session_policy_v50::rpc(net).ok_or("Unknown local RPC")?;
+    let result=kaspa_gateway_rk_node::kgw_probe_remote_rpc_once_v1(network,rpc).map_err(|e|e.to_string())?;
+    if result.observed_network_id!=result.expected_network_id||!result.is_synced||result.virtual_daa_score==0{return Err("Matching node has not reported full synchronization".into());}
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn kgw_capture_operator_restore_v50(key:&str)->Result<OperatorRestoreSpecV50,String>{
+    let (role,net)=operator_session_policy_v50::parts(key).ok_or("Unsupported automatic component")?;
+    let selected=kgw_existing_node_selection_v49(net)?.ok_or("Approve the existing local database first")?;
+    let settings={
+        let mut workers=kgw_parallel_self_workers().try_lock().map_err(|_|"Runtime owner transition in progress")?;
+        let w=workers.get_mut(&kgw_worker_key(role,net)).ok_or("Start and verify this component manually first")?;
+        if w.child.try_wait().map_err(|e|e.to_string())?.is_some()||w.terminal_error.is_some()||w.parent_pid!=std::process::id(){return Err("Current component owner is not running".into());}
+        let identity=kgw_process_identity_for_worker_v1(w.spawned_pid)?;
+        if identity.start_time!=w.worker_start_time||identity.executable!=w.worker_executable{return Err("Current component owner identity changed".into());}
+        w.operator_restore_settings.as_ref().ok_or("Current component has mining, config-file or unqualified ownership options")?.clone()
+    };
+    let spec=OperatorRestoreSpecV50{role:role.into(),network:net.into(),node_kind:settings.node_kind.as_str().into(),appdir:settings.app_dir_name,meta:selected.meta,utxo:selected.utxo,
+        node:(role=="node").then_some(settings.effective_node),bridge:if role=="bridge"{settings.effective_bridge}else{None}};
+    kgw_validate_operator_restore_spec_v50(&spec)?;
+    kgw_operator_restore_synced_v50(net)?;
+    Ok(spec)
+}
+
+#[cfg(windows)]
+pub(crate) fn kgw_start_operator_restore_v50<G>(spec:&OperatorRestoreSpecV50,verify:impl FnOnce()->Result<G,String>)->Result<String,String>{
+    kgw_validate_operator_restore_spec_v50(spec)?;
+    if spec.role=="bridge"{kgw_operator_restore_synced_v50(&spec.network)?;}
+    let mut system=System::new();
+    system.refresh_memory();
+    if system.available_memory()<4*1024*1024*1024{return Err("Insufficient available memory for session restoration".into());}
+    // Use the same native structured manual-start resolver and ownership checks.
+    // No SCM action, no external command, no mining or unsafe RPC option.
+    let _consent_guards=verify()?;
+    kgw_apply_node_settings_impl_v1(spec.network.clone(),spec.node_kind.clone(),
+       if spec.role=="node"{"disable".into()}else{"official-external-node".into()},
+       None,None,Some(spec.role.clone()),None,None,None,None,
+       spec.node.clone(),spec.bridge.clone(),None,None)
 }
 
 #[cfg(test)]
@@ -4367,6 +5024,7 @@ fn kgw_apply_command_preview_overrides(
 
         settings.bridge_internal_cpu_miner =
             kgw_command_preview_has_cli_flag(&bridge_preview, "--internal-cpu-miner");
+        settings.bridge_internal_miner_backend = kgw_command_preview_find_cli_value(&bridge_preview, "--internal-miner-backend");
         settings.bridge_internal_cpu_miner_address =
             kgw_command_preview_find_cli_value(&bridge_preview, "--internal-cpu-miner-address");
         settings.bridge_internal_cpu_miner_threads = kgw_bridge_preview_parse_u16(
@@ -4414,7 +5072,7 @@ pub fn kgw_node_settings_preview_v1(
     settings
         .apply_effective_node_settings(effective_node_settings)
         .map_err(|error| error.to_string())?;
-    settings.app_dir_name = kgw_network_runtime_appdir(settings.network);
+    kgw_existing_node_profile_v49(&mut settings,true)?;
     Ok(serde_json::json!({
         "network": settings.network.as_str(),
         "arguments": settings.command_arguments(),
@@ -4432,7 +5090,7 @@ pub fn kgw_settings_context_v1(network: String) -> Result<serde_json::Value, Str
         kaspa_gateway_rk_node::KgwNetwork::parse(&network).map_err(|error| error.to_string())?;
     Ok(serde_json::json!({
         "network": network.as_str(),
-        "appDir": kgw_network_runtime_appdir(network),
+        "appDir": kgw_network_runtime_appdir(network)?,
         "availableCpuThreads": std::thread::available_parallelism().map(usize::from).unwrap_or(1),
     }))
 }
@@ -4467,7 +5125,15 @@ fn kgw_resolve_effective_runtime_settings_v1(
     let bridge_network =
         kaspa_gateway_rk_bridge::BridgeRuntimeNetwork::parse(settings.network.as_str())
             .map_err(|error| error.to_string())?;
-    let miner = if options.internal_cpu_miner.enabled {
+    let miner = if options.independent_miner_control {
+        if !cfg!(all(windows,feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner")) || role != "bridge" || bridge_network != kaspa_gateway_rk_bridge::BridgeRuntimeNetwork::Testnet10 || settings.bridge_kind != kaspa_gateway_rk_node::BridgeNodeKind::OfficialExternalNode || options.internal_cpu_miner.enabled {
+            return Err("Independent control requires an explicit Testnet10 external bridge and legacy miner disabled".into());
+        }
+        let mut validation=options.internal_cpu_miner.clone();
+        validation.enabled=true;validation.backend=Some("cpu".into());
+        validation.validate_for_network(bridge_network).map_err(|e|e.to_string())?;
+        kaspa_gateway_rk_bridge::BridgeInternalCpuMinerSettings { address: validation.address, ..Default::default() }
+    } else if options.internal_cpu_miner.enabled {
         options.internal_cpu_miner
     } else {
         kaspa_gateway_rk_bridge::BridgeInternalCpuMinerSettings::default()
@@ -4481,6 +5147,7 @@ fn kgw_resolve_effective_runtime_settings_v1(
         return Err("Bridge CPU/config options require an enabled Bridge runtime".to_string());
     }
     settings.bridge_internal_cpu_miner = miner.enabled;
+    settings.bridge_internal_miner_backend = miner.backend;
     settings.bridge_internal_cpu_miner_address = miner.address;
     settings.bridge_internal_cpu_miner_threads = miner.threads;
     settings.bridge_internal_cpu_miner_throttle_ms = miner.throttle_ms;
@@ -4532,7 +5199,7 @@ fn kgw_resolve_effective_runtime_settings_v1(
             .apply_effective_bridge_settings(effective_bridge_settings)
             .map_err(|error| error.to_string())?;
     }
-    settings.app_dir_name = kgw_network_runtime_appdir(settings.network);
+    kgw_existing_node_profile_v49(settings,owns_node)?;
 
     if role == "bridge" && settings.effective_bridge.is_none() {
         return Err(
@@ -4583,6 +5250,7 @@ pub fn kgw_runtime_settings_preview_v1(
         "nodeArguments": if owns_node { settings.command_arguments() } else { Vec::new() },
         "internalCpuMiner": {
             "enabled": settings.bridge_internal_cpu_miner,
+            "backend": settings.bridge_internal_miner_backend,
             "address": settings.bridge_internal_cpu_miner_address,
             "threads": settings.bridge_internal_cpu_miner_threads,
             "throttleMs": settings.bridge_internal_cpu_miner_throttle_ms,
@@ -4688,7 +5356,7 @@ fn kgw_apply_node_settings_impl_v1(
         )),
     );
 
-    let experimental_network = settings.network == kaspa_gateway_rk_node::KgwNetwork::Testnet13;
+    let experimental_network = matches!(settings.network, kaspa_gateway_rk_node::KgwNetwork::Testnet13 | kaspa_gateway_rk_node::KgwNetwork::Testnet14);
     let experimental_allowed = !experimental_network || experimental_network_opt_in == Some(true);
     kgw_start_trace_emit_v1(
         "native",
@@ -4721,6 +5389,7 @@ fn kgw_apply_node_settings_impl_v1(
         return Err(error);
     }
 
+    let independent_control=bridge_options.as_ref().is_some_and(|o|o.independent_miner_control);
     let bridge_config_path_for_worker = kgw_resolve_effective_runtime_settings_v1(
         &mut settings,
         node_command_preview,
@@ -4759,7 +5428,7 @@ fn kgw_apply_node_settings_impl_v1(
         ));
     }
 
-    let result = kgw_worker_start(&role, &settings, None, bridge_config_path_for_worker);
+    let result = kgw_worker_start(&role, &settings, None, bridge_config_path_for_worker, independent_control);
 
     kgw_start_trace_emit_v1(
         "native",
@@ -4811,6 +5480,78 @@ pub fn kgw_kgw_apply_node_settings_v1(
     )
 }
 
+/// Read only original local native miner output; never falls back to a controller or remote node.
+#[tauri::command]
+pub fn kgw_local_miner_raw_log_v1(network:String,engine:String)->Result<serde_json::Value,String>{
+ if network!="testnet10"||!matches!(engine.as_str(),"cpu"|"gpu"){return Err("Unsupported local miner log selection".into());}
+ Ok(match local_miner_raw_logs::snapshot(&network,&engine){
+  Some(s)=>serde_json::json!({"version":1,"network":network,"engine":engine,"configured":true,"workerPid":s.pid,"epoch":s.epoch,"text":s.text,"discarded":s.discarded,"invalid":s.invalid}),
+  None=>serde_json::json!({"version":1,"network":network,"engine":engine,"configured":false,"workerPid":null,"text":null}),
+ })
+}
+
+/// Atomic local miner log pair: identical session identity and source reader state for CPU/GPU.
+#[tauri::command]
+pub fn kgw_local_miner_raw_pair_v1(network:String)->Result<serde_json::Value,String>{
+ if network!="testnet10"{return Err("Unsupported local miner log selection".into());}
+ Ok(match local_miner_raw_logs::snapshot_pair(&network){
+  Some(s)=>serde_json::json!({"version":1,"network":network,"configured":true,"workerPid":s.pid,"epoch":s.epoch,"readerState":s.reader_state,"cpu":{"text":s.cpu_text,"discarded":s.cpu_discarded},"gpu":{"text":s.gpu_text,"discarded":s.gpu_discarded},"invalid":s.invalid}),
+  None=>serde_json::json!({"version":1,"network":network,"configured":false,"workerPid":null,"readerState":null,"cpu":null,"gpu":null}),
+ })
+}
+
+/// Read-only actual owner observation; no fabricated measurements or start permission.
+#[tauri::command(async)]
+pub fn kgw_independent_miner_status_v1(worker_pid:u32,bridge_epoch:String)->Result<String,String>{
+ #[cfg(windows)]
+ {
+  let epoch=bridge_epoch.parse::<u64>().map_err(|_|"invalid bridge epoch")?;
+  let pipe={
+   let mut workers=kgw_parallel_self_workers().try_lock().map_err(|_|"worker registry busy")?;
+   let worker=workers.get_mut(&kgw_worker_key("bridge","testnet10")).ok_or("no controlled Testnet10 bridge")?;
+   if worker.spawned_pid!=worker_pid || worker.child.try_wait().map_err(|e|e.to_string())?.is_some(){return Err("bridge worker is not current".into());}
+   let actual=kgw_process_identity_for_worker_v1(worker_pid)?;
+   if actual.start_time!=worker.worker_start_time||actual.executable!=worker.worker_executable{return Err("bridge identity mismatch".into());}
+   let pipe=worker.independent_pipe.as_ref().ok_or("independent control not opted in")?;
+   if pipe.scope().bridge_epoch!=epoch{return Err("stale bridge epoch".into());}
+   Arc::clone(pipe)
+  };
+  let started=std::time::Instant::now();
+  let Some((seq,bytes))=pipe.status()? else{return Ok("null".into());};
+  let now=std::time::Instant::now();
+  let mut receiver=kaspa_gateway_rk_bridge::device_status_wire::StatusReceiver::new(pipe.scope()).map_err(|e|format!("invalid status scope: {e:?}"))?;
+  receiver.receive(&bytes,started).map_err(|e|format!("invalid owner observation: {e:?}"))?;
+  let view=receiver.view(now).ok_or("owner observation expired")?;
+  if view.frame.sequence!=seq.to_string()||!pipe.is_open(){return Err("owner status sequence/session mismatch".into());}
+  serde_json::to_string(&view).map_err(|e|e.to_string())
+ }
+ #[cfg(not(windows))]
+ {let _=(worker_pid,bridge_epoch);Err("Independent control unavailable".into())}
+}
+
+/// Explicit operator request; receipt confirms admission, not hardware execution.
+#[tauri::command(async)]
+pub fn kgw_independent_miner_request_v1(worker_pid:u32,bridge_epoch:String,operation:String)->Result<String,String>{
+    #[cfg(windows)]
+    {
+        let epoch=bridge_epoch.parse::<u64>().map_err(|_|"invalid bridge epoch")?;
+        let pipe={
+            let mut workers=kgw_parallel_self_workers().try_lock().map_err(|_|"worker registry busy")?;
+            let worker=workers.get_mut(&kgw_worker_key("bridge","testnet10")).ok_or("no controlled Testnet10 bridge")?;
+            if worker.spawned_pid!=worker_pid || worker.child.try_wait().map_err(|e|e.to_string())?.is_some(){return Err("bridge worker is not current".into());}
+            let actual=kgw_process_identity_for_worker_v1(worker_pid)?;
+            if actual.start_time!=worker.worker_start_time || actual.executable!=worker.worker_executable {return Err("bridge identity mismatch".into());}
+            let pipe=worker.independent_pipe.as_ref().ok_or("independent control not opted in")?;
+            if pipe.scope().bridge_epoch!=epoch{return Err("stale bridge epoch".into());}
+            Arc::clone(pipe)
+        };
+        let a=pipe.request_admission(&operation)?;
+        Ok(serde_json::json!({"admitted":a.accepted,"sequence":a.sequence.to_string(),"nextSequence":a.next_sequence.to_string(),"executionVerified":false,"errorCode":a.error_code}).to_string())
+    }
+    #[cfg(not(windows))]
+    {let _=(worker_pid,bridge_epoch,operation);Err("Independent control transport unavailable".into())}
+}
+
 #[cfg(test)]
 #[allow(dead_code)] // Used by the path-included integration test target.
 pub(crate) fn kgw_apply_effective_node_settings_for_test_v1(
@@ -4826,7 +5567,7 @@ pub(crate) fn kgw_apply_effective_node_settings_for_test_v1(
     settings
         .apply_effective_node_settings(effective_node_settings)
         .map_err(|error| error.to_string())?;
-    settings.app_dir_name = kgw_network_runtime_appdir(settings.network);
+    kgw_existing_node_profile_v49(&mut settings,true)?;
     Ok(settings)
 }
 
@@ -4992,7 +5733,7 @@ pub(crate) fn kgw_live_smoke_parent_start_v1(
 ) -> Result<String, String> {
     let settings =
         kgw_validate_live_smoke_parent_settings_v1(&network, &appdir, &rpc, p2p_listen.as_deref())?;
-    kgw_worker_start("node", &settings, None, None)
+    kgw_worker_start("node", &settings, None, None, false)
 }
 
 #[tauri::command]
@@ -5035,6 +5776,7 @@ fn kgw_test_runtime_observation_v1(
         rpc_ready,
         synced,
         virtual_daa_score: Some(1),
+        miner_backend: None,
         cpu_enabled: false,
         cpu_hashes_tried: None,
         cpu_blocks_submitted: None,
@@ -5119,19 +5861,68 @@ fn kgw_raw_node_and_bridge_logs_never_contain_runtime_observation_frames() {
             assert!(!actual.contains(OBSERVATION_PREFIX));
             assert!(entries.iter().all(|entry| entry.runtime_role == role));
             assert!(entries.iter().all(|entry| entry.network == network));
-            let cached = KGW_OBSERVATIONS_V1
-                .get()
-                .expect("observation cache exists")
-                .lock()
-                .expect("observation cache lock");
-            let (pid, _, saved) = cached
-                .get(&kgw_worker_key(role, network))
-                .expect("monitoring remains available outside raw log");
-            assert_eq!(*pid, 1);
+            let slot = KgwOwnedObservationV1::new(role, network, 1);
+            let now = std::time::Instant::now();
+            assert!(slot.capture("stderr", &format!("{OBSERVATION_PREFIX}{json}"), now));
+            let saved = slot.snapshot(now).expect("valid observation outside raw log");
+            assert_eq!(saved.worker_pid, 1);
             assert_eq!(saved.role, role);
             assert_eq!(saved.network, network);
+            assert!(slot.capture("stderr", &format!("{OBSERVATION_PREFIX}invalid-control-payload"), now));
+            assert!(slot.snapshot(now).is_none());
+            slot.close();
+            assert!(slot.snapshot(now).is_none());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn kgw_status_does_not_wait_for_slow_hardware_or_reuse_stale_fields() {
+    use std::sync::mpsc::channel;
+    use std::time::{Duration, Instant};
+
+    let cache = Mutex::new(KgwHardwareCacheV2 {
+        latest: Some((Instant::now() - Duration::from_secs(6), "gpu_count=42".into())),
+        pending: None,
+    });
+    let (release, held) = channel();
+    let start = Instant::now();
+    let first = kgw_hardware_status_fields_v2(&cache, move || {
+        held.recv_timeout(Duration::from_secs(3)).expect("probe released");
+        "gpu_count=1".into()
+    });
+    assert!(start.elapsed() < Duration::from_millis(250));
+    assert!(first.contains("hardware_state=pending"));
+    assert!(first.contains("gpu_count=unknown"));
+    let second = kgw_hardware_status_fields_v2(&cache, || panic!("duplicate hardware query"));
+    assert_eq!(first, second);
+    release.send(()).expect("hardware query still active");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let current = kgw_hardware_status_fields_v2(&cache, || panic!("uncached hardware"));
+        if current.starts_with("gpu_count=1;hardware_sample_age_ms=") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no fresh hardware sample: {current}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn kgw_gpu_query_times_out_and_reaps_its_own_child() {
+    use std::time::Duration;
+    const FIXTURE: &str = "KGW_TEST_STALLED_GPU_QUERY";
+    if std::env::var_os(FIXTURE).is_some() {
+        std::thread::sleep(Duration::from_secs(5));
+        return;
+    }
+    let mut command = Command::new(std::env::current_exe().expect("test binary"));
+    command.arg("kgw_gpu_query_times_out_and_reaps_its_own_child").env(FIXTURE, "1");
+    let error = kgw_run_gpu_probe_v2(command, Duration::from_millis(150))
+        .expect_err("stalled inventory command must time out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
 }
 
 #[cfg(test)]
@@ -5150,7 +5941,9 @@ fn kgw_test_self_worker_hold() {
     let stderr = std::env::var("KGW_TEST_SELF_WORKER_STDERR")
         .unwrap_or_else(|_| format!("test-self-worker stderr role={role} network={network}"));
 
-    println!("{stdout}");
+    // Serial libtest writes its test name without a line terminator. Finish
+    // that harness line before emitting fixture bytes on the real pipe.
+    println!("\n{stdout}");
     eprintln!("{stderr}");
 
     let control_path = std::env::var("KGW_TEST_SELF_WORKER_CONTROL_PATH")
@@ -5358,5 +6151,23 @@ fn kgw_test_self_worker_delayed_fail() {
 
     loop {
         std::thread::sleep(std::time::Duration::from_secs(10));
+    }
+}
+
+
+#[cfg(test)]
+mod v66_network_policy {
+    use super::*;
+    #[test]
+    fn tn14_is_explicit_and_isolated() {
+        let n = kaspa_gateway_rk_node::KgwNetwork::parse("testnet-14").unwrap();
+        assert!(kgw_validate_network_start_policy(n, None).is_err());
+        assert!(kgw_validate_network_start_policy(n, Some(false)).is_err());
+        assert!(kgw_validate_network_start_policy(n, Some(true)).is_ok());
+        let mut keys = std::collections::HashSet::new();
+        for p in &kaspa_gateway_rk_bridge::network_profiles::NETWORKS {
+            for role in ["node", "bridge"] { assert!(keys.insert(kgw_worker_key(role,p.key))); }
+        }
+        assert_eq!(keys.len(),8);
     }
 }

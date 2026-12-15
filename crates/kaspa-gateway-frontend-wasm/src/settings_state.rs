@@ -490,7 +490,8 @@ fn collect_state() -> JsValue {
     let checks = Object::new();
     for node in qa("input, select") {
         let id = text(&property(&node, "id"));
-        if id.is_empty() {
+        if !crate::settings_ui::persisted_settings_input_id(&id) {
+            // Exclude independent editors, derived and navigation fields.
             continue;
         }
         if text(&property(&node, "type")) == "checkbox" {
@@ -549,6 +550,10 @@ fn apply_state(state: &JsValue) {
     if inputs.is_object() {
         for key in Object::keys(inputs.unchecked_ref::<Object>()).iter() {
             let id = text(&key);
+            if !crate::settings_ui::persisted_settings_input_id(&id) {
+                // Ignore stale transient keys left by older saved settings.
+                continue;
+            }
             let node = q(&format!("#{}", css_escape(&id)));
             if is_present(&node)
                 && let Ok(value) = Reflect::get(&inputs, &key)

@@ -162,6 +162,9 @@ fn trace_details_text(phase: &str, details: &JsValue, callbacks: &JsValue) -> St
 }
 
 fn trace(phase: &str, details: JsValue, callbacks: &JsValue) {
+    if !crate::ui_trace_enabled() {
+        return;
+    }
     let net = {
         let network = property(&details, "network");
         if crate::js_boolean(&network) {
@@ -590,7 +593,8 @@ fn network_of(element: &JsValue) -> String {
             lower(&property(&current, "id")),
             lower(&property(&current, "className"))
         );
-        if combined.contains("testnet13") || combined.contains("tn13") {
+        if combined.contains("testnet14") || combined.contains("tn14") {return "testnet14".to_owned();}
+    if combined.contains("testnet13") || combined.contains("tn13") {
             return "testnet13".to_owned();
         }
         if combined.contains("testnet10") || combined.contains("tn10") {

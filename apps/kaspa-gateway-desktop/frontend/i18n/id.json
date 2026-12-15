@@ -1,6 +1,148 @@
 {
-  "explorerCompact": {"from": "Dari:","to": "Ke:","export": "Ekspor:","reset": "Atur Ulang","fontSize": "Ukuran Font:","address": "Alamat Kaspa","transactions": "Cari Transaksi","direction": "Arah","type": "Jenis","csv": "CSV","html": "HTML","pdf": "PDF"},
-
+  "bridgeControl": {
+    "testnet14": "Jaringan uji 14",
+    "tn14Prompt": "Aktifkan jaringan uji eksperimental 14?",
+    "tn14Policy": "Jaringan uji PQ. Tambahkan rekan TN14 tepercaya di pengaturan simpul. Penambangan tidak tersedia.",
+    "tn14Miner": "Penambangan dinonaktifkan sampai mesin lulus pengujian TN14.",
+    "tn14Log": "Tidak ada sesi penambangan di TN14.",
+    "tn14Monitor": "Lihat log RPC pada monitor jembatan."
+  },
+  "bridgeNative": {
+    "PQ test network. Add a trusted TN14 peer in Node settings. Mining is unavailable.": "Jaringan uji PQ. Tambahkan rekan TN14 tepercaya di pengaturan simpul. Penambangan tidak tersedia."},
+  "rc21SimpleStartup": {
+    "gui": "Jalankan aplikasi saat masuk Windows",
+    "node": "Jalankan node saat komputer menyala",
+    "bridge": "Jalankan bridge saat komputer menyala",
+    "pending": "Hanya preferensi. Mulai otomatis belum tersedia.",
+    "saved": "Pilihan disimpan. Mulai otomatis belum tersedia.",
+    "saving": "Menyimpan…",
+    "conflict": "Konflik: bridge terintegrasi tidak dapat berbagi jaringan dengan node otomatis lain.",
+    "modeChanged": "Mode bridge berubah. Hapus centang lalu pilih lagi.",
+    "unavailable": "Mulai otomatis tidak tersedia untuk konfigurasi ini.",
+    "error": "Preferensi gagal disimpan. Buka ulang aplikasi.",
+    "loading": "Memuat preferensi mulai…",
+    "testnet13": "Jaringan uji 13",
+    "bridges": "Bridge",
+    "mainnet": "Jaringan utama",
+    "testnet10": "Jaringan uji 10"
+  },
+  "rc21Startup": {
+    "tab": "Mulai otomatis",
+    "heading": "Mulai otomatis",
+    "draftHelp": "Draf pengujian saja. Menyimpan tidak memulai komponen.",
+    "host": "Host",
+    "loginTitle": "GUI saat masuk Windows (uji terisolasi)",
+    "loginHelp": "Hanya GUI dengan persetujuan eksplisit. Node, bridge, dan penambang tidak dimulai.",
+    "loginEnable": "Aktifkan GUI saat Windows masuk",
+    "loginDisable": "Nonaktifkan GUI saat Windows masuk",
+    "loginRefresh": "Segarkan status masuk",
+    "loginChecking": "Memeriksa pendaftaran Windows…",
+    "draftGui": "Mulai saat masuk (draf)",
+    "nodes": "Node",
+    "mainnet": "Jaringan utama",
+    "testnet10": "Jaringan uji 10",
+    "mainRetry": "Pulihkan jaringan utama",
+    "testRetry": "Pulihkan jaringan uji 10",
+    "bridgePrefs": "Preferensi bridge",
+    "bridgeHelp": "ID draf; identitas bridge belum diverifikasi.",
+    "addBridge": "Tambah preferensi bridge",
+    "reload": "Muat ulang",
+    "saveDraft": "Simpan draf",
+    "disableDraft": "Nonaktifkan draf",
+    "qaTitle": "Layanan uji terisolasi",
+    "qaHelp": "Kontrol uji manual saja. Aktivasi produksi ditahan.",
+    "qaRefresh": "Segarkan layanan uji",
+    "osTitle": "Status Windows dan runtime (baca saja)",
+    "osRefresh": "Segarkan status aktual",
+    "notObserved": "Belum diamati",
+    "notLoaded": "Belum dimuat",
+    "bridgeId": "Pengenal",
+    "network": "Jaringan",
+    "mode": "Mode",
+    "external": "Eksternal",
+    "inprocess": "Dalam proses",
+    "enable": "Aktifkan",
+    "retry": "Coba lagi setelah gagal",
+    "remove": "Hapus",
+    "checking": "Memeriksa…",
+    "draftVerified": "Draf terverifikasi; aktivasi otomatis tidak tersedia.",
+    "draftError": "Operasi draf gagal. Lihat rincian teknis.",
+    "windowsLogin": "GUI masuk Windows",
+    "active": "Aktif",
+    "yes": "Ya",
+    "no": "Tidak",
+    "unknown": "Tidak diketahui",
+    "enabled": "Diaktifkan",
+    "disabled": "Dinonaktifkan",
+    "conflict": "Konflik",
+    "unavailable": "Tidak tersedia",
+    "missing": "Belum terpasang",
+    "stopped": "Berhenti",
+    "running": "Berjalan",
+    "startPending": "Memulai",
+    "stopPending": "Menghentikan",
+    "paused": "Dijeda",
+    "pausePending": "Menjeda",
+    "continuePending": "Melanjutkan",
+    "loginActive": "Terdaftar dan aktif hanya untuk GUI.",
+    "loginDisabled": "GUI saat masuk dinonaktifkan.",
+    "loginConflict": "Pendaftaran berbeda; tidak diubah.",
+    "loginMismatch": "Pendaftaran dan persetujuan tidak cocok; startup ditahan.",
+    "loginUnavailable": "Instalasi uji terisolasi diperlukan.",
+    "loginError": "Status tidak diketahui. Segarkan sebelum mengubah.",
+    "mainNode": "Node jaringan utama",
+    "testNode": "Node jaringan uji 10",
+    "mainBridge": "Bridge eksternal jaringan utama",
+    "testBridge": "Bridge eksternal jaringan uji 10",
+    "bindingOk": "Pengikatan terverifikasi",
+    "bindingHeld": "Pengikatan tidak tersedia",
+    "parentPid": "PID layanan",
+    "workerPid": "PID pekerja",
+    "startQa": "Mulai uji",
+    "stopQa": "Hentikan dengan aman",
+    "checkingServices": "Memeriksa status layanan Windows…",
+    "startRequested": "Mulai diminta",
+    "stopRequested": "Berhenti diminta",
+    "requestSubmitted": "Permintaan dikirim; lihat status aktual di atas.",
+    "servicesRefreshed": "Status layanan diperbarui. Aktivasi produksi ditahan.",
+    "servicesError": "Status tidak diketahui atau tindakan ditolak. Lihat rincian teknis.",
+    "serviceMissing": "Layanan uji terisolasi belum terpasang; tidak ada tindakan.",
+    "startAvailable": "Mulai uji manual terverifikasi tersedia.",
+    "stopAvailable": "Pemilik layanan uji terverifikasi; penghentian aman tersedia.",
+    "transition": "Layanan bertransisi atau belum terverifikasi; kontrol ditahan.",
+    "dependent": "Hentikan dahulu bridge dependen yang terverifikasi.",
+    "dependentNode": "Node uji dependen tidak berjalan.",
+    "unsynced": "Sinkronisasi node belum selesai; bridge ditahan.",
+    "ownerUnverified": "Pemilik layanan atau pendengar tidak dapat diverifikasi.",
+    "bindingInvalid": "Persetujuan atau pengikatan layanan terpasang tidak dapat diverifikasi.",
+    "accessDenied": "Izin layanan Windows tidak memadai.",
+    "portUnavailable": "Port lokal yang diperlukan tidak tersedia.",
+    "technical": "Rincian teknis (asli)",
+    "checkingOs": "Memeriksa Windows dan runtime milik aplikasi…",
+    "osError": "Pemeriksaan gagal; status tidak diketahui.",
+    "osScope": "Baca saja: layanan produksi dan pekerja milik GUI ini. Node eksternal tidak dianggap berhenti.",
+    "nodeRole": "Node",
+    "bridgeRole": "Bridge",
+    "notOwned": "Tidak ada pekerja aktif milik GUI ini yang terverifikasi.",
+    "observedRunning": "Pekerja milik aplikasi dilaporkan berjalan.",
+    "osConflict": "Pendaftaran yang ada milik executable lain; tidak diubah.",
+    "exitCode": "Kode keluar Windows",
+    "osLogin": "Masuk Windows"
+  },
+  "explorerCompact": {
+    "from": "Dari:",
+    "to": "Ke:",
+    "export": "Ekspor:",
+    "reset": "Atur Ulang",
+    "fontSize": "Ukuran Font:",
+    "address": "Alamat Kaspa",
+    "transactions": "Cari Transaksi",
+    "direction": "Arah",
+    "type": "Jenis",
+    "csv": "CSV",
+    "html": "HTML",
+    "pdf": "PDF"
+  },
   "kgwExplorerKcvNav": {
     "sections": "Bagian Explorer",
     "blocksTransactions": "Blok & Transaksi",
@@ -10,6 +152,7 @@
     "title": "Verifikasi covenant",
     "tagline": "Transaksi yang ditemukan bukan bukti covenant. Verifikasi klaim secara terpisah.",
     "search": "Cari data Kaspa",
+    "inputPlaceholder": "Alamat Kaspa / ID transaksi atau covenant",
     "searchNote": "Gunakan API KGW terpilih hanya saat diminta. Hasil bukan bukti.",
     "type": "Jenis pencarian",
     "address": "Alamat Kaspa",
@@ -46,8 +189,10 @@
     "authorizedOutputs": "Keluaran sah (larik JSON)",
     "verifyClaim": "Verifikasi klaim"
   },
-  "kgwSettingsNav": {"filesLogs": "Berkas & Log"},
-"actions": {
+  "kgwSettingsNav": {
+    "filesLogs": "Berkas & Log"
+  },
+  "actions": {
     "add": "Tambah",
     "backup": "Cadangkan",
     "browse": "Jelajahi...",
@@ -158,13 +303,6 @@
       }
     }
   },
-  "analysis.counterparties": "Counterparties",
-  "analysis.counterparty": "Counterparty",
-  "analysis.incoming": "Incoming",
-  "analysis.net": "Net",
-  "analysis.noCounterpartyRowsAvailable": "No counterparty rows available.",
-  "analysis.outgoing": "Outgoing",
-  "analysis.transactions": "Transactions",
   "app": {
     "title": "Kaspa Gateway"
   },
@@ -1777,7 +1915,12 @@
     "working": {
       "directory": "Direktori Kerja"
     },
-    "general": "Umum"
+    "general": "Umum",
+    "feedback": {
+      "restored": "Dipulihkan",
+      "saved": "Tersimpan",
+      "setAsDefaults": "Tetapkan sebagai pengaturan bawaan"
+    }
   },
   "settings.language": "Bahasa",
   "settings.logDiagnostics": "Log & Diagnostics",
@@ -1831,7 +1974,6 @@
     "kaspaBridge": "Bridge Kaspa",
     "topAddresses": "Alamat Teratas"
   },
-  "tabs.analysis": "Analisis",
   "tabs.explorer": "Penjelajah",
   "tabs.log": "Log Sistem",
   "tabs.settings": "Pengaturan",
@@ -2128,7 +2270,7 @@
             "tabs": "API and performance tabs"
           }
         },
-        "key": "api_key"
+        "key": "Kunci API"
       },
       "english": {
         "en": "English (en)"
@@ -2226,7 +2368,7 @@
           "endpoints": "⊟ Kaspa API Endpoints"
         },
         "address": {
-          "sort": "Kaspa Address ↕"
+          "sort": "Alamat Kaspa ↕"
         }
       },
       "local": {
@@ -2295,7 +2437,7 @@
         "list": "Refresh List"
       },
       "name": {
-        "sort": "Name ↕"
+        "sort": "Nama ↕"
       },
       "add": {
         "edit": {
@@ -2306,15 +2448,15 @@
         "address": "Delete Address"
       },
       "last": {
-        "updated": "Last Updated: —"
+        "updated": "Terakhir diperbarui: —"
       },
       "known": {
         "name": {
-          "sort": "Known Name ↕"
+          "sort": "Nama dikenal ↕"
         }
       },
       "balance": {
-        "sort": "Balance ↕"
+        "sort": "Saldo ↕"
       },
       "loading": {
         "database": {
@@ -2331,6 +2473,11 @@
       },
       "managed": {
         "addresses": "Managed addresses"
+      },
+      "database": {
+        "scope": {
+          "help": "Pencadangan dan pemulihan mencakup keempat basis data, termasuk Transactions.sqlite. Penghapusan hanya menginisialisasi ulang basis data DuckDB yang dipilih; buku besar SQLite dilindungi dari penghapusan."
+        }
       }
     },
     "top": {
@@ -2363,11 +2510,6 @@
       }
     }
   },
-  "ui.analysis.net": "Net",
-  "ui.analysis.reset.filter": "Reset filter",
-  "ui.analysis.save.as.csv": "Simpan sebagai CSV",
-  "ui.analysis.save.as.html": "Simpan sebagai HTML",
-  "ui.analysis.save.as.pdf": "Simpan sebagai PDF",
   "ui.explorer.amount.kas.sort": "Jumlah (KAS) ↕",
   "ui.explorer.balance": "Saldo:",
   "ui.explorer.date.time.sort": "Tanggal/Waktu ↕",
@@ -2433,12 +2575,6 @@
   "common.search": "Cari",
   "common.autoScroll": "Gulir otomatis",
   "common.all": "SEMUA",
-  "ui.analysis.address": "Alamat",
-  "ui.analysis.counterparty": "Pihak lawan",
-  "ui.analysis.loadAddressPrompt": "Muat alamat untuk melihat analisis.",
-  "ui.analysis.last30Days": "30 hari terakhir",
-  "ui.analysis.last90Days": "90 hari terakhir",
-  "ui.analysis.lastYear": "Tahun lalu",
   "ui.explorer.noSavedAddresses": "Tidak ada alamat tersimpan",
   "bridge.inprocessNodeSettings.title": "In-Process Node Settings",
   "bridge.inprocessNodeSettings.description": "These node arguments are used only when Bridge Node Mode is In-Process. They are appended after the -- separator.",
@@ -2485,5 +2621,29 @@
   "bridge.autofixPorts.failedButton": "Auto Fix Failed",
   "bridge.autofixPorts.disabledButton": "Auto Fix Ports",
   "bridge.autofixPorts.title": "Perbaiki Port Otomatis",
-  "bridge.autofixPorts.changedPrefix": "Port yang diubah"
+  "bridge.autofixPorts.changedPrefix": "Port yang diubah",
+  "qa11": {
+    "databaseNav": {
+      "files": "Berkas basis data",
+      "actions": "Tindakan"
+    }
+  },
+  "calendar.close": "Tutup",
+  "explorer.export.modal.cancelButton": "Batal",
+  "explorer.export.modal.closeButton": "Tutup",
+  "explorer.export.modal.openButton": "Buka file",
+  "explorer.export.modal.pathLabel": "Jalur file",
+  "explorer.export.modal.pdfPending": "Ekspor PDF menunggu Tahap 2.",
+  "explorer.export.modal.saveButton": "Simpan",
+  "explorer.export.modal.saveMessage": "Pilih lokasi penyimpanan file.",
+  "explorer.export.modal.saveTitle": "Simpan ekspor",
+  "explorer.export.modal.savedMessage": "Tersimpan. Apakah Anda ingin membuka file?",
+  "explorer.export.modal.savedTitle": "Tersimpan",
+  "qa11.databaseRestore.confirm": "Pulihkan cadangan basis data terbaru? Data saat ini akan disimpan dalam cadangan pengaman.",
+  "qa11.databaseClear.confirm": "Hapus baris cache aplikasi? Alamat tersimpan dan riwayat transaksi tidak akan dihapus.",
+  "qa11.databaseClear.cancelled": "Penghapusan cache dibatalkan. Tidak ada data yang berubah.",
+  "qa11.databaseClear.running": "Menghapus cache aplikasi…",
+  "qa11.databaseClear.completed": "Baris cache dihapus: {count}.",
+  "qa11.databaseClear.unverified": "Hasil penghapusan cache tidak dapat diverifikasi. Segarkan daftar basis data.",
+  "qa11.databaseClear.failed": "Gagal menghapus cache"
 }

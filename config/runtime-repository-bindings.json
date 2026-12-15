@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "mode": "release-pinned",
-  "description": "Single source of truth for stable Kaspa mainnet/TN10 and opt-in experimental TN13 runtime bindings.",
+  "description": "Pinned runtime source inventory: hardened mainline path overrides, independent DAGKnight Git pin, and opt-in TN14 backport. Source consistency is not release qualification.",
   "rules": {
     "bindingScope": "build-time",
     "runtimeStartedByBindingTools": false,
@@ -46,7 +46,8 @@
           "kaspa-rpc-core",
           "kaspa-stratum-bridge"
         ]
-      }
+      },
+      "sourceKind": "vendored-patch"
     },
     "testnet10": {
       "family": "mainline",
@@ -83,13 +84,14 @@
           "kaspa-rpc-core",
           "kaspa-stratum-bridge"
         ]
-      }
+      },
+      "sourceKind": "vendored-patch"
     },
     "testnet13": {
       "family": "tn13",
       "repo": "https://github.com/kaspanet/rusty-kaspa.git",
       "branch": "dagknight",
-      "rev": "ad45e241e6688a14901fd24dd8dc33c5c9a33f40",
+      "rev": "da829d7c80c097b36560ccebadfb4cc00c5f1eb3",
       "feature": "official-kaspa-runtime-tn13",
       "experimental": true,
       "enabledByDefault": false,
@@ -122,7 +124,275 @@
         ]
       },
       "upstreamBranch": "dagknight",
-      "qualificationStatus": "candidate-not-qualified"
+      "qualificationStatus": "candidate-not-qualified",
+      "sourceKind": "git"
+    },
+    "testnet14": {
+      "family": "mainline",
+      "repo": "https://github.com/kaspanet/rusty-kaspa.git",
+      "branch": "pq",
+      "rev": "36f93d7f53e274b65d21875d006dab3c3010265f",
+      "baseRev": "01b532e8b553523216471682649693af92f0fd16",
+      "feature": "official-kaspa-runtime-mainline",
+      "upstreamBranch": "pq",
+      "experimental": true,
+      "enabledByDefault": false,
+      "qualificationStatus": "candidate-not-qualified",
+      "sourceKind": "vendored-backport",
+      "genesis": "c3633cf1f03578ac0a097a2f89c4b7fefd6ced24828586f950815e8f6162e068"
     }
+  },
+  "vendor": {
+    "root": "vendor/rusty-kaspa-mainline-hardened",
+    "baseRev": "01b532e8b553523216471682649693af92f0fd16",
+    "version": "2.1.0",
+    "snapshotCommit": "a09ac1746e0079b6d029558c46fde5b6cc4b2393",
+    "gitTree": "adfd9f07d69a4a153a3036839d79c2e1226212ec",
+    "files": 1354,
+    "sha256": "73c154d583d15d83bf9b44388d6716d73ff388fbe394216eb813641097ad6b51",
+    "patchPaths": {
+      "kaspa-addresses": "vendor/rusty-kaspa-mainline-hardened/crypto/addresses",
+      "kaspa-addressmanager": "vendor/rusty-kaspa-mainline-hardened/components/addressmanager",
+      "kaspa-alloc": "vendor/rusty-kaspa-mainline-hardened/utils/alloc",
+      "kaspa-build-info": "vendor/rusty-kaspa-mainline-hardened/build-info",
+      "kaspa-connectionmanager": "vendor/rusty-kaspa-mainline-hardened/components/connectionmanager",
+      "kaspa-consensus": "vendor/rusty-kaspa-mainline-hardened/consensus",
+      "kaspa-consensus-client": "vendor/rusty-kaspa-mainline-hardened/consensus/client",
+      "kaspa-consensus-core": "vendor/rusty-kaspa-mainline-hardened/consensus/core",
+      "kaspa-consensus-notify": "vendor/rusty-kaspa-mainline-hardened/consensus/notify",
+      "kaspa-consensus-wasm": "vendor/rusty-kaspa-mainline-hardened/consensus/wasm",
+      "kaspa-consensusmanager": "vendor/rusty-kaspa-mainline-hardened/components/consensusmanager",
+      "kaspa-core": "vendor/rusty-kaspa-mainline-hardened/core",
+      "kaspa-database": "vendor/rusty-kaspa-mainline-hardened/database",
+      "kaspa-grpc-client": "vendor/rusty-kaspa-mainline-hardened/rpc/grpc/client",
+      "kaspa-grpc-core": "vendor/rusty-kaspa-mainline-hardened/rpc/grpc/core",
+      "kaspa-grpc-server": "vendor/rusty-kaspa-mainline-hardened/rpc/grpc/server",
+      "kaspa-hashes": "vendor/rusty-kaspa-mainline-hardened/crypto/hashes",
+      "kaspa-index-core": "vendor/rusty-kaspa-mainline-hardened/indexes/core",
+      "kaspa-index-processor": "vendor/rusty-kaspa-mainline-hardened/indexes/processor",
+      "kaspa-math": "vendor/rusty-kaspa-mainline-hardened/math",
+      "kaspa-merkle": "vendor/rusty-kaspa-mainline-hardened/crypto/merkle",
+      "kaspa-mining": "vendor/rusty-kaspa-mainline-hardened/mining",
+      "kaspa-mining-errors": "vendor/rusty-kaspa-mainline-hardened/mining/errors",
+      "kaspa-muhash": "vendor/rusty-kaspa-mainline-hardened/crypto/muhash",
+      "kaspa-notify": "vendor/rusty-kaspa-mainline-hardened/notify",
+      "kaspa-p2p-flows": "vendor/rusty-kaspa-mainline-hardened/protocol/flows",
+      "kaspa-p2p-lib": "vendor/rusty-kaspa-mainline-hardened/protocol/p2p",
+      "kaspa-p2p-mining": "vendor/rusty-kaspa-mainline-hardened/protocol/mining",
+      "kaspa-perf-monitor": "vendor/rusty-kaspa-mainline-hardened/metrics/perf_monitor",
+      "kaspa-pow": "vendor/rusty-kaspa-mainline-hardened/consensus/pow",
+      "kaspa-rpc-core": "vendor/rusty-kaspa-mainline-hardened/rpc/core",
+      "kaspa-rpc-macros": "vendor/rusty-kaspa-mainline-hardened/rpc/macros",
+      "kaspa-rpc-service": "vendor/rusty-kaspa-mainline-hardened/rpc/service",
+      "kaspa-seq-commit": "vendor/rusty-kaspa-mainline-hardened/consensus/seq-commit",
+      "kaspa-smt": "vendor/rusty-kaspa-mainline-hardened/crypto/smt",
+      "kaspa-smt-store": "vendor/rusty-kaspa-mainline-hardened/consensus/smt-store",
+      "kaspa-stratum-bridge": "vendor/rusty-kaspa-mainline-hardened/bridge",
+      "kaspa-system-info": "vendor/rusty-kaspa-mainline-hardened/system-info",
+      "kaspa-txscript": "vendor/rusty-kaspa-mainline-hardened/crypto/txscript",
+      "kaspa-txscript-errors": "vendor/rusty-kaspa-mainline-hardened/crypto/txscript/errors",
+      "kaspa-utils": "vendor/rusty-kaspa-mainline-hardened/utils",
+      "kaspa-utils-tower": "vendor/rusty-kaspa-mainline-hardened/utils/tower",
+      "kaspa-utxoindex": "vendor/rusty-kaspa-mainline-hardened/indexes/utxoindex",
+      "kaspa-wasm-core": "vendor/rusty-kaspa-mainline-hardened/wasm/core",
+      "kaspa-wrpc-server": "vendor/rusty-kaspa-mainline-hardened/rpc/wrpc/server",
+      "kaspad": "vendor/rusty-kaspa-mainline-hardened/kaspad"
+    },
+    "lastLocalPatch": {
+      "baseCommit": "6912e2de8e88d264b48c30ae0f45166bf3d531d9",
+      "baseTree": "6f60be8800141282dd7f22ddf8961a4d81f91c82",
+      "baseSha256": "58aae08c7391b36cb770064b2f4876986c73f9f636b90c9ab3f37016fc47ca0e",
+      "patchSha256": "b745d195f0d5422610aa2ef4dbc3b2d39af1d7ec7bbeca8439b917728bb3611b",
+      "reviewedPatchSha256": "d05c9acaaa006410c0ef2af9de72d866525b193b0126e63949c101c04ef5886c",
+      "regressionTests": 1,
+      "files": [
+        {
+          "path": "vendor/rusty-kaspa-mainline-hardened/bridge/src/share_handler.rs",
+          "beforeSha256": "22f9a9dcd37e85249c7679ca6440e9b7ac011e22b6b0c15036cb470a6181e656",
+          "afterSha256": "44176561f0b723869742b31f7ec8960a312b60b456ae555a7ffc603101ae3fc6"
+        }
+      ],
+      "unchangedFiles": 1353,
+      "qualification": "candidate-not-qualified"
+    },
+    "priorLocalPatches": [
+      {
+        "snapshotCommit": "1baea39168589039be29938e6efbaac47392b427",
+        "gitTree": "4b851440b4edeb124ad8a8fd467b335ca9c54b24",
+        "sha256": "5b54a0285fda4d9186abbacae0c884b09aa3429c926a58fd2e47c4eb55a298b9",
+        "lastLocalPatch": {
+          "baseCommit": "6ff3dd480598439ff5d361379915fc32eb5315b6",
+          "baseTree": "7f5bca38f604dd71b5b13dac0b07efc9942eb14f",
+          "baseSha256": "0f406f2f219e91dee56adb80e2983c50e7c4945f1864ab9ad239eae5a0c45e7c",
+          "patchSha256": "0b85db14da7b5de21fc68bb778c59441842793683af0df8ad106e0678de6957e",
+          "files": [
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/protocol/p2p/src/core/connection_handler.rs",
+              "beforeSha256": "6ac6c67d0ed3868c44b375f7356124723181e53a947edf413a3e6821c1719ff1",
+              "afterSha256": "571309df6d47369482e12d309795b7542306587c5f0152c8f1053665b31cf016"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/protocol/p2p/src/core/router.rs",
+              "beforeSha256": "96cc0ccf6e6fe3f3fb98c17c8f7c1ae25b51f83a1db7e03763a676c3e8e95a98",
+              "afterSha256": "beb75199e57c164d2da340395f702da111c5f7bd890e45cf7c9247811c3cf744"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/rpc/grpc/server/src/connection_handler.rs",
+              "beforeSha256": "5ea2ae17d53944e80d14e34885e8a9d147cab7ff534718fbb8e0f90ed3407a1a",
+              "afterSha256": "10e6e5e4e3aceb9377cec4559e8c09e5d53275140709b4baa1cb1b5cc08ac7e5"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/rpc/grpc/server/src/kgw_scoped_rpc_policy.rs",
+              "beforeSha256": "c5019122b3db7c71398f65101cb133ad2f463050bd6c412cc5ce304a9b408317",
+              "afterSha256": "032d4edaf890eac4e559e4b7c8c5a95b46157d5443589a139808cf8694a203b2"
+            }
+          ],
+          "unchangedFiles": 1350,
+          "qualification": "candidate-not-qualified"
+        }
+      },
+      {
+        "snapshotCommit": "6e185040a636f44504c5df3cb1f62fe06b241490",
+        "gitTree": "babeaa97c3f4cd7586f5a66ec3e4bc4f22c67752",
+        "sha256": "cdead2d098f0d9df9ebceb06250bb6ec21f4ad7064f4c495ebb00b55645c6063",
+        "lastLocalPatch": {
+          "baseCommit": "55b24c39bc4c73fa37af8e157a9fac4c8ab31a7b",
+          "baseTree": "4b851440b4edeb124ad8a8fd467b335ca9c54b24",
+          "baseSha256": "5b54a0285fda4d9186abbacae0c884b09aa3429c926a58fd2e47c4eb55a298b9",
+          "patchSha256": "8073a7117ed060d5cc746ecc4842de8668e5b66b339257453079bb04a74f1037",
+          "reviewedPatchSha256": "9ae66643896fefc5ee5a46e26549e3ec315595b118b60eb650ddd918a4965554",
+          "warningSites": 31,
+          "files": [
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/consensus/src/pipeline/pruning_processor/processor.rs",
+              "beforeSha256": "5023298344c108b069cc52512a138e2e1ceeaba7c598d0fc449d579fd29a5e37",
+              "afterSha256": "59d33bd21aa4d224f4d3a0efed5e2ebe94ce3019dda1653fd23b504b01989299"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/consensus/src/pipeline/virtual_processor/processor.rs",
+              "beforeSha256": "0a5ff09656cf03d2d1ee7469225f6d82029c3e8400805c40e8591dce2072f69a",
+              "afterSha256": "e9bb116ad4ccf21635cdf3a8f20a375aac6dc91812330533e7ae92c5eb712693"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/mining/src/manager.rs",
+              "beforeSha256": "f144774379a4c5636f638bd17abd314fbfcc3dcf48552fcc8bfacbe64c346509",
+              "afterSha256": "cf949ad981a11ffc59e0f992b3c9b5e90bd907a2eb806011208ad893c435e161"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/mining/src/mempool/remove_transaction.rs",
+              "beforeSha256": "80b9a1aa338792d246320753c7222363e43ba5ad4f4eaea1a008b7a223f47836",
+              "afterSha256": "8b3fa922e72cb8de31a2246dd3bd869713da12e1ffd147fd960514d006f01067"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/protocol/flows/src/flow_context.rs",
+              "beforeSha256": "a8c0bbd899067910ed7c921327da4ee5c88f42d5e8df0e25f8ff0c4ba8a71420",
+              "afterSha256": "4036cf0db6caa6618ec733f77e34985887437a9d96c517ff68c62f3a7c04fded"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/protocol/flows/src/ibd/flow.rs",
+              "beforeSha256": "48262c84432bb842182f6940acd4bf220bf45bf4cfacbb78bad7cd4d54c30e58",
+              "afterSha256": "c847e6d2a938965517ddf35d8a488628382378ee7a91e46229bc29a2f8cd9661"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/protocol/flows/src/user_agent_rule.rs",
+              "beforeSha256": "6d788e1de67ebfd30c76ca338be481eb6d6beb8bc743a353702b0e522f5ed95d",
+              "afterSha256": "4e410426272046541fd5065fd8017107c36c0e0f9d2787a4212fbbd5775f04fb"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/protocol/flows/src/v10/blockrelay/flow.rs",
+              "beforeSha256": "7d71519020fa9452025bae649b27dfa0a81b883577ceee700ca76df815613238",
+              "afterSha256": "21828894bd30b02b308024eae01699cbfe48e3e0ba144c69b3cafabdc91dcd88"
+            }
+          ],
+          "unchangedFiles": 1346,
+          "qualification": "candidate-not-qualified"
+        }
+      },
+      {
+        "snapshotCommit": "dd094db99756263d95ddb905390e86cb608100ac",
+        "gitTree": "6f60be8800141282dd7f22ddf8961a4d81f91c82",
+        "sha256": "58aae08c7391b36cb770064b2f4876986c73f9f636b90c9ab3f37016fc47ca0e",
+        "lastLocalPatch": {
+          "baseCommit": "54a83851033b12de1d6d145fb01805234d047e9d",
+          "baseTree": "babeaa97c3f4cd7586f5a66ec3e4bc4f22c67752",
+          "baseSha256": "cdead2d098f0d9df9ebceb06250bb6ec21f4ad7064f4c495ebb00b55645c6063",
+          "patchSha256": "84ea798db6f397f5aad72301828ebc01919274e2bf8183e853a60f9a42ae7c59",
+          "reviewedPatchSha256": "c25e31df8564b5e234f8bd437efad2378cc45d6bd17a5ec44c5567ffc4d51e0d",
+          "warningSites": 5,
+          "files": [
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/bridge/src/client_handler.rs",
+              "beforeSha256": "1372a3937157abdb3af47b8aa9856174f45e9bc82cbd0af49ddb54b9aac84819",
+              "afterSha256": "184bf6ed0b5c2f9fc2fe40ea6939728793238731aa06c578ae798f49d37a2ddf"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/bridge/src/kaspaapi.rs",
+              "beforeSha256": "42f906ecedb82d0e2d636ed8318bfe2a562481d12acbce255a399752752ef034",
+              "afterSha256": "e6db7f1d9812144133980ad145b817da63a916861b3a3220ff484bc0aa3aa845"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/bridge/src/share_handler.rs",
+              "beforeSha256": "b0820133b2e160f7c62775b3f6ef57a53c22375d23719545c5716b726859ff9d",
+              "afterSha256": "22f9a9dcd37e85249c7679ca6440e9b7ac011e22b6b0c15036cb470a6181e656"
+            },
+            {
+              "path": "vendor/rusty-kaspa-mainline-hardened/notify/src/subscription/single.rs",
+              "beforeSha256": "2988d209818c0517fb32879ea070dd79ac71988c62ef8d74c09d24025ebd0d2e",
+              "afterSha256": "5b3a6de0024f537d6dba8c238dfde5b00d095f6535c4ce53fc607502306435cb"
+            }
+          ],
+          "unchangedFiles": 1350,
+          "qualification": "candidate-not-qualified"
+        }
+      }
+    ]
+  },
+  "registryPatches": {
+    "referenceCommit": "dd094db99756263d95ddb905390e86cb608100ac",
+    "packages": {
+      "faster-hex": {
+        "root": "vendor/faster-hex-0.9.0-safety-backport",
+        "version": "0.9.0",
+        "files": 16,
+        "sha256": "d66020272775e25c137a16f06ecfd73a1d5cfba573e5c72cc2cb62414632da8a"
+      },
+      "hexplay": {
+        "root": "vendor/hexplay-0.3.0-no-atty",
+        "version": "0.3.0",
+        "files": 14,
+        "sha256": "71e545fd1b8d1d172e642fd3ed2e1753c4686aae9226c67ac5bca3bbcc3cf6ff"
+      },
+      "libduckdb-sys": {
+        "root": "vendor/libduckdb-sys-1.10506.1-kgw-prebuilt-attested",
+        "version": "1.10506.1",
+        "files": 23,
+        "sha256": "e54d8735b03ff6b73dc36f1b06f8f35a92b5cb83f6efd89d71bfbccc4ece0b13"
+      },
+      "tauri": {
+        "root": "vendor/tauri-2.11.6-kgw-ipc",
+        "version": "2.11.6",
+        "files": 142,
+        "sha256": "038337f51ffeecae1e2329faba96de3a9dc75c8d33b39f593d9a9b1a56c9ed43"
+      },
+      "wry": {
+        "root": "vendor/wry-0.55.1-kgw-ipc-origin",
+        "version": "0.55.1",
+        "files": 84,
+        "sha256": "3b215f77ecfdfb9792258f62122863644f5fc6cfe99ad85b973c96cb36fa60f4"
+      }
+    }
+  },
+  "tn13Bridge": {
+    "root": "vendor/kaspa-stratum-bridge-tn13",
+    "package": "kaspa-stratum-bridge",
+    "version": "2.0.1",
+    "baseRev": "da829d7c80c097b36560ccebadfb4cc00c5f1eb3",
+    "files": 34,
+    "sha256": "f7c9938970b913d56ee809a289ffb0b6d6e0becbe77b8f201782cd377e27e5b2",
+    "upstreamPatchSha256": "8fd3800f7166d794adca51fa1c12fe5502c4c78357498ef9a4c946fec23bfc4d",
+    "qualification": "candidate-not-qualified",
+    "formatting": [
+      "static/js/dashboard.js trailing spaces removed"
+    ]
   }
 }

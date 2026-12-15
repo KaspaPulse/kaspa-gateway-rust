@@ -1,0 +1,24 @@
+/* OP593: make the identifier itself the link; zero additional buttons/rows. */
+#explorerTransactionsBody tr.kgw-transaction-row td:nth-child(2),
+#taTableBody tr td:nth-child(3),
+#settingsAddressRows tr td:nth-child(2),
+#explorerSelectedTxId.kgw-chain-record-link,
+#kcv .kgw-kcv-link[data-kcv-kind],
+#kcv #kcvSearchCompactLabel.kgw-chain-record-link,
+#kcvSummaryGrid .kgw-chain-record-link,
+#kcvOutputsTable tbody tr td:first-child {
+  cursor: pointer;
+  text-decoration: underline dotted currentColor;
+  text-underline-offset: 2px;
+}
+#explorerTransactionsBody tr.kgw-transaction-row td:nth-child(2):hover,
+#taTableBody tr td:nth-child(3):hover,
+#settingsAddressRows tr td:nth-child(2):hover,
+#kcv .kgw-kcv-link[data-kcv-kind]:hover,
+#kcvSummaryGrid .kgw-chain-record-link:hover {
+  text-decoration-style: solid;
+}
+.kgw-chain-record-link:focus-visible {
+  outline: 2px solid var(--kgw-global-accent, #65beba);
+  outline-offset: 2px;
+}

@@ -25,14 +25,6 @@
       "init": "initKaspaBridgeTab"
     },
     {
-      "id": "analysis",
-      "templateBinding": "analysisHtml",
-      "template": "./analysis/analysis.template.js",
-      "css": "./src/tabs/analysis/analysis.css",
-      "module": "./analysis/analysis.js",
-      "init": "initAnalysisTab"
-    },
-    {
       "id": "kcv",
       "templateBinding": "kcvHtml",
       "template": "./kcv/kcv.template.js",

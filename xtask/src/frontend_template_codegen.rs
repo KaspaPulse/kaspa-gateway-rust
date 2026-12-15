@@ -5,11 +5,7 @@ const REGISTRY_JSON_RELATIVE: &str =
     "apps/kaspa-gateway-desktop/frontend/src/tabs/tab-registry.json";
 const REGISTRY_JS_RELATIVE: &str = "apps/kaspa-gateway-desktop/frontend/src/tabs/tab-registry.js";
 
-const TEMPLATES: [(&str, &str); 8] = [
-    (
-        "apps/kaspa-gateway-desktop/frontend/src/tabs/analysis/analysis.template.html",
-        "apps/kaspa-gateway-desktop/frontend/src/tabs/analysis/analysis.template.js",
-    ),
+const TEMPLATES: [(&str, &str); 7] = [
     (
         "apps/kaspa-gateway-desktop/frontend/src/tabs/explorer/explorer.template.html",
         "apps/kaspa-gateway-desktop/frontend/src/tabs/explorer/explorer.template.js",
@@ -99,9 +95,9 @@ fn expected_registry(root: &Path) -> Result<String, String> {
         .get("tabs")
         .and_then(serde_json::Value::as_array)
         .ok_or_else(|| "tab-registry.json must contain tabs array".to_owned())?;
-    if tabs.len() != 8 {
+    if tabs.len() != 7 {
         return Err(format!(
-            "tab-registry.json must contain exactly 8 tabs; found {}",
+            "tab-registry.json must contain exactly 7 tabs; found {}",
             tabs.len()
         ));
     }
@@ -276,7 +272,7 @@ mod tests {
         assert!(REGISTRY_JS_RELATIVE.ends_with("tab-registry.js"));
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let rendered = expected_registry(root).unwrap();
-        assert_eq!(rendered.matches("    id: ").count(), 8);
-        assert_eq!(rendered.matches("    module: () => import(").count(), 8);
+        assert_eq!(rendered.matches("    id: ").count(), 7);
+        assert_eq!(rendered.matches("    module: () => import(").count(), 7);
     }
 }

@@ -177,10 +177,10 @@ pub fn app_info() -> DesktopAppInfo {
 
 #[tauri::command]
 pub fn runtime_check() -> Result<DesktopRuntimeReport, String> {
-    let report = runtime_check_default().map_err(|error| error.to_string())?;
+    let report = runtime_check_default().map_err(|_| "Runtime diagnostics unavailable.".to_owned())?;
 
     Ok(DesktopRuntimeReport {
-        lines: report.to_lines(),
+        lines: crate::diagnostics::safe_runtime_lines(report.to_lines()),
         healthy: report.is_healthy(),
     })
 }
@@ -222,7 +222,7 @@ pub fn dashboard_report() -> Result<DesktopDashboardReport, String> {
     let runtime = runtime_check()?;
     let api_network_url = api_network_url()?;
     let node_capabilities = node_capabilities()?;
-    let saved_addresses_count = list_addresses()?.len();
+    let saved_addresses_count = list_addresses_blocking()?.len();
 
     Ok(DesktopDashboardReport {
         app,
@@ -294,9 +294,8 @@ pub fn ui_sections() -> Vec<DesktopUiSection> {
     ]
 }
 
-#[tauri::command]
-pub fn list_addresses() -> Result<Vec<DesktopAddressRecord>, String> {
-    crate::db_state::with_database_manager("addresses.list", |manager| {
+pub(crate) fn list_addresses_blocking() -> Result<Vec<DesktopAddressRecord>, String> {
+    crate::db_state::with_repository_manager("addresses.list", |manager| {
         let repository = manager
             .addresses_repository()
             .map_err(|error| error.to_string())?;
@@ -312,6 +311,13 @@ pub fn list_addresses() -> Result<Vec<DesktopAddressRecord>, String> {
             })
             .collect())
     })
+}
+
+#[tauri::command]
+pub async fn list_addresses() -> Result<Vec<DesktopAddressRecord>, String> {
+    tauri::async_runtime::spawn_blocking(list_addresses_blocking)
+        .await
+        .map_err(|error| format!("address list worker join failed: {error}"))?
 }
 
 #[tauri::command]
@@ -709,6 +715,7 @@ fn normalize_desktop_network(value: &str) -> String {
         "mainnet" => "mainnet".to_string(),
         "testnet" | "testnet10" | "testnet-10" => "testnet10".to_string(),
         "testnet13" | "tn13" | "testnet-13" => "testnet13".to_string(),
+        "testnet14" | "tn14" | "testnet-14" => "testnet14".to_string(),
         "simnet" => "simnet".to_string(),
         "devnet" => "devnet".to_string(),
         _ => "mainnet".to_string(),
@@ -718,6 +725,7 @@ fn normalize_desktop_network(value: &str) -> String {
 fn branch_for_desktop_network(network: &str) -> &'static str {
     match normalize_desktop_network(network).as_str() {
         "testnet13" => "tn13",
+        "testnet14" => "tn14",
         _ => "master",
     }
 }
@@ -743,6 +751,10 @@ fn build_node_settings_report(
             preview.push("--testnet".to_string());
             preview.push("--netsuffix=13".to_string());
         }
+        "testnet14" => {
+            preview.push("--testnet".to_string());
+            preview.push("--netsuffix=14".to_string());
+        }
         _ => {}
     }
 
@@ -765,7 +777,7 @@ fn build_node_settings_report(
 
 fn validate_node_settings(settings: &DesktopNodeSettings) -> Result<(), String> {
     match normalize_desktop_network(&settings.network).as_str() {
-        "mainnet" | "testnet10" | "testnet13" | "simnet" | "devnet" => {}
+        "mainnet" | "testnet10" | "testnet13" | "testnet14" | "simnet" | "devnet" => {}
         other => return Err(format!("Unsupported network selected: {other}")),
     }
 
@@ -905,6 +917,125 @@ fn database_manager() -> Result<DatabaseManager, String> {
         .map_err(|error| error.to_string())?;
 
     Ok(manager)
+}
+
+
+// OP593: user-click-only, typed and allowlisted record links to the SYSTEM browser.
+// Never allow arbitrary URLs or source-controlled host names into this command.
+fn kgw_record_url_v1(kind: &str, raw: &str) -> Result<String, &'static str> {
+    let value = raw.trim();
+    fn hex64(v: &str) -> bool {
+        v.len() == 64 && v.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }
+    match kind {
+        "transaction" | "tx" if hex64(value) => {
+            Ok(format!("https://explorer.kaspa.org/txs/{}", value.to_ascii_lowercase()))
+        }
+        "block" if hex64(value) => {
+            Ok(format!("https://explorer.kaspa.org/blocks/{}", value.to_ascii_lowercase()))
+        }
+        "covenant" if hex64(value) => {
+            // Stable crawler-visible route, which redirects a human browser into the SPA.
+            Ok(format!("https://kascov.io/share/mainnet/{}", value.to_ascii_lowercase()))
+        }
+        "address" if value.starts_with("kaspa:")
+            && (24..=160).contains(&value.len())
+            && value[6..].bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()) =>
+        {
+            Ok(format!("https://explorer.kaspa.org/addresses/{value}"))
+        }
+        "outpoint" => {
+            let Some((txid, index)) = value.split_once(':') else {
+                return Err("Outpoint requires a transaction hash and output index");
+            };
+            if !hex64(txid) || index.is_empty() || index.len() > 5
+                || !index.bytes().all(|byte| byte.is_ascii_digit())
+                || index.parse::<u16>().is_err()
+            {
+                return Err("Invalid transaction outpoint");
+            }
+            // The canonical explorer page for a UTXO outpoint is its parent
+            // transaction. Never invent an unsupported /outpoint URL.
+            Ok(format!("https://explorer.kaspa.org/txs/{}", txid.to_ascii_lowercase()))
+        }
+        _ => Err("Unsupported chain record type or invalid identifier"),
+    }
+}
+
+#[tauri::command]
+pub async fn kgw_open_chain_record_v1(kind: String, value: String) -> Result<String, String> {
+    let url = kgw_record_url_v1(&kind, &value).map_err(str::to_string)?;
+    // No networking, RPC, database reads or external indexer fetches occur here.
+    // The OS opens the explicitly selected record in its default browser.
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn()
+            .map_err(|error| format!("Unable to start default browser: {error}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&url)
+            .spawn()
+            .map_err(|error| format!("Unable to start default browser: {error}"))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&url)
+            .spawn()
+            .map_err(|error| format!("Unable to start default browser: {error}"))?;
+    }
+    Ok(url)
+}
+
+#[cfg(test)]
+mod kgw_chain_record_url_tests_v1 {
+    use super::kgw_record_url_v1;
+    #[test]
+    fn transaction_and_block_only_accept_complete_hashes() {
+        let h = "AB".repeat(32);
+        assert_eq!(kgw_record_url_v1("transaction", &h).unwrap(),
+            format!("https://explorer.kaspa.org/txs/{}", h.to_ascii_lowercase()));
+        assert_eq!(kgw_record_url_v1("block", &h).unwrap(),
+            format!("https://explorer.kaspa.org/blocks/{}", h.to_ascii_lowercase()));
+        assert!(kgw_record_url_v1("block", &h[..62]).is_err());
+        assert!(kgw_record_url_v1("transaction", &"z".repeat(64)).is_err());
+    }
+    #[test]
+    fn covenant_uses_verified_network_scoped_share_route() {
+        let id = "1a".repeat(32);
+        assert_eq!(kgw_record_url_v1("covenant", &id).unwrap(),
+            format!("https://kascov.io/share/mainnet/{id}"));
+        assert!(kgw_record_url_v1("covenant", &format!("{id}#fragment")).is_err());
+    }
+    #[test]
+    fn validated_mainnet_address_only() {
+        let addr = format!("kaspa:{}", "q".repeat(60));
+        assert_eq!(kgw_record_url_v1("address", &addr).unwrap(),
+            format!("https://explorer.kaspa.org/addresses/{addr}"));
+        assert!(kgw_record_url_v1("address", "kaspatest:q123456789012345678901234567890").is_err());
+        assert!(kgw_record_url_v1("address", "kaspa:q&start=malicious").is_err());
+        assert!(kgw_record_url_v1("address", "https://attacker.example").is_err());
+    }
+    #[test]
+    fn outpoint_opens_parent_transaction_not_unverified_route() {
+        let h="2f".repeat(32);
+        assert_eq!(kgw_record_url_v1("outpoint", &format!("{h}:65535")).unwrap(),
+           format!("https://explorer.kaspa.org/txs/{h}"));
+        assert!(kgw_record_url_v1("outpoint", &format!("{h}:65536")).is_err());
+        assert!(kgw_record_url_v1("outpoint", &format!("{h}:0&foo")).is_err());
+    }
+    #[test]
+    fn no_arbitrary_url_or_command_injection() {
+        for kind in ["http", "https", "file", "javascript", "txid", "raw"] {
+            assert!(kgw_record_url_v1(kind, &"a".repeat(64)).is_err());
+        }
+        assert!(kgw_record_url_v1("block", &format!("{}&calc", "a".repeat(64))).is_err());
+        assert!(kgw_record_url_v1("address", &format!("kaspa:{}%2f", "q".repeat(60))).is_err());
+    }
 }
 
 #[tauri::command]

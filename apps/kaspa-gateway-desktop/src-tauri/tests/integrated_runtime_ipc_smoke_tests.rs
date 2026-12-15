@@ -5,6 +5,23 @@
 #[path = "../src/integrated_runtime_commands.rs"]
 mod integrated_runtime_commands;
 
+// The path-included runtime module references the crate-root ASIC exposure
+// gate. Integration tests have a separate crate root, so include the exact
+// production gate module rather than replacing its fail-closed behavior.
+#[allow(dead_code)]
+#[path = "../src/kgw_single_asic_canary.rs"]
+mod kgw_single_asic_canary;
+
+// Keep the real memory admission and owner accounting dependencies in the
+// separate integration-test crate; do not replace them with permissive stubs.
+#[allow(dead_code)]
+#[path = "../src/memory_pressure.rs"]
+mod memory_pressure;
+#[cfg(windows)]
+#[allow(dead_code)]
+#[path = "../src/owner_memory.rs"]
+mod owner_memory;
+
 use integrated_runtime_commands::{
     KgwStartupControlMessageV1, KgwStopOutcomeMessageV1, KgwValidatedStopOutcomeV1,
     kgw_kgw_disable_network_v1, kgw_kgw_node_bridge_service_plan_v1, kgw_kgw_runtime_clear_logs_v1,
@@ -571,9 +588,10 @@ fn status_during_owned_stop_is_truthful_and_nonblocking() {
             Some("testnet10".to_string()),
             Some("node".to_string()),
         );
+        let elapsed = instant.elapsed();
         assert!(
-            instant.elapsed() < std::time::Duration::from_millis(250),
-            "status request must remain nonblocking during owned shutdown"
+            elapsed < std::time::Duration::from_millis(250),
+            "status request must remain nonblocking during owned shutdown, took {elapsed:?}"
         );
         if let Ok(ref status) = status
             && status.contains("runtime_state=stopping")
@@ -2363,6 +2381,8 @@ fn production_self_worker_arguments_match_child_parser() {
             "mainnet",
             "--appdir",
             "D:\\kgw-test\\nodes\\mainnet",
+            "--node-mode",
+            "integrated-as-daemon",
             "--rpc",
             "127.0.0.1:16110",
             "--listen",

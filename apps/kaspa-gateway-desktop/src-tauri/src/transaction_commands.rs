@@ -151,12 +151,15 @@ pub async fn explorer_transaction_day_summaries_rust(
     );
 
     tauri::async_runtime::spawn_blocking(move || {
-        crate::db_state::with_database_manager("transactions.day_summaries", |manager| {
-            let repo = manager
-                .transactions_repository()
-                .map_err(|error| error.to_string())?;
+        // OP611: This is a read-only snapshot query. Never enqueue it behind
+        // the database operation mutex held by a long-running Force Fetch.
+        // Open a separate WAL reader, as grouped transaction pages already do.
+        // The Force Fetch SAVEPOINT stays uncommitted and the reader sees
+        // the last trusted committed snapshot until atomic promotion.
+        let repo = crate::db_state::transactions_repository_unlocked()
+            .map_err(|error| format!("transactions.day_summaries reader failed: {error}"))?;
 
-            let parsed = kaspa_gateway_core::KaspaAddress::parse(&request.address)
+        let parsed = kaspa_gateway_core::KaspaAddress::parse(&request.address)
                 .map_err(|error| error.to_string())?;
             let address = parsed.as_str().to_ascii_lowercase();
 
@@ -199,7 +202,6 @@ pub async fn explorer_transaction_day_summaries_rust(
             );
 
             Ok(result)
-        })
     })
     .await
     .map_err(|error| format!("transaction day summaries worker join failed: {error}"))?
