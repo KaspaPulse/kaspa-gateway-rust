@@ -1,0 +1,40 @@
+[package]
+name = "kaspa-gateway-rk-bridge"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["official-kaspa-runtime-tn13", "rkstratum_cpu_miner"]
+
+rkstratum_cpu_miner = [
+    "kaspa-stratum-bridge-tn13?/rkstratum_cpu_miner"
+]
+
+official-kaspa-runtime-mainline = []
+
+official-kaspa-runtime-tn13 = [
+    "dep:kaspa-grpc-client-tn13",
+    "dep:kaspa-rpc-core-tn13",
+    "dep:kaspa-stratum-bridge-tn13"
+]
+
+official-kaspa-runtime-all = [
+    "official-kaspa-runtime-mainline",
+    "official-kaspa-runtime-tn13"
+]
+
+[dependencies]
+kaspa-gateway-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "sync", "time"] }
+
+kaspa-grpc-client-tn13 = { package = "kaspa-grpc-client", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3", optional = true }
+kaspa-rpc-core-tn13 = { package = "kaspa-rpc-core", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3", optional = true }
+kaspa-stratum-bridge-tn13 = { package = "kaspa-stratum-bridge", version = "=2.0.1", git = "https://github.com/kaspanet/rusty-kaspa.git", rev = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3", optional = true }
+
+[lib]
+path = "../../../crates/kaspa-gateway-rk-bridge/src/lib.rs"

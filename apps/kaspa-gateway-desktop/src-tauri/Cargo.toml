@@ -98,7 +98,10 @@ official-kaspa-runtime-mainline = [
     "kaspa-gateway-rk-bridge/official-kaspa-runtime-mainline"
 ]
 
-official-kaspa-runtime-tn13 = []
+official-kaspa-runtime-tn13 = [
+    "kaspa-gateway-rk-node/official-kaspa-runtime-tn13",
+    "kaspa-gateway-rk-bridge/official-kaspa-runtime-tn13"
+]
 
 official-kaspa-runtime-all = [
     "official-kaspa-runtime-mainline",

@@ -30,17 +30,11 @@ pub struct RuntimeObservation {
 }
 type CpuReader = Arc<dyn Fn() -> (u64, u64, u64) + Send + Sync>;
 static CPU_READERS: OnceLock<Mutex<HashMap<&'static str, (&'static str, CpuReader)>>> = OnceLock::new();
-#[cfg(all(
-    feature = "rkstratum_cpu_miner",
-    any(
-        feature = "official-kaspa-runtime-mainline",
-        feature = "official-kaspa-runtime-tn13"
-    )
-))]
+#[cfg(all(feature = "rkstratum_cpu_miner", feature = "official-kaspa-runtime-tn13"))]
 pub(crate) fn set_cpu_reader(network: BridgeRuntimeNetwork, reader: CpuReader) {
     set_miner_reader(network, "cpu", reader);
 }
-#[cfg(all(feature = "rkstratum_cpu_miner", any(feature = "official-kaspa-runtime-mainline", feature = "official-kaspa-runtime-tn13")))]
+#[cfg(all(feature = "rkstratum_cpu_miner", feature = "official-kaspa-runtime-tn13"))]
 pub(crate) fn set_miner_reader(network: BridgeRuntimeNetwork, backend: &'static str, reader: CpuReader) {
     if let Ok(mut readers) = CPU_READERS.get_or_init(Default::default).lock() { readers.insert(network.as_str(), (backend, reader)); }
 }

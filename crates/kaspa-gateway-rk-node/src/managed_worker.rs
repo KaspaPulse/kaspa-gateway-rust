@@ -85,6 +85,27 @@ impl<B:Backend> Managed<B>{
  fn pin()->WorkerManifest{let a=ArtifactPin{path:PathBuf::from("fixture"),sha256:"a".repeat(64)};WorkerManifest{family:"fixture".into(),revision:"fixture".into(),role:"fixture".into(),platform:"fixture".into(),wrapper:a.clone(),engine:a}}
  fn setup()->(Managed<Fake>,NodeEpoch,VerifiedRpc){let mut m=Managed::new(Fake::default());let rpc="127.0.0.1:39001".parse().unwrap();let e=m.start_node(Network::Mainnet,&pin(),Path::new("."),rpc,false).unwrap();let obs=VerifiedRpc{epoch:e,socket_owner_pid:103,endpoint:rpc,network_id:"mainnet".into(),server_version:"2.3.0".into(),synced:true,connected_peers:1};(m,e,obs)}
  fn bridge(m:&mut Managed<Fake>)->io::Result<()>{m.start_bridge(Network::Mainnet,&pin(),Path::new("."),BridgeMode::LocalStratum("127.0.0.1:39002".parse().unwrap()),true,false)}
+ #[test]
+ fn fenced_runtime_rejects_operations_before_backend_access() {
+     let root = std::env::temp_dir().join(format!("kgw-fence-{}", uuid::Uuid::new_v4()));
+     let art = root.join("art");
+     let data = root.join("data");
+     std::fs::create_dir_all(&art).unwrap();
+     std::fs::create_dir_all(&data).unwrap();
+     let mut runtime = ManagedRuntime::open(&art, &data).unwrap();
+     let (_, _, observation) = setup();
+     runtime.inner.fenced = true;
+     let network = Network::Mainnet;
+     let address = "127.0.0.1:39001".parse().unwrap();
+     assert!(runtime.start_node(network, &pin(), &data, address, false).is_err());
+     assert!(runtime.observe(network, observation).is_err());
+     assert!(runtime.start_bridge(network, &pin(), &data, BridgeMode::LocalStratum(address), true, false).is_err());
+     assert!(runtime.sweep().is_err());
+     assert!(runtime.stop_node(network).is_err());
+     assert!(runtime.close().is_err());
+     assert!(ManagedRuntime::open(&art, &data).is_err());
+     std::fs::remove_dir_all(root).unwrap();
+ }
  #[test]fn no_bridge_on_ipc_alone(){let(mut m,_,_)=setup();assert!(bridge(&mut m).is_err());assert_eq!(m.backend.events.len(),1)}
  #[test]fn stop_order_bridge_first(){let(mut m,_,o)=setup();m.observe(Network::Mainnet,o).unwrap();bridge(&mut m).unwrap();m.stop_node(Network::Mainnet).unwrap();assert_eq!(m.backend.events[2].1.role,Role::Bridge);assert_eq!(m.backend.events[3].1.role,Role::Node);assert!(m.nodes.is_empty())}
  #[test]fn unconfirmed_bridge_stop_fences_and_preserves_node(){let(mut m,_,o)=setup();m.observe(Network::Mainnet,o).unwrap();bridge(&mut m).unwrap();m.backend.bad_stop=Some(Role::Bridge);assert!(m.stop_node(Network::Mainnet).is_err());assert!(m.fenced&&m.nodes.contains_key(&Network::Mainnet));assert_eq!(m.backend.events.len(),3);assert!(bridge(&mut m).is_err())}

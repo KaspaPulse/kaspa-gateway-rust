@@ -29,6 +29,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
+#[cfg(feature = "official-kaspa-runtime-mainline")]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize)]
@@ -65,6 +66,7 @@ static OWNER: OnceLock<Mutex<Owner>> = OnceLock::new();
 fn owner() -> &'static Mutex<Owner> {
     OWNER.get_or_init(|| Mutex::new(Owner::default()))
 }
+#[cfg(feature = "official-kaspa-runtime-mainline")]
 fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -102,6 +104,7 @@ fn disconnected(shared: &Arc<Mutex<KgwPersistentRemoteStatusV1>>, reason: String
         s.last_error = Some(reason);
     });
 }
+#[cfg(feature = "official-kaspa-runtime-mainline")]
 async fn hold_or_stop(stop: &AtomicBool, millis: u64) -> bool {
     for _ in 0..(millis / 100).max(1) {
         if stop.load(Ordering::Acquire) {

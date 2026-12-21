@@ -1,9 +1,9 @@
 //! Persistent exclusive lease. Creation is atomic and a crash leaves a fence.
 //! Only a fully confirmed shutdown may release it. Never auto-remove on Drop.
-use std::{fs::{self,File,OpenOptions},io::{self,Write},path::{Path,PathBuf}};
+use std::{fs::{self,OpenOptions},io::{self,Write},path::{Path,PathBuf}};
 pub(crate) struct RuntimeLease{path:PathBuf,token:String}
 fn sync_parent(p:&Path)->io::Result<()>{
- #[cfg(unix)] {File::open(p)?.sync_all()?;}
+ #[cfg(unix)] {fs::File::open(p)?.sync_all()?;}
  #[cfg(not(unix))] {let _=p;}
  Ok(())
 }

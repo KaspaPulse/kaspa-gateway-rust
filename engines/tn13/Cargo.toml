@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["core", "bridge", "node"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "fs", "io-util"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.10.9"
+
+[patch."https://github.com/kaspanet/rusty-kaspa.git"]
+kaspa-stratum-bridge = { path = "../../vendor/kaspa-stratum-bridge-tn13" }
+
+[patch.crates-io]
+hexplay = { path = "../../vendor/hexplay-0.3.0-no-atty" }
+faster-hex = { path = "../../vendor/faster-hex-0.9.0-safety-backport" }

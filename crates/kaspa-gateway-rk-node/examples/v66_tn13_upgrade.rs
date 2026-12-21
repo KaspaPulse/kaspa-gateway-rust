@@ -1,8 +1,5 @@
 //! Test-only TN13 native RKStratum and P2P reconnect fixture. No public peers or submissions.
-#![cfg(all(
-    feature = "official-kaspa-runtime-mainline",
-    feature = "official-kaspa-runtime-tn13"
-))]
+#![cfg(feature = "official-kaspa-runtime-tn13")]
 use kaspa_gateway_rk_node::{KgwNetwork, KgwRealOwnerRuntime, NodeSettings};
 use std::{
     env, fs,
@@ -257,11 +254,13 @@ fn verify_guards() {
         bridge_service_event_from_settings_v1(wrong).unwrap(),
     );
     let err = res.unwrap_err().to_string();
-    assert!(
-        err.contains("network mismatch") || err.contains("testnet-13"),
-        "{err}"
-    );
-    println!("MISMATCH_REJECTED");
+    if cfg!(feature = "official-kaspa-runtime-mainline") {
+        assert!(err.contains("network mismatch") || err.contains("testnet-13"), "{err}");
+        println!("MISMATCH_REJECTED");
+    } else {
+        assert_eq!(err, "bridge runtime feature is required: testnet10 requires official-kaspa-runtime-mainline");
+        println!("UNLINKED_MAINLINE_REJECTED");
+    }
     let cpu = BridgeInternalCpuMinerSettings {
         enabled: true,
         backend: Some("cpu".into()),

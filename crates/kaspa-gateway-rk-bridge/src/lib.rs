@@ -3,7 +3,7 @@ pub use kaspa_gateway_core::network_profiles;
 mod tn14_subscription;
 pub mod kgw_live_exposure_policy;
 pub mod worker_isolation_policy;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
 mod native_bridge_reservation;
 pub mod observation;
 pub mod independent_miner_control;
@@ -3254,7 +3254,7 @@ instances:
         let error = effective_bridge_settings_from_tn13_yaml_v1(yaml)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("CPU-only"), "{error}");
+        assert!(error.contains("RPC-only") && error.contains("external Stratum instances are forbidden"), "{error}");
     }
 
     #[cfg(feature = "official-kaspa-runtime-mainline")]
@@ -3989,8 +3989,7 @@ mod pq_network_tests {
     }
 }
 
-#[cfg(feature = "official-kaspa-runtime-tn13")]
-compile_error!("Mainline-only qualification tree, TN13 and all-network builds prohibited");
+
 
 #[cfg(test)]
 #[test]

@@ -1,7 +1,10 @@
 pub mod worker_supervisor;
 pub mod worker_ipc;
+#[cfg(test)]
 mod worker_admission;
+#[cfg(test)]
 mod managed_worker;
+#[cfg(test)]
 mod runtime_lease;
 pub mod kgw_inproc_node_only;
 pub mod kgw_inproc_owner;
@@ -105,6 +108,3 @@ pub use kgw_real_owner_runtime::{
     KgwRuntimeSessionStatus, KgwRuntimeStartPolicy, kgw_probe_remote_rpc_once_v1,
     real_owner_runtime_summary_v1,
 };
-
-#[cfg(feature = "official-kaspa-runtime-tn13")]
-compile_error!("Mainline-only qualification tree, TN13 and all-network builds prohibited");
