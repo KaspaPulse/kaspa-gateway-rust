@@ -25,6 +25,7 @@ path = "src/bin/kgw-provenance-smoke.rs"
 required-features = ["runtime-provenance-smoke"]
 
 [build-dependencies]
+sha2 = "0.11.0"
 tauri-build.workspace = true
 
 [dependencies]
@@ -61,7 +62,7 @@ zip = "9.1.2"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.38.2"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_LibraryLoader"] }
 # Native enrollment never transports private keys through the WebView or CLI.
 rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring", "pem", "zeroize"] }
 x509-parser = { version = "=0.18.1", features = ["verify"] }
@@ -71,6 +72,7 @@ time = { version = "=0.3.55", features = ["std"] }
 
 kgw_native = { package="kgw-native-rpc-witness-four-network", path="../../../crates/kgw-native-route", optional=true }
 [features]
+tn13-native = []
 v72-native-route = ["dep:kgw_native"]
 default = ["official-kaspa-runtime-mainline", "rkstratum_cpu_miner"]
 runtime-provenance-smoke = []
@@ -98,10 +100,7 @@ official-kaspa-runtime-mainline = [
     "kaspa-gateway-rk-bridge/official-kaspa-runtime-mainline"
 ]
 
-official-kaspa-runtime-tn13 = [
-    "kaspa-gateway-rk-node/official-kaspa-runtime-tn13",
-    "kaspa-gateway-rk-bridge/official-kaspa-runtime-tn13"
-]
+official-kaspa-runtime-tn13 = ["tn13-native"]
 
 official-kaspa-runtime-all = [
     "official-kaspa-runtime-mainline",

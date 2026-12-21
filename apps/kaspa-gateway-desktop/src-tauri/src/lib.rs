@@ -13,6 +13,8 @@ fn kgw_set_runtime_main_window_icon(app: &tauri::App) -> Result<(), Box<dyn std:
 }
 /* KGW_RUNTIME_MAIN_WINDOW_ICON_END */
 
+#[cfg(all(windows, feature = "tn13-native"))]
+mod tn13_worker;
 mod address_book;
 mod address_commands;
 mod app_logger;
@@ -3042,6 +3044,18 @@ fn kgw_run_node_self_worker(
 
     #[cfg(windows)]
     integrated_runtime_commands::kgw_verify_existing_child_v49(&settings,false)?;
+    #[cfg(all(windows, feature = "tn13-native"))]
+    if settings.network == kaspa_gateway_rk_node::KgwNetwork::Testnet13 {
+        #[cfg(feature = "official-kaspa-runtime-mainline")]
+        if scoped_node_worker_v64::load_for_worker(args, &settings)?.is_some() {
+            return Err("TN13 does not support scoped Mainline providers".into());
+        }
+        return tn13_worker::run(KgwSupervisedStopContextV1 {
+            stop_request_path: stop_request_path.ok_or("missing stop request path")?,
+            stop_outcome_path: stop_outcome_path.ok_or("missing stop outcome path")?,
+            role: "node", network, node_mode: settings.node_kind.as_str(), parent_identity,
+        }, startup_control_path, serde_json::to_vec(&(Some(&settings), None::<()>)).map_err(|e| e.to_string())?);
+    }
     let runtime = kaspa_gateway_rk_node::KgwRealOwnerRuntime::new();
     #[cfg(all(windows, feature = "official-kaspa-runtime-mainline"))]
     let (status, provider_monitor) = {
@@ -3218,6 +3232,24 @@ fn kgw_run_bridge_self_worker(
     if independent_epoch.is_some() && (network!="testnet10" || is_inprocess || bridge_cpu_miner_enabled || !cfg!(all(windows,feature="official-kaspa-runtime-mainline",feature="rkstratum_cpu_miner"))) {
         return Err("Independent control is restricted to explicit external Testnet10 bridge; no legacy miner".into());
     }
+    #[cfg(all(windows, feature = "tn13-native"))]
+    let run_tn13 = |node: Option<&kaspa_gateway_rk_node::NodeSettings>| {
+        if node.is_none() && effective_bridge_settings.global.kaspa_rpc_endpoint != rpc {
+            return Err("TN13 effective bridge RPC mismatch".to_string());
+        }
+        let miner = kaspa_gateway_rk_bridge::BridgeInternalCpuMinerSettings {
+            enabled: bridge_cpu_miner_enabled, backend: bridge_miner_backend.clone(),
+            address: bridge_cpu_miner_address.clone(), threads: bridge_cpu_miner_threads,
+            throttle_ms: bridge_cpu_miner_throttle_ms, template_poll_ms: bridge_cpu_miner_template_poll_ms,
+        };
+        return tn13_worker::run(KgwSupervisedStopContextV1 {
+            stop_request_path: stop_request_path.ok_or("missing stop request path")?,
+            stop_outcome_path: stop_outcome_path.ok_or("missing stop outcome path")?,
+            role: "bridge", network, node_mode: bridge_node_mode.as_str(), parent_identity,
+        }, startup_control_path, serde_json::to_vec(&(node, Some((&effective_bridge_settings, miner)))).map_err(|e| e.to_string())?);
+    };
+    #[cfg(all(windows, feature = "tn13-native"))]
+    if network == "testnet13" && !is_inprocess { return run_tn13(None); }
     let mut inprocess_node_runtime: Option<kaspa_gateway_rk_node::KgwRealOwnerRuntime> = None;
     let mut bridge_rpc = rpc.to_string();
 
@@ -3248,6 +3280,8 @@ fn kgw_run_bridge_self_worker(
 
         #[cfg(windows)]
         integrated_runtime_commands::kgw_verify_existing_child_v49(&settings,true)?;
+        #[cfg(all(windows, feature = "tn13-native"))]
+        if network == "testnet13" { return run_tn13(Some(&settings)); }
         let runtime = kaspa_gateway_rk_node::KgwRealOwnerRuntime::new();
         let status = runtime
             .start_node_owner_session(&settings)

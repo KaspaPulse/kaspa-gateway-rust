@@ -1,4 +1,22 @@
 fn main() {
+    if std::env::var_os("CARGO_FEATURE_TN13_NATIVE").is_some() {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        assert_eq!(std::env::var("CARGO_CFG_TARGET_OS").unwrap(), "windows", "TN13 worker requires Windows");
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        let dll = out.ancestors().nth(3).unwrap().join("kgw_tn13.dll");
+        println!("cargo:rerun-if-changed={}", dll.display());
+        let mut file = std::fs::File::open(&dll).expect("Build engines/tn13 kgw-tn13 in the same target directory and profile first");
+        let mut hash = Sha256::new();
+        let mut bytes = vec![0; 65536];
+        loop {
+            let n = file.read(&mut bytes).unwrap();
+            if n == 0 { break; }
+            hash.update(&bytes[..n]);
+        }
+        let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        println!("cargo:rustc-env=KGW_TN13_SHA256={digest}");
+    }
     const SHELL: &str = "../frontend/generated/kgw_frontend_wasm/kgw_frontend_wasm_bg.wasm";
     println!("cargo:rerun-if-changed={SHELL}");
     let wasm = std::fs::read(SHELL).expect("Missing desktop shell WASM. Generate frontend assets before building.");

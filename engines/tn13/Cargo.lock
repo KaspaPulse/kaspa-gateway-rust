@@ -3446,6 +3446,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kgw-tn13"
+version = "0.1.0"
+dependencies = [
+ "kaspa-gateway-rk-bridge",
+ "kaspa-gateway-rk-node",
+ "serde_json",
+]
+
+[[package]]
 name = "kv-log-macro"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
