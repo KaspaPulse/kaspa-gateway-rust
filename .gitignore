@@ -157,3 +157,13 @@ artifacts/cargo-targets/
 *.dll
 *.pfx
 *.p12
+
+# Local qualification evidence and Windows staging copies
+/kgw-continuity-*.json
+/QUALIFICATION-ONLY.txt
+/build-env/
+*.bak
+*.pdb
+*.rcgu.o
+*.dmp
+*.msix
