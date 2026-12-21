@@ -2524,7 +2524,7 @@ fn start_mainline_bridge_owner_thread_with_control(
                 if event_for_thread.network.cpu_only() {
                     #[cfg(feature = "rkstratum_cpu_miner")]
                     if let Some(controller)=independent{
-                        
+
                         // Only the manually controlled local TN10 owner receives this socket.
                         if event_for_thread.network==BridgeRuntimeNetwork::Testnet10
                             && endpoint=="127.0.0.1:16210" && actual_network=="testnet-10" {

@@ -156,7 +156,7 @@ pub fn spawn_internal_cuda_miner_for_uuid_with_raw(api:Arc<KaspaApi>,cfg:Interna
 }
 #[cfg(target_os="windows")]
 fn spawn_cuda_bound(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,mut shutdown:watch::Receiver<bool>,expected_uuid:Option<String>,raw:Option<RawEngineWriter>)->Result<CudaMinerHandle>{
-    
+
     enum Engine { Cuda(crate::kgw_cuda::Engine), Cl(crate::kgw_opencl::Engine) }
     impl Engine {
         fn new_for_uuid(id:Option<&str>)->Result<Self>{

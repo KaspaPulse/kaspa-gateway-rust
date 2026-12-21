@@ -1,1 +1,3 @@
 https://raw.githubusercontent.com/tmrlvi/kaspa-miner/bf361d02a46c580f55f46b5dfa773477634a5753/plugins/opencl/resources/kaspa-opencl.cl SHA256 D9933FC9479A5AC65E47AC02D284B33607D4A47A49EE4D43FF659468A168A52B
+
+Local copy after trailing whitespace cleanup, SHA256 53caa42b4af83d4b71970da1cf279ac9e95aca63c1640240760911d1492576e2

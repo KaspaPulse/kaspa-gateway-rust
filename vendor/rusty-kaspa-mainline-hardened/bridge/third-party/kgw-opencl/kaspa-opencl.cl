@@ -113,7 +113,7 @@ STATIC inline void keccakf(void *state) {
     a[pi[ 0]] = rol(        t, rho[ 0]);
 
     // Chi
-    FOR5(y, 5, 
+    FOR5(y, 5,
       v = a[y]; t = a[y+1];
       a[y  ] = bitselect(a[y  ] ^ a[y+2], a[y  ], a[y+1]);
       a[y+1] = bitselect(a[y+1] ^ a[y+3], a[y+1], a[y+2]);
@@ -152,10 +152,10 @@ STATIC inline void keccakf(void *state) {
     // Chi
     v = a[0];
 
-    a[0] = bitselect(a[0] ^ a[2], a[0], a[1]); 
-    a[1] = bitselect(a[1] ^ a[3], a[1], a[2]); 
-    a[2] = bitselect(a[2] ^ a[4], a[2], a[3]); 
-    a[3] = bitselect(a[3] ^    v, a[3], a[4]); 
+    a[0] = bitselect(a[0] ^ a[2], a[0], a[1]);
+    a[1] = bitselect(a[1] ^ a[3], a[1], a[2]);
+    a[2] = bitselect(a[2] ^ a[4], a[2], a[3]);
+    a[3] = bitselect(a[3] ^    v, a[3], a[4]);
 
     // Iota
     a[0] ^= as_dataType(RC[23]);
