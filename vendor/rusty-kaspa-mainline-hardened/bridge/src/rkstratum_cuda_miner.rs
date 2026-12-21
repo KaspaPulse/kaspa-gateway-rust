@@ -106,7 +106,7 @@ impl CudaMinerHandle {
             if worker.join().is_err() { failed = true; }
         }
         if failed { bail!("CUDA owner join reported a worker failure"); }
-        engine_log!(self.raw, stderr, "CUDA miner joined: hashes={} submitted={} confirmed_blue={}", self.metrics.hashes_tried.load(Ordering::Relaxed), self.metrics.blocks_submitted.load(Ordering::Relaxed), self.metrics.blocks_accepted.load(Ordering::Relaxed));
+        engine_log!(self.raw, stderr, "GPU miner joined: hashes={} submitted={} confirmed_blue={}", self.metrics.hashes_tried.load(Ordering::Relaxed), self.metrics.blocks_submitted.load(Ordering::Relaxed), self.metrics.blocks_accepted.load(Ordering::Relaxed));
         Ok(())
     }
 }
@@ -123,7 +123,7 @@ impl Drop for CudaMinerHandle {
 }
 fn fail(raw:&Option<RawEngineWriter>,slot:&Mutex<Option<String>>,e:impl std::fmt::Display){
     let message=e.to_string();
-    engine_log!(raw, stderr, "CUDA miner error: {message}");
+    engine_log!(raw, stderr, "GPU miner error: {message}");
     if let Ok(mut f)=slot.lock(){*f=Some(message);}
 }
 
@@ -150,14 +150,23 @@ pub fn spawn_internal_cuda_miner_for_uuid_with_raw(_:Arc<KaspaApi>,_:InternalCpu
 }
 #[cfg(target_os="windows")]
 pub fn spawn_internal_cuda_miner_for_uuid_with_raw(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,shutdown:watch::Receiver<bool>,uuid:String,raw:Option<RawEngineWriter>)->Result<CudaMinerHandle>{
-    ensure!(uuid.starts_with("GPU-")&&uuid.len()==40,"Invalid qualified GPU identity");
+    ensure!((uuid.starts_with("GPU-")&&uuid.len()==40)||uuid.starts_with("GPU-CL-"),"Invalid qualified GPU identity");
     ensure!(raw.as_ref().is_none_or(|r|r.kind()==RawEngineKind::Gpu),"GPU raw writer identity mismatch");
     spawn_cuda_bound(api,cfg,shutdown,Some(uuid),raw)
 }
 #[cfg(target_os="windows")]
 fn spawn_cuda_bound(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,mut shutdown:watch::Receiver<bool>,expected_uuid:Option<String>,raw:Option<RawEngineWriter>)->Result<CudaMinerHandle>{
-    use crate::kgw_cuda::Engine;
-    ensure!(cfg.enabled&&!cfg.mining_address.trim().is_empty(),"Explicit enabled CUDA miner and reward address required");
+    
+    enum Engine { Cuda(crate::kgw_cuda::Engine), Cl(crate::kgw_opencl::Engine) }
+    impl Engine {
+        fn new_for_uuid(id:Option<&str>)->Result<Self>{
+            match id {Some(s) if s.starts_with("GPU-CL-")=>crate::kgw_opencl::Engine::new(s).map(Self::Cl), _=>crate::kgw_cuda::Engine::new_for_uuid(id).map(Self::Cuda)}
+        }
+        fn set_work(&mut self,h:&[u8;72],m:&[u8;4096],t:[u8;32])->Result<()>{match self{Self::Cuda(x)=>x.set_work(h,m,t),Self::Cl(x)=>x.set_work(h,m,t)}}
+        fn verify_boundary(&mut self,n:u64,h:[u8;32])->Result<()>{match self{Self::Cuda(x)=>x.verify_boundary(n,h),Self::Cl(x)=>x.verify_boundary(n,h)}}
+        fn search_batch(&mut self,n:u64,c:u32)->Result<Option<u64>>{match self{Self::Cuda(x)=>x.search_batch(n,c),Self::Cl(x)=>x.search_batch(n,c)}}
+    }
+    ensure!(cfg.enabled&&!cfg.mining_address.trim().is_empty(),"Explicit enabled GPU miner and reward address required");
     ensure!(cfg.template_poll_interval>=Duration::from_millis(1000),"CUDA public test template interval must be at least 1000ms");
     ensure!(!*shutdown.borrow() && shutdown.has_changed().is_ok(),"CUDA owner session is already stopped");
     let stop=Arc::new(AtomicBool::new(false));
@@ -169,7 +178,7 @@ fn spawn_cuda_bound(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,mut shutdown:wa
     let (ready_tx,ready_rx)=std::sync::mpsc::sync_channel::<Result<()>>(1);
     let (thread_stop,thread_failure,thread_metrics)=(stop.clone(),failure.clone(),metrics.clone());
     let worker_raw=raw.clone();
-    let worker=std::thread::Builder::new().name("kgw-native-cuda".into()).spawn(move||{
+    let worker=std::thread::Builder::new().name("kgw-native-gpu".into()).spawn(move||{
         let raw=worker_raw;
         let mut engine=match Engine::new_for_uuid(expected_uuid.as_deref()){
             Ok(e)=>{if ready_tx.send(Ok(())).is_err(){return}e},
@@ -179,8 +188,8 @@ fn spawn_cuda_bound(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,mut shutdown:wa
         let mut seed=0x1234_0000_0000_0000u64;
         // Both sizes were verified on the same SM75 PTX. Retain the existing bounded
         // 400 ms search, per-batch stop and thermal guards; qualify the larger batch live.
-        const BATCH:u32=262_144;
-        engine_log!(raw, stderr, "CUDA native worker initialized: batch={BATCH}, search_budget_ms=400");
+        let batch=if matches!(&engine,Engine::Cl(_)){16_384u32}else{262_144u32}; let backend=if matches!(&engine,Engine::Cl(_)){"OpenCL"}else{"CUDA"};
+        engine_log!(raw, stderr, "{backend} native worker initialized: batch={batch}, search_budget_ms=400");
         while !thread_stop.load(Ordering::Acquire){
             let (block,lease,reply)=match rx.recv_timeout(Duration::from_millis(100)){
                 Ok(job)=>job,
@@ -200,15 +209,15 @@ fn spawn_cuda_bound(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,mut shutdown:wa
                     }
                     self_tested=true;
                     engine.set_work(&header,&matrix,target)?;
-                    engine_log!(raw, stderr, "CUDA current-template CPU-reference self-test: 12 boundaries passed");
+                    engine_log!(raw, stderr, "{backend} current-template CPU-reference self-test: 12 boundaries passed");
                 }
                 let start=Instant::now();
                 while start.elapsed()<Duration::from_millis(400)&&!thread_stop.load(Ordering::Acquire)&&lease.valid_now(){
-                    let solution=engine.search_batch(seed,BATCH)?;
-                    thread_metrics.hashes_tried.fetch_add(u64::from(BATCH),Ordering::Relaxed);
-                    seed=seed.checked_add(u64::from(BATCH)).ok_or_else(||anyhow!("CUDA nonce range exhausted"))?;
+                    let solution=engine.search_batch(seed,batch)?;
+                    thread_metrics.hashes_tried.fetch_add(u64::from(batch),Ordering::Relaxed);
+                    seed=seed.checked_add(u64::from(batch)).ok_or_else(||anyhow!("CUDA nonce range exhausted"))?;
                     if let Some(nonce)=solution{
-                        ensure!(state.check_pow(nonce).0,"CUDA candidate rejected by current CPU consensus; stopping");
+                        ensure!(state.check_pow(nonce).0,"GPU candidate rejected by current CPU consensus; stopping");
                         if thread_stop.load(Ordering::Acquire)||!lease.valid_now(){return Ok(None)}
                         let mut header=(*block.header).clone();
                         header.nonce=nonce;
@@ -220,7 +229,9 @@ fn spawn_cuda_bound(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,mut shutdown:wa
             })();
             let total=thread_metrics.hashes_tried.load(Ordering::Relaxed);
             let outcome=match &result { Ok(Some(_))=>"candidate_found", Ok(None) if thread_stop.load(Ordering::Acquire)=>"cancelled", Ok(None)=>"no_candidate", Err(_)=>"error" };
-            engine_log!(raw, stderr, "CUDA job finished: outcome={outcome} hashes={} total_hashes={total} elapsed_ms={}", total.saturating_sub(before), job_started.elapsed().as_millis());
+            let elapsed=job_started.elapsed();
+            let rate=total.saturating_sub(before) as f64 / elapsed.as_secs_f64().max(1e-9);
+            engine_log!(raw, stderr, "{backend} job finished: outcome={outcome} hashes={} total_hashes={total} elapsed_ms={} rate={rate:.2} H/s", total.saturating_sub(before), elapsed.as_millis());
             if let Err(e)=&result{fail(&raw,&thread_failure,e);thread_stop.store(true,Ordering::Release);}
             let _=reply.send(result);
         }
@@ -260,14 +271,14 @@ fn spawn_cuda_bound(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,mut shutdown:wa
                 if pump_stop.load(Ordering::Acquire)||*shutdown.borrow(){break}
                 if !CudaPhase::SyncBeforeTemplate.wait(api.is_synced_for_cuda_mining()).await?? {
                     // In-process and passive nodes must finish sync before mining starts.
-                    if !waiting_for_sync { engine_log!(raw, stderr, "CUDA mining paused: RPC synchronization not confirmed"); waiting_for_sync=true; }
+                    if !waiting_for_sync { engine_log!(raw, stderr, "GPU mining paused: RPC synchronization not confirmed"); waiting_for_sync=true; }
                     continue;
                 }
-                if waiting_for_sync { engine_log!(raw, stderr, "CUDA mining resumed: RPC synchronization confirmed"); waiting_for_sync=false; }
+                if waiting_for_sync { engine_log!(raw, stderr, "GPU mining resumed: RPC synchronization confirmed"); waiting_for_sync=false; }
                 let template_started=Instant::now();
                 let lease=TemplateLease::new(template_started);
                 let template=CudaPhase::Template.wait(api.get_block_template(&cfg.mining_address,"kgw-cuda-internal","")).await??;
-                engine_log!(raw, stderr, "CUDA template received: rpc_elapsed_ms={}", template_started.elapsed().as_millis());
+                engine_log!(raw, stderr, "GPU template received: rpc_elapsed_ms={}", template_started.elapsed().as_millis());
                 if pump_stop.load(Ordering::Acquire)||*shutdown.borrow(){break}
                 if !lease.valid_now(){continue}
                 let (reply_tx,reply_rx)=tokio::sync::oneshot::channel();
@@ -289,7 +300,7 @@ fn spawn_cuda_bound(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,mut shutdown:wa
                 if !lease.valid_now(){continue}
                 pump_metrics.blocks_submitted.fetch_add(1,Ordering::Relaxed);
                 let response=CudaPhase::Submit.wait(api.submit_block(block)).await??;
-                if !response.report.is_success(){engine_log!(raw, warn, "CUDA block rejected by node: {:?}",response.report);continue}
+                if !response.report.is_success(){engine_log!(raw, warn, "GPU block rejected by node: {:?}",response.report);continue}
                 // At most one outstanding confirmation, bounded and cancellable.
                 for _ in 0..6{
                     if pump_stop.load(Ordering::Acquire)||*shutdown.borrow(){break}
@@ -301,7 +312,7 @@ fn spawn_cuda_bound(api:Arc<KaspaApi>,cfg:InternalCpuMinerConfig,mut shutdown:wa
                     }
                     if matches!(blue,Ok(Ok(true))){
                         pump_metrics.blocks_accepted.fetch_add(1,Ordering::Relaxed);
-                        engine_log!(raw, info, "CUDA block confirmed BLUE: {hash}");break;
+                        engine_log!(raw, info, "GPU block confirmed BLUE: {hash}");break;
                     }
                     tokio::select!{
                         _=local_shutdown.wait_for(|v|*v)=>break,

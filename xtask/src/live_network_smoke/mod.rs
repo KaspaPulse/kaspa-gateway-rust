@@ -228,7 +228,7 @@ fn failed_result(profile: &Profile, alive: bool, duration: f64, error: &str) -> 
 }
 fn report(networks: &[Network], preflight: Value, results: &[Value], generated: &str) -> Value {
     json!({"SchemaVersion":1,"GeneratedAt":generated,"TestKind":"short-live-network-smoke",
-        "StableRuntime":"rusty-kaspa v2.1.0","StableRuntimeCommit":"01b532e8b553523216471682649693af92f0fd16",
+        "StableRuntime":"rusty-kaspa v2.3.0","StableRuntimeCommit":"2607c4629fe3eddad4e957247c6955358fc96e04",
         "TestedNetworks":networks.iter().map(|network|network.name()).collect::<Vec<_>>(),
         "ExperimentalTestnet13Started":false,"Preflight":preflight,"Results":results,
         "Passed":!results.is_empty() && results.len()==networks.len() && results.iter().zip(networks).all(|(result,network)|result.get("Success").and_then(Value::as_bool)==Some(true) && result.get("Network").and_then(Value::as_str)==Some(network.name()))})
@@ -252,7 +252,7 @@ mod tests {
     }
     fn snapshot() -> Snapshot {
         Snapshot {
-            server_version: "2.1.0".to_owned(),
+            server_version: "2.3.0".to_owned(),
             is_synced: false,
             peers: 2,
             daa: 9007199254740993,
@@ -321,7 +321,7 @@ mod tests {
     }
     #[test]
     fn probes_reject_missing_or_wrong_network_and_inexact_numeric_types() {
-        let base = json!({"network":"testnet-10","serverVersion":"2.1.0","peerCount":1,"isSynced":false,"virtualDaaScore":1,"blockCount":2,"headerCount":3});
+        let base = json!({"network":"testnet-10","serverVersion":"2.3.0","peerCount":1,"isSynced":false,"virtualDaaScore":1,"blockCount":2,"headerCount":3});
         assert!(Snapshot::parse(&base, Network::Testnet10).is_ok());
         assert!(Snapshot::parse(&base, Network::Mainnet).is_err());
         for (field, value) in [

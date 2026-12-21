@@ -1,4 +1,8 @@
 fn main() {
+    const SHELL: &str = "../frontend/generated/kgw_frontend_wasm/kgw_frontend_wasm_bg.wasm";
+    println!("cargo:rerun-if-changed={SHELL}");
+    let wasm = std::fs::read(SHELL).expect("Missing desktop shell WASM. Generate frontend assets before building.");
+    assert!(wasm.len() > 8 && wasm.starts_with(b"\0asm\x01\0\0\0"), "Invalid desktop shell WASM");
     // Tauri embeds frontendDist at compile time. Make the frontend directory an
     // explicit Cargo input so generated JS/WASM additions invalidate stale
     // embedded asset maps instead of reusing an executable built before them.

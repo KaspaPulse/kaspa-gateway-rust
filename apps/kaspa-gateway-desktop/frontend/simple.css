@@ -1,0 +1,40 @@
+/* One scroll owner for each view. */
+
+
+#kgwMain :is(.bridge-v7-network-panel,.node-v6-network-panel).active:not(:has(#kgwRemoteSettings[data-mode=scoped])){min-height:0!important;height:100%!important;overflow:hidden!important;gap:4px!important}
+#kgwMain :is(.bridge-v7-inner-panel,.node-v6-inner-panel).active{min-height:0!important;flex:1 1 0%!important;overflow:hidden!important}
+#kgwMain :is([data-node-inner-panel=settings],[data-bridge-inner-panel=settings]).active{overflow:auto!important;overscroll-behavior:contain}
+#kgwMain :is(.bridge-v7-log,.node-v6-log){min-height:0!important;flex:1 1 0%!important;overflow:auto!important;overscroll-behavior:contain;overflow-anchor:none}
+
+
+
+
+
+html:not(.show-tech) #kgwMain :is(.node-v6-log-metadata,.node-v6-runtime-evidence,.bridge-v7-status,.kgw-v65-native-bridge-controls>p,.kgw-v65-native-bridge-controls>strong,.explorer-font-right,.ta-export-label,.ta-bulb,.log-meta,.kgw-kcv-journey-hint,#kcvInnerTabTechnical:not([aria-selected=true]),.kgw-preview-status){display:none!important}
+html:not(.show-tech) #kgwMain :is([data-settings-tab=api-settings],[data-settings-tab=performance-settings],[data-settings-tab=files-logs],[data-settings-tab=database-maintenance]):not([aria-selected=true]):not(.active){display:none!important}
+html:not(.show-tech) #kgwMain .kgw-network-policy:not(:has(.kgw-experimental-badge))>div:first-child>span:last-child,
+html:not(.show-tech) #kgwMain #kgwRemoteSettings[data-mode=managed] details:not([open]):not(#kgwBridgeError),
+html:not(.show-tech) #kgwMain .bridge-v7-runtime-status:not(.keep-notice){display:none!important}
+html:not(.show-tech) #kgwMain .kgw-network-policy{margin:0;padding:3px 7px;flex-direction:row;flex-wrap:wrap}
+html:not(.show-tech) #kgwMain .bridge-v7-toolbar{padding:0;margin:0}
+html:not(.show-tech) #kgwMain .kgw-monitor-state{max-height:64px;overflow:auto;line-height:1.6}
+html:not(.show-tech) #kgwMain .bridge-v7-network-panel:has([data-bridge-inner-panel=log].active) .kgw-network-policy-status{display:none}
+#kgwMain :is(.bridge-v7-runtime-error,.node-v6-runtime-error){max-height:64px;overflow:auto}
+@media(max-height:560px){#kgwMain .bridge-v7-network-panel.active:has([data-bridge-inner-panel=settings].active){overflow:auto!important}#kgwMain .bridge-v7-network-panel.active [data-bridge-inner-panel=settings].active{min-height:170px!important}}
+
+.summary014{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:12px;align-items:center;max-height:65px;overflow:auto}
+.summary014 span:before{content:"●";margin-inline-end:5px;color:#94a3b8}
+.summary014 .ok:before{color:#43ce93}.summary014 .wait:before{color:#efa827}
+html:not(.show-tech) #kgwMain .kgw-monitor-state:has(+.summary014),html.show-tech .summary014{display:none!important}
+
+
+html:not(.show-tech) #kgwMain #log .log-python-shell{grid-template-rows:auto minmax(0,1fr)}
+html:not(.show-tech) #kgwMain #kgwRemoteSettings[data-mode="managed"]:not([data-network="testnet10"]):not(:has(#kgwBridgeError:not([hidden]))){display:none!important}
+
+.miner-tabs{display:flex;gap:5px;flex:none;margin:4px 0}
+.miner-tabs button{padding:4px 14px;border-radius:5px;background:var(--kgw-global-panel);color:inherit;border:1px solid var(--kgw-global-border);cursor:pointer}
+.miner-tabs button[aria-selected=true]{border-color:#77c9ed;box-shadow:inset 0 -2px #77c9ed}
+#kgwMain .other-log,#kgwMain .miner-log-view[hidden]{display:none!important}
+#kgwMain .engine-active,#kgwMain .miner-log-view:not([hidden]){display:flex;flex:1 1 0%;min-height:0;flex-direction:column;gap:4px}
+.miner-log-view button{align-self:flex-start}
+.miner-log-view pre{flex:1 1 0%;min-height:0;overflow:auto;margin:0;padding:8px;border:1px solid var(--kgw-global-border);white-space:pre;text-align:left;user-select:text}

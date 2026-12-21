@@ -41,7 +41,7 @@ impl KaspaRuntimeNetwork {
 
     pub fn revision(self) -> &'static str {
         match self {
-            Self::Mainnet | Self::Testnet10 => "01b532e8b553523216471682649693af92f0fd16",
+            Self::Mainnet | Self::Testnet10 => "2607c4629fe3eddad4e957247c6955358fc96e04",
             Self::Testnet13 => "da829d7c80c097b36560ccebadfb4cc00c5f1eb3",
             Self::Testnet14 => network_profiles::PQ_REV,
         }
@@ -49,7 +49,8 @@ impl KaspaRuntimeNetwork {
 
     pub fn family(self) -> KaspaRuntimeFamily {
         match self {
-            Self::Mainnet | Self::Testnet10 | Self::Testnet14 => KaspaRuntimeFamily::Mainline,
+            Self::Mainnet | Self::Testnet10 => KaspaRuntimeFamily::Mainline,
+            Self::Testnet14 => KaspaRuntimeFamily::Pq,
             Self::Testnet13 => KaspaRuntimeFamily::Tn13,
         }
     }
@@ -72,13 +73,15 @@ impl KaspaRuntimeNetwork {
 pub enum KaspaRuntimeFamily {
     Mainline,
     Tn13,
+    Pq,
 }
 
 impl KaspaRuntimeFamily {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Mainline => "official-stable-v2.1.0",
+            Self::Mainline => "official-stable-v2.3.0",
             Self::Tn13 => "official-dagknight",
+            Self::Pq => "official-pq-isolated-worker",
         }
     }
 }
@@ -469,16 +472,19 @@ pub fn build_official_kaspa_runtime_plan_v1(
     let node_feature_expected = match network.family() {
         KaspaRuntimeFamily::Mainline => "official-kaspa-runtime-mainline",
         KaspaRuntimeFamily::Tn13 => "official-kaspa-runtime-tn13",
+        KaspaRuntimeFamily::Pq => "isolated-pq-worker-required",
     };
 
     let bridge_feature_expected = match network.family() {
         KaspaRuntimeFamily::Mainline => "official-kaspa-runtime-mainline",
         KaspaRuntimeFamily::Tn13 => "official-kaspa-runtime-tn13",
+        KaspaRuntimeFamily::Pq => "isolated-pq-worker-required",
     };
 
     let official_node_feature_enabled = match network.family() {
         KaspaRuntimeFamily::Mainline => cfg!(feature = "official-kaspa-runtime-mainline"),
         KaspaRuntimeFamily::Tn13 => cfg!(feature = "official-kaspa-runtime-tn13"),
+        KaspaRuntimeFamily::Pq => false,
     };
 
     let decision = if !settings.explicit_runtime_opt_in {
@@ -545,7 +551,7 @@ pub fn all_parallel_runtime_plans_v1() -> Result<Vec<KaspaRuntimePlan>, KaspaRun
 }
 
 pub fn official_kaspa_runtime_summary_v1() -> &'static str {
-    "KGW mechanism applied to all node networks and bridges in parallel: settings -> runtime decision -> service events -> owner plan/status. mainnet/testnet10 use official stable v2.1.0; testnet13 is an explicit experimental tn13 runtime. No local clone, no downloaded exe, no frontend-owned runtime start."
+    "KGW mechanism applied to all node networks and bridges in parallel: settings -> runtime decision -> service events -> owner plan/status. mainnet/testnet10 use official stable v2.3.0; testnet13 is an explicit experimental tn13 runtime. No local clone, no downloaded exe, no frontend-owned runtime start."
 }
 
 #[cfg(feature = "official-kaspa-runtime-mainline")]
@@ -578,7 +584,7 @@ impl fmt::Display for KaspaNodeRuntimeMode {
 mod runtime_binding_tests {
     use super::{KaspaRuntimeFamily, KaspaRuntimeNetwork};
 
-    const STABLE_REV: &str = "01b532e8b553523216471682649693af92f0fd16";
+    const STABLE_REV: &str = "2607c4629fe3eddad4e957247c6955358fc96e04";
     const TN13_REV: &str = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3";
 
     #[test]
@@ -597,4 +603,13 @@ mod runtime_binding_tests {
         assert_eq!(network.branch(), "dagknight");
         assert_eq!(network.revision(), TN13_REV);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn tn14_requires_distinct_pq_family() {
+    let n = KaspaRuntimeNetwork::Testnet14;
+    assert_eq!(n.family(), KaspaRuntimeFamily::Pq);
+    assert_eq!(n.branch(), "pq");
+    assert_eq!(n.revision(), network_profiles::PQ_REV);
 }

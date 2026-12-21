@@ -1706,6 +1706,15 @@ pub fn bridge_install_settings_event_owners_ui(
     true
 }
 
+pub(crate) fn monitor_start_dispatch_allowed(
+    trusted: bool,
+    monitor_enabled: bool,
+    primary_present: bool,
+    primary_enabled: bool,
+) -> bool {
+    trusted && monitor_enabled && primary_present && primary_enabled
+}
+
 #[wasm_bindgen(js_name = bridgeInstallRootActionClickOwnerUi)]
 pub fn bridge_install_root_action_click_owner_ui(
     root: JsValue,
@@ -1886,12 +1895,41 @@ pub fn bridge_install_root_action_click_owner_ui(
                 );
             }
             "monitor-next" => {
-                let _ = call2(
-                    &callbacks_click,
-                    "monitorNext",
-                    &JsValue::from_str(&net),
-                    &button,
-                );
+                let next = crate::js_string_owned(&property(&dataset, "nextAction"));
+                if next == "start" {
+                    // A trusted monitor click must use the same validated runtime
+                    // command as the primary Start button. A synthetic DOM click
+                    // can be swallowed by the desktop's click-owner routing.
+                    let selector = format!(
+                        "[data-bridge-action=\"start\"][data-net=\"{net}\"]"
+                    );
+                    let primary = call1(
+                        &root_click,
+                        "querySelector",
+                        &JsValue::from_str(&selector),
+                    )
+                    .unwrap_or(JsValue::UNDEFINED);
+                    if monitor_start_dispatch_allowed(
+                        crate::js_boolean(&property(&event, "isTrusted")),
+                        !crate::js_boolean(&property(&button, "disabled")),
+                        present(&primary),
+                        !crate::js_boolean(&property(&primary, "disabled")),
+                    ) {
+                        let _ = call2(
+                            &callbacks_click,
+                            "runtimeAction",
+                            &JsValue::from_str("start"),
+                            &JsValue::from_str(&net),
+                        );
+                    }
+                } else {
+                    let _ = call2(
+                        &callbacks_click,
+                        "monitorNext",
+                        &JsValue::from_str(&net),
+                        &button,
+                    );
+                }
             }
             "check-connection" => {
                 let _ = call2(&callbacks_click, "checkConnection", &JsValue::from_str(&net), &button);
@@ -5592,6 +5630,21 @@ mod tests {
         assert_eq!(bridge_node_mode_text(" inprocess "), "external");
         assert_eq!(bridge_node_mode_text(""), "external");
         assert_eq!(bridge_node_mode_text("remote"), "external");
+    }
+
+    #[test]
+    fn monitor_start_dispatch_is_trusted_and_preserves_primary_guard() {
+        for mask in 0u8..16 {
+            assert_eq!(
+                monitor_start_dispatch_allowed(
+                    mask & 1 != 0,
+                    mask & 2 != 0,
+                    mask & 4 != 0,
+                    mask & 8 != 0,
+                ),
+                mask == 15,
+            );
+        }
     }
 
     #[test]

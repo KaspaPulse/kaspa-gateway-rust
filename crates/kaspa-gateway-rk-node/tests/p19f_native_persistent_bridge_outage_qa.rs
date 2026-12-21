@@ -25,7 +25,7 @@ const DNS:&str="kgw-p19f.test";
 
 fn root(server:bool)->PathBuf {
     let (host,name)=if server {("KASPAGATEWAY","KGW-V55-P19F-SERVER-QA")} else {
-        ("DESKTOP-TEST001","KGW-V55-P19F-CLIENT-QA")};
+        ("DESKTOP-4HR7KO5","KGW-V55-P19F-CLIENT-QA")};
     assert_eq!(std::env::var("KGW_P19F_ISOLATED_QA").as_deref(),Ok("V55_NATIVE_REMOTE_BRIDGE_ONLY"));
     assert_eq!(std::env::var("COMPUTERNAME").unwrap().to_ascii_uppercase(),host);
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join(name)

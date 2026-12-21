@@ -1,0 +1,14 @@
+[package]
+name="kgw-four-network-wire-witness"
+version="0.1.0"
+edition="2021"
+[dependencies]
+prost="0.14.4"
+tonic={version="0.14.6",features=["transport","tls-ring"]}
+tonic-prost="0.14.6"
+tokio={version="1.53.3",features=["rt","time","net","sync"]}
+tokio-stream={version="0.1.19",features=["net"]}
+
+sha2="0.10.9"
+[dev-dependencies]
+rcgen="=0.13.2"

@@ -1,0 +1,24 @@
+[package]
+name = "kgw-native-rpc-witness-four-network"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = ["official-kaspa-runtime-mainline"]
+official-kaspa-runtime-mainline = []
+
+[dependencies]
+serde = {version="1",features=["derive"]}
+serde_json="1"
+sha2="0.10.9"
+uuid={version="1",features=["v4"]}
+tokio={version="1",features=["rt","time","net"]}
+
+kgw-four-network-wire-witness={path="../kgw-wire"}
+
+[[bin]]
+name="windows-passive-sync-host"
+path="src/windows_passive_sync_host.rs"
+[[bin]]
+name="windows-node-qualification-host"
+path="src/windows_node_qualification_host.rs"

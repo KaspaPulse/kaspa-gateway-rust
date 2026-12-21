@@ -792,11 +792,12 @@ fn root_action_misc_callbacks(callbacks: &Object) {
         let net = crate::js_string_owned(&net);
         let panel = crate::bridge_instance_settings::bridge_r51_panel(net);
         let next = crate::js_string_owned(&property(&property(&button, "dataset"), "nextAction"));
-        let selector = if next == "start" {
-            "[data-bridge-action=\"start\"]"
-        } else {
-            "[data-bridge-inner-tab=\"settings\"]"
-        };
+        // Runtime start is handled directly by the trusted root click owner.
+        // This callback is navigation-only.
+        if next == "start" {
+            return;
+        }
+        let selector = "[data-bridge-inner-tab=\"settings\"]";
         if let Some(query) = function(&panel, "querySelector")
             && let Ok(element) = query.call1(&panel, &JsValue::from_str(selector))
             && present(&element)

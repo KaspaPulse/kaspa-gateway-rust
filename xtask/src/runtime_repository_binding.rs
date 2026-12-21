@@ -741,7 +741,7 @@ fn evaluate_structure(root: &Path, options: Options) -> Result<Value, String> {
                 let version = if network_name == "testnet13" {
                     "=2.0.1"
                 } else {
-                    "=2.1.0"
+                    "=2.3.0"
                 };
                 if quoted_field(&parsed.line, "version") != version {
                     add(
@@ -929,13 +929,13 @@ fn evaluate_structure(root: &Path, options: Options) -> Result<Value, String> {
                 (
                     "official_kaspa_runtime.rs",
                     official_runtime.as_str(),
-                    "Self::Mainnet | Self::Testnet10 | Self::Testnet14 => KaspaRuntimeFamily::Mainline".to_owned(),
+                    "Self::Mainnet | Self::Testnet10 => KaspaRuntimeFamily::Mainline".to_owned(),
                     "stable node family",
                 ),
                 (
                     "src/lib.rs bridge runtime",
                     bridge_runtime.as_str(),
-                    "Self::Mainnet | Self::Testnet10 | Self::Testnet14 => BridgeRuntimeFamily::Mainline".to_owned(),
+                    "Self::Mainnet | Self::Testnet10 => BridgeRuntimeFamily::Mainline".to_owned(),
                     "stable bridge family",
                 ),
             ] {
@@ -1000,6 +1000,8 @@ fn evaluate_structure(root: &Path, options: Options) -> Result<Value, String> {
         }
 
         if let Some(tn14) = network(&networks, "testnet14") {
+            require_contains(&mut findings, "official_kaspa_runtime.rs", official_runtime.as_str(), "Self::Testnet14 => KaspaRuntimeFamily::Pq,".to_owned(), "TN14 node isolation");
+            require_contains(&mut findings, "src/lib.rs bridge runtime", bridge_runtime.as_str(), "Self::Testnet14 => BridgeRuntimeFamily::Pq,".to_owned(), "TN14 bridge isolation");
             let profiles = read(root, "crates/kaspa-gateway-core/src/network_profiles.rs")?;
             for (needle, description) in [
                 (
@@ -1089,7 +1091,7 @@ fn evaluate_structure(root: &Path, options: Options) -> Result<Value, String> {
             let repo_url = string(binding, "repo");
             let local_tn13 = network_name == "testnet13" && package == "kaspa-stratum-bridge";
             let resolved = if local_tn13 || string(binding, "sourceKind") == "vendored-patch" {
-                let version = if local_tn13 { "2.0.1" } else { "2.1.0" };
+                let version = if local_tn13 { "2.0.1" } else { "2.3.0" };
                 vendor_paths.contains_key(package)
                     && lock_text.split("[[package]]").skip(1).any(|block| {
                         block
@@ -1648,7 +1650,7 @@ mod tests {
             "crates/kaspa-gateway-rk-bridge/Cargo.toml",
             "kaspa-stratum-bridge-tn13",
             "version",
-            "=2.1.0",
+            "=2.3.0",
         );
         reject(&fixture.root, "bridge-version-pin-mismatch");
     }

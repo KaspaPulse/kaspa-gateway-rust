@@ -1360,39 +1360,6 @@ pub(crate) async fn centered_open_prompt() -> Result<bool, JsValue> {
     Ok(crate::js_boolean(&result))
 }
 
-fn dialog_api() -> Result<JsValue, JsValue> {
-    let dialog = property(&property(&window(), "__TAURI__"), "dialog");
-    if !is_present(&dialog)
-        || property(&dialog, "save").dyn_ref::<Function>().is_none()
-        || property(&dialog, "ask").dyn_ref::<Function>().is_none()
-    {
-        return Err(js_error(
-            "Tauri global dialog API is not available. Expected window.__TAURI__.dialog.save/ask.",
-        ));
-    }
-    Ok(dialog)
-}
-async fn native_save_path(format: &str, default_path: &str) -> Result<Option<String>, JsValue> {
-    let dialog = dialog_api()?;
-    let options = Object::new();
-    let _ = set_property(options.as_ref(), "title", &JsValue::from_str("Save export"));
-    let _ = set_property(
-        options.as_ref(),
-        "defaultPath",
-        &JsValue::from_str(default_path),
-    );
-    let filters = Array::new();
-    filters.push(&native_dialog_filter(format));
-    let _ = set_property(options.as_ref(), "filters", filters.as_ref());
-    let result = function(&dialog, "save")?.call1(&dialog, options.as_ref())?;
-    let selected = JsFuture::from(Promise::resolve(&result)).await?;
-    if truthy(&selected) {
-        Ok(Some(js_string(&selected)))
-    } else {
-        Ok(None)
-    }
-}
-
 fn invoke_api() -> Result<Function, JsValue> {
     let tauri = property(&window(), "__TAURI__");
     let core = property(&tauri, "core");
@@ -1423,7 +1390,7 @@ async fn ask_open(final_path: &str) -> Result<bool, JsValue> {
 }
 
 // Mirror the authoritative native PDF row bound for a useful pre-dialog check.
-const TOP_PDF_MAX_ROWS: usize = 1_200;
+const TOP_PDF_MAX_ROWS: usize = 10_000;
 
 fn pdf_row_limit_message(row_count: Option<usize>) -> String {
     let language = locale().to_lowercase();
@@ -1431,7 +1398,7 @@ fn pdf_row_limit_message(row_count: Option<usize>) -> String {
         let count = row_count
             .map(|count| format!("تحتوي النتائج المحددة على {count} صفًا. "))
             .unwrap_or_default();
-        format!("يدعم PDF حتى 1,200 صف. {count}قلّل النتائج بالتصفية، أو صدّرها كاملة بصيغة CSV أو HTML.")
+        format!("يدعم PDF حتى 10,000 صف. {count}قلّل النتائج بالتصفية، أو صدّرها كاملة بصيغة CSV أو HTML.")
     } else if language.starts_with("de") {
         let count = row_count
             .map(|count| format!("Die Auswahl enthält {count} Zeilen. "))
@@ -1451,7 +1418,7 @@ fn pdf_row_limit_message(row_count: Option<usize>) -> String {
         let count = row_count
             .map(|count| format!("Your selection contains {count} rows. "))
             .unwrap_or_default();
-        format!("PDF supports up to 1,200 rows. {count}Filter the results, or export the complete selection as CSV or HTML.")
+        format!("PDF supports up to 10,000 rows. {count}Filter the results, or export the complete selection as CSV or HTML.")
     }
 }
 
@@ -1479,11 +1446,7 @@ async fn export_backend(format: &str) -> Result<(), JsValue> {
     );
     let _ = set_property(default_args.as_ref(), "format", &JsValue::from_str(format));
     let output_path = invoke_command("export_default_path", default_args.as_ref()).await?;
-    let output_path = js_string(&output_path);
-    let Some(selected_path) = native_save_path(format, &output_path).await? else {
-        set_status("Export cancelled.", "info");
-        return Ok(());
-    };
+    let selected_path = js_string(&output_path);
     let request = Object::new();
     let _ = set_property(
         request.as_ref(),
@@ -1511,10 +1474,10 @@ async fn export_backend(format: &str) -> Result<(), JsValue> {
     } else if truthy(&output_camel) {
         js_string(&output_camel)
     } else {
-        selected_path
+        selected_path.clone()
     };
     set_status(&format!("Export completed: {final_path}"), "info");
-    let _ = ask_open(&final_path).await?;
+    if final_path == selected_path { let _ = ask_open(&final_path).await?; }
     Ok(())
 }
 

@@ -456,7 +456,7 @@ mod tests {
         let p=PublicScopedProfile{id:"qa".into(),network:"testnet10".into(),endpoint:"https://100.64.1.1:36229".into()};
         let mut s=KgwPersistentRemoteStatusV1{network:p.network.clone(),endpoint:p.endpoint.clone(),state:"attached".into(),
             attached:true,network_verified:true,generation:1,successful_heartbeats:2,reconnections:0,connection_failures:0,last_verified_at_ms:1,
-            server_version:Some("2.1.0".into()),last_error:None,local_core_started:false,mining_enabled:false,persistent_connection:true};
+            server_version:Some("2.3.0".into()),last_error:None,local_core_started:false,mining_enabled:false,persistent_connection:true};
         assert!(matching_verified(Some(&s),&p));
         s.network_verified=false;assert!(!matching_verified(Some(&s),&p));
         s.network_verified=true;s.endpoint="grpc://100.64.1.1:36229".into();assert!(!matching_verified(Some(&s),&p));

@@ -46,3 +46,8 @@ pub use stratum_context::*;
 pub use stratum_listener::*;
 pub use stratum_server::BridgeConfig as StratumServerBridgeConfig;
 pub use stratum_server::*;
+ 
+#[cfg(all(windows,feature="rkstratum_cpu_miner"))]
+mod kgw_opencl;
+#[cfg(all(windows,feature="rkstratum_cpu_miner"))]
+pub fn opencl_device_id()->Option<String>{kgw_opencl::Engine::first()}

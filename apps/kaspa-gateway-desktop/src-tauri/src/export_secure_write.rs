@@ -172,32 +172,14 @@ pub(crate) fn write_new_data_export(path: &Path, root: &Path, data: &[u8]) -> Re
     }
 
     let final_path = canonical_parent.join(filename);
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_SHARE_READ: u32 = 1;
-        // Deny external writers and deletion while our handle is open.
-        options.share_mode(FILE_SHARE_READ);
-    }
-    let mut file = options
-        .open(&final_path)
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::AlreadyExists => "EXPORT_WRITE_TARGET_ALREADY_EXISTS".to_string(),
-            _ => format!("EXPORT_WRITE_CREATE_NEW_FAILED: {error}"),
-        })?;
-    file.write_all(data)
-        .map_err(|error| format!("EXPORT_WRITE_DATA_FAILED: {error}"))?;
-    file.sync_all()
-        .map_err(|error| format!("EXPORT_WRITE_SYNC_FAILED: {error}"))?;
-    // Keep both target and parent handles alive through sync.
-    drop(file);
+    let mut tmp = tempfile::Builder::new().prefix(".kgw-").tempfile_in(&canonical_parent)
+        .map_err(|error| format!("EXPORT_WRITE_CREATE_NEW_FAILED: {error}"))?;
+    tmp.write_all(data).map_err(|error|format!("EXPORT_WRITE_DATA_FAILED: {error}"))?;
+    tmp.as_file().sync_all().map_err(|error|format!("EXPORT_WRITE_SYNC_FAILED: {error}"))?;
+    tmp.persist_noclobber(&final_path).map_err(|e| match e.error.kind() {
+        std::io::ErrorKind::AlreadyExists => "EXPORT_WRITE_TARGET_ALREADY_EXISTS".to_string(),
+        _ => format!("EXPORT_WRITE_CREATE_NEW_FAILED: {}",e.error),
+    })?;
     drop(directory_guard);
     Ok(())
 }

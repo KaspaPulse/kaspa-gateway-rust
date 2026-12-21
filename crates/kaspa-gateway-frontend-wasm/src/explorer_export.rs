@@ -819,10 +819,10 @@ async fn build_raw_export_table(
         .collect::<Vec<_>>();
     if !summary_days.is_empty() {
         // The native writer deliberately bounds clientTable to 100,000 rows
-        // (1,200 for PDF). Fail before loading thousands of network-free DB
+        // (10,000 for PDF). Fail before loading thousands of network-free DB
         // pages. Never generate a misleading truncated/partial export.
         let rows_limit = if format.eq_ignore_ascii_case("pdf") {
-            1_200_u64
+            10_000_u64
         } else {
             100_000_u64
         };
@@ -839,7 +839,7 @@ async fn build_raw_export_table(
         if expected_rows > rows_limit {
             let message = if format.eq_ignore_ascii_case("pdf") {
                 format!(
-                    "PDF has a verified 1,200-row safety limit. The selected date range contains {expected_rows} transactions. Select fewer days using From and To, then export. No rows have been deleted."
+                    "PDF has a verified 10,000-row safety limit. The selected date range contains {expected_rows} transactions. Select fewer days using From and To, then export. No rows have been deleted."
                 )
             } else {
                 format!(

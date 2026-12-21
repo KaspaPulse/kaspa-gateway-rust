@@ -105,7 +105,7 @@ pub(crate) fn verify_tn13_bridge(root: &Path, manifest: &Value) -> Result<Value,
 pub(crate) fn paths(manifest: &Value, workspace: &str) -> Result<BTreeMap<String, String>, String> {
     let v = manifest.get("vendor").ok_or("missing vendor inventory")?;
     if text(v, "root")? != ROOT
-        || text(v, "version")? != "2.1.0"
+        || text(v, "version")? != "2.3.0"
         || text(v, "baseRev")?
             != manifest["networks"]["mainnet"]["rev"]
                 .as_str()
@@ -212,7 +212,7 @@ pub(crate) fn local_lock_packages(
             return Err(format!("unexpected runtime lock package: {name}"));
         }
         match (field("version"), field("source")) {
-            (Some("2.1.0"), None) => *local.entry(name.to_owned()).or_default() += 1,
+            (Some("2.3.0"), None) => *local.entry(name.to_owned()).or_default() += 1,
             (Some("2.0.1"), None) if name == BRIDGE => {
                 *experimental.entry(name.to_owned()).or_default() += 1
             }
@@ -644,7 +644,7 @@ mod tests {
         let paths = BTreeMap::from([(BRIDGE.to_owned(), "vendor/bridge".to_owned())]);
         let rev = "b".repeat(40);
         let block = |v: &str| format!("[[package]]\nname = \"{BRIDGE}\"\nversion = \"{v}\"\n");
-        let pair = block("2.1.0") + &block("2.0.1");
+        let pair = block("2.3.0") + &block("2.0.1");
         assert!(local_lock_packages(&pair, &paths, &rev).is_ok());
         let remote = format!(
             "{pair}source = \"git+https://github.com/kaspanet/rusty-kaspa.git?rev={rev}#{rev}\"\n"
@@ -657,7 +657,7 @@ mod tests {
     fn lock_pairs_reject_missing_duplicate_and_unapproved_sources() {
         let paths = BTreeMap::from([("kaspa-core".to_owned(), "vendor/core".to_owned())]);
         let rev = "a".repeat(40);
-        let local = "[[package]]\nname = \"kaspa-core\"\nversion = \"2.1.0\"\n";
+        let local = "[[package]]\nname = \"kaspa-core\"\nversion = \"2.3.0\"\n";
         let remote = format!(
             "[[package]]\nname = \"kaspa-core\"\nversion = \"2.0.1\"\nsource = \"git+https://github.com/kaspanet/rusty-kaspa.git?rev={rev}#{rev}\"\n"
         );

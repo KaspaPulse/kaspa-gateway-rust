@@ -49,7 +49,8 @@ pub struct KgwRuntimeFeatureStatus {
 impl KgwRuntimeFeatureStatus {
     pub fn for_network(network: KgwNetwork) -> Self {
         let (required_runtime_feature, runtime_feature_enabled) = match network {
-            KgwNetwork::Mainnet | KgwNetwork::Testnet10 | KgwNetwork::Testnet14 => (
+            KgwNetwork::Testnet14 => ("isolated-pq-worker-required", false),
+            KgwNetwork::Mainnet | KgwNetwork::Testnet10 => (
                 "official-kaspa-runtime-mainline",
                 cfg!(feature = "official-kaspa-runtime-mainline"),
             ),
@@ -363,7 +364,8 @@ impl KgwRealOwnerRuntime {
         };
 
         let readiness = match settings.network {
-            KgwNetwork::Mainnet | KgwNetwork::Testnet10 | KgwNetwork::Testnet14 => {
+            KgwNetwork::Testnet14 => Err(KgwRealOwnerError::FeatureRequired("isolated PQ worker required".into())),
+            KgwNetwork::Mainnet | KgwNetwork::Testnet10 => {
                 attest_mainline_node_rpc_readiness(settings, &mut core_terminal_outcome)
             }
             KgwNetwork::Testnet13 => {
@@ -1304,7 +1306,8 @@ fn spawn_official_core_thread(
     scoped: ScopedNodeRpcConfig,
 ) -> Result<OfficialCoreOwnerThread, KgwRealOwnerError> {
     match settings.network {
-        KgwNetwork::Mainnet | KgwNetwork::Testnet10 | KgwNetwork::Testnet14 => spawn_mainline_core_thread(settings, scoped),
+        KgwNetwork::Testnet14 => Err(KgwRealOwnerError::FeatureRequired("isolated PQ worker required".into())),
+        KgwNetwork::Mainnet | KgwNetwork::Testnet10 => spawn_mainline_core_thread(settings, scoped),
         KgwNetwork::Testnet13 => {
             if scoped.is_some() {
                 return Err(KgwRealOwnerError::UnsupportedCombination);
@@ -1329,6 +1332,11 @@ fn validate_effective_node_settings(settings: &NodeSettings) -> Result<(), KgwRe
 fn build_mainline_args(
     settings: &NodeSettings,
 ) -> Result<kaspad_lib_mainline::args::Args, KgwRealOwnerError> {
+    use kaspa_gateway_rk_bridge::worker_isolation_policy::{Net, permits_mainline_owner};
+    let network = match settings.network { KgwNetwork::Mainnet => Net::Mainnet, KgwNetwork::Testnet10 => Net::Tn10, KgwNetwork::Testnet13 => Net::Tn13, KgwNetwork::Testnet14 => Net::Tn14 };
+    if !permits_mainline_owner(network) {
+        return Err(KgwRealOwnerError::FeatureRequired("non-mainline node requires isolated family worker".into()));
+    }
     validate_effective_node_settings(settings)?;
     let mut args = kaspad_lib_mainline::args::Args {
         appdir: Some(settings.app_dir_name.clone()),
@@ -1404,9 +1412,12 @@ fn build_mainline_args(
         ..Default::default()
     };
 
-    if matches!(settings.network, KgwNetwork::Testnet10 | KgwNetwork::Testnet14) {
+    if settings.network == KgwNetwork::Testnet14 {
+        return Err(KgwRealOwnerError::FeatureRequired("isolated PQ worker required".into()));
+    }
+    if settings.network == KgwNetwork::Testnet10 {
         args.testnet = true;
-        args.testnet_suffix = if settings.network == KgwNetwork::Testnet14 { 14 } else { 10 };
+        args.testnet_suffix = 10;
     }
 
     args.listen = settings

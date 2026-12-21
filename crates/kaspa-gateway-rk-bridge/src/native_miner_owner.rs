@@ -71,6 +71,13 @@ impl Bootstrap{
     }
    }
   }
+  #[cfg(windows)]
+  if gpu_id.is_none() && !capture_scoped_raw {
+    if let Some(id)=native::opencl_device_id(){
+      session.register(EngineId::Gpu(id.clone()),Capability::Gpu{qualified:true,duty_control_verified:false},Limits::Gpu{duty_percent:100}).map_err(|e|format!("{e:?}"))?;
+      gpu_id=Some(id);
+    }
+  }
   let (operator,owner)=channel(session);
   let raw=if capture_scoped_raw{
     Some(RawMinerSession::new(scope.worker_pid,scope.bridge_epoch).map_err(str::to_owned)?)

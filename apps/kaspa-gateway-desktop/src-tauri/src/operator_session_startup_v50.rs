@@ -36,9 +36,7 @@ fn fail(e: impl std::fmt::Display) -> String {
 }
 fn path(ctx: &login::OperatorContext, key: &str) -> Result<PathBuf, String> {
     let (role, net) = policy::parts(key).ok_or("Unsupported automatic component")?;
-    Ok(ctx
-        .root
-        .join("data")
+    Ok(if login::is_desktop(){ctx.root.clone()}else{ctx.root.join("data")}
         .join(format!("session-restore-v50-{role}-{net}.json")))
 }
 fn read_held(ctx: &login::OperatorContext, key: &str, removing: bool) -> Result<Option<(File, Consent)>, String> {

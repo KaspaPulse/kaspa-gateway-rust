@@ -2238,6 +2238,7 @@ fn install_action_clicks(root: &JsValue) {
             && matches!(
                 action.as_str(),
                 "start"
+                    | "monitor-start"
                     | "stop"
                     | "save-settings"
                     | "set-defaults"
@@ -2248,7 +2249,7 @@ fn install_action_clicks(root: &JsValue) {
             prevent_default(&event);
             stop_propagation(&event);
             apply_display_only(&net, true, "click-guard");
-            if matches!(action.as_str(), "start" | "stop") {
+            if matches!(action.as_str(), "start" | "monitor-start" | "stop") {
                 runtime_notice(
                     &net,
                     "Blocked",
@@ -2326,7 +2327,37 @@ fn install_action_clicks(root: &JsValue) {
                 });
             }
             "monitor-start" => {
-                let _ = crate::node_frontend_helpers::node_panel_start_from_monitor(net);
+                // Do not synthesize a second DOM click for a privileged runtime
+                // action. Preserve the primary button and ownership guards.
+                if !bool_value(&property(&event, "isTrusted"))
+                    || bool_value(&property(&button, "disabled"))
+                {
+                    return;
+                }
+                let primary = query(
+                    &root_click,
+                    &format!("[data-node-action=\"start\"][data-net=\"{net}\"]"),
+                );
+                if crate::bridge_frontend_helpers::monitor_start_dispatch_allowed(
+                    bool_value(&property(&event, "isTrusted")),
+                    !bool_value(&property(&button, "disabled")),
+                    present(&primary),
+                    !bool_value(&property(&primary, "disabled")),
+                ) {
+                    spawn_local(async move {
+                        let _ = run_integrated_action("start".to_owned(), net).await;
+                    });
+                } else if present(&primary) {
+                    let _ = crate::node_frontend_helpers::node_panel_start_from_monitor(net);
+                } else {
+                    runtime_notice(
+                        &net,
+                        "Blocked",
+                        "Start control unavailable",
+                        Some("Open Node Settings before starting."),
+                        None,
+                    );
+                }
             }
             "copy-command" | "copy-path" => handle_copy_value(action, net),
             "start" | "stop" => {

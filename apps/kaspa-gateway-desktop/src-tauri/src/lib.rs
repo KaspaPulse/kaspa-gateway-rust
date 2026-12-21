@@ -1488,6 +1488,8 @@ pub fn run() {
                     return;
                 }
 
+                let closing_window = window.clone();
+                if let Err(error) = closing_window.hide() { eprintln!("Could not hide closing window: {error}"); }
                 let app = window.app_handle().clone();
                 std::thread::spawn(move || {
                     match crate::remote_commands::shutdown_remote_for_gui_close_v1()
@@ -1501,6 +1503,8 @@ pub fn run() {
                             eprintln!(
                                 "[KGW_GRACEFUL_SHUTDOWN_ALL_FAILED] application exit prevented: {error}"
                             );
+                            let _ = closing_window.show();
+                            let _ = closing_window.set_focus();
                             crate::remote_commands::cancel_remote_gui_close_v1();
                             KGW_CLOSE_SHUTDOWN_STARTED
                                 .store(false, std::sync::atomic::Ordering::SeqCst);

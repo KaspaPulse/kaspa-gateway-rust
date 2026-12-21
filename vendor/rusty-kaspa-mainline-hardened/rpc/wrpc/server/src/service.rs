@@ -145,7 +145,7 @@ impl WrpcService {
         let service = self.clone();
         info!("WRPC Server starting on: {}", listen_address);
         let mut listener_task = tokio::spawn(async move {
-            let config = WebSocketConfig { max_message_size: Some(MAX_WRPC_MESSAGE_SIZE), ..Default::default() };
+            let config = WebSocketConfig::default().max_message_size(Some(MAX_WRPC_MESSAGE_SIZE));
             let listener = self.server.bind(&listen_address).await
                 .map_err(|err| format!("WRPC Server bind error on {listen_address}: {err:?}"))?;
             self.server.listen(listener, Some(config)).await

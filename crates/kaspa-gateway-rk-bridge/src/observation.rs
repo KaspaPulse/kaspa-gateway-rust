@@ -193,6 +193,7 @@ async fn observe_rpc(
     match network.family() {
         BridgeRuntimeFamily::Mainline => observe_mainline(network, endpoint).await,
         BridgeRuntimeFamily::Tn13 => observe_tn13(network, endpoint).await,
+        BridgeRuntimeFamily::Pq => Err("isolated PQ observation worker required".into()),
     }
 }
 #[cfg(feature = "official-kaspa-runtime-mainline")]

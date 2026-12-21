@@ -16,7 +16,7 @@ const DNS_NAME:&str="kgw-p19e.test";
 const FINGERPRINT:&str="9F5F7AB224B617C6C21744EB395A1708FC00BC1D70EDD07BAD42E7D7F423BBE2";
 fn root(role:&str)->PathBuf{
     let name=match role {"server"=>"KGW-V54-P19E-SERVER-QA","client"=>"KGW-V54-P19E-CLIENT-QA",_=>panic!("bad role")};
-    let host=match role {"server"=>"KASPAGATEWAY","client"=>"DESKTOP-TEST001",_=>unreachable!()};
+    let host=match role {"server"=>"KASPAGATEWAY","client"=>"DESKTOP-4HR7KO5",_=>unreachable!()};
     assert_eq!(std::env::var("KGW_P19E_ISOLATED_QA").as_deref(),Ok("V54_SCOPED_NATIVE_NO_MINING"));
     assert_eq!(std::env::var("COMPUTERNAME").unwrap().to_ascii_uppercase(),host);
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap().join(name)

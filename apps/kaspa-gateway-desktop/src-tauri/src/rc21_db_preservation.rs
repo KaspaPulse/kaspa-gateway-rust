@@ -94,3 +94,15 @@ mod tests{
  #[test]fn changed_identity_and_traversal_refused(){let f=fixture();let p=f.0.join("meta");rocks(&p,A);assert!(check_rocks(&p,Some(A)).is_ok());assert!(check_rocks(&p,Some(B)).is_err());fs::write(p.join("CURRENT"),"..\\outside").unwrap();assert!(check_rocks(&p,None).is_err());}
  #[test]fn empty_consensus_and_utxo_refused(){let f=fixture();let p=f.0.join("kaspa-mainnet").join("datadir");rocks(&p.join("meta"),A);rocks(&p.join("utxoindex"),B);rocks(&p.join("consensus").join("consensus-002"),A);let r=Record{meta:A.into(),utxo:B.into()};assert!(verify(&f.0,"mainnet",&r).is_err());assert!(!has_sst_bytes(&p.join("utxoindex"),1).unwrap());fs::write(p.join("utxoindex").join("000001.sst"),[1u8]).unwrap();assert!(has_sst_bytes(&p.join("utxoindex"),1).unwrap());assert!(verify(&f.0,"mainnet",&r).is_err());}
 }
+
+pub(crate) fn desktop_ids(root:&Path,net:&str)->Result<Record,String>{
+ let data=root.join(network_folder(net)?).join("datadir");
+ plain_dir(&data)?;
+ let id=|name:&str|->Result<String,String>{
+    let dir=data.join(name);plain_dir(&dir)?;
+    Ok(small(&dir.join("IDENTITY"),64)?.trim().to_owned())
+ };
+ let record=Record{meta:id("meta")?,utxo:id("utxoindex")?};
+ verify(root,net,&record)?;
+ Ok(record)
+}

@@ -15,7 +15,7 @@
       "family": "mainline",
       "repo": "https://github.com/kaspanet/rusty-kaspa.git",
       "branch": "stable",
-      "rev": "01b532e8b553523216471682649693af92f0fd16",
+      "rev": "2607c4629fe3eddad4e957247c6955358fc96e04",
       "feature": "official-kaspa-runtime-mainline",
       "upstreamBranch": "master",
       "qualificationStatus": "candidate-not-qualified",
@@ -53,7 +53,7 @@
       "family": "mainline",
       "repo": "https://github.com/kaspanet/rusty-kaspa.git",
       "branch": "stable",
-      "rev": "01b532e8b553523216471682649693af92f0fd16",
+      "rev": "2607c4629fe3eddad4e957247c6955358fc96e04",
       "feature": "official-kaspa-runtime-mainline",
       "upstreamBranch": "master",
       "qualificationStatus": "candidate-not-qualified",
@@ -132,7 +132,7 @@
       "repo": "https://github.com/kaspanet/rusty-kaspa.git",
       "branch": "pq",
       "rev": "36f93d7f53e274b65d21875d006dab3c3010265f",
-      "baseRev": "01b532e8b553523216471682649693af92f0fd16",
+      "baseRev": "2607c4629fe3eddad4e957247c6955358fc96e04",
       "feature": "official-kaspa-runtime-mainline",
       "upstreamBranch": "pq",
       "experimental": true,
@@ -144,8 +144,8 @@
   },
   "vendor": {
     "root": "vendor/rusty-kaspa-mainline-hardened",
-    "baseRev": "01b532e8b553523216471682649693af92f0fd16",
-    "version": "2.1.0",
+    "baseRev": "2607c4629fe3eddad4e957247c6955358fc96e04",
+    "version": "2.3.0",
     "snapshotCommit": "a09ac1746e0079b6d029558c46fde5b6cc4b2393",
     "gitTree": "adfd9f07d69a4a153a3036839d79c2e1226212ec",
     "files": 1354,
@@ -378,7 +378,7 @@
         "root": "vendor/wry-0.55.1-kgw-ipc-origin",
         "version": "0.55.1",
         "files": 84,
-        "sha256": "3b215f77ecfdfb9792258f62122863644f5fc6cfe99ad85b973c96cb36fa60f4"
+        "sha256": "48c10e249ee3374bb74da6a4505edd867f19c90302d87e6510acad39bd63858c"
       }
     }
   },

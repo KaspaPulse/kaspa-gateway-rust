@@ -18,7 +18,7 @@ const TEST_ADDRESS:&str="kaspatest:qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 const DENIAL:&str="scoped RPC operation not authorized or node not synchronized";
 
 fn context(server:bool)->(PathBuf,String){
-    let (host,dir)=if server {("KASPAGATEWAY","KGW-V58-P20B4-SERVER-QA")}else{("DESKTOP-TEST001","KGW-V58-P20B4-CLIENT-QA")};
+    let (host,dir)=if server {("KASPAGATEWAY","KGW-V58-P20B4-SERVER-QA")}else{("DESKTOP-4HR7KO5","KGW-V58-P20B4-CLIENT-QA")};
     assert_eq!(std::env::var("KGW_P20B4_ISOLATED_QA").as_deref(),Ok("V58_NATIVE_DENIAL_NO_MINING"));
     assert_eq!(std::env::var("COMPUTERNAME").unwrap().to_ascii_uppercase(),host);
     let mode=std::env::var("KGW_P20B4_ACCESS").expect("explicit QA mode");

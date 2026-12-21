@@ -13,8 +13,15 @@ const RECEIPT:&str="active-login-v1.json";
 static LOCK:Mutex<()>=Mutex::new(());
 static SEQ:AtomicU64=AtomicU64::new(0);
 fn invalid(s:&str)->io::Error{io::Error::new(io::ErrorKind::InvalidData,s)}
+fn desktop_root()->io::Result<PathBuf>{
+    Ok(startup_gui_entry::local_app_data()?.join("Programs").join("KaspaGateway").join("Current"))
+}
+pub(crate) fn is_desktop()->bool {
+    desktop_root().and_then(|r|Ok(same_path(&std::env::current_exe()?,&r.join("KaspaGateway.exe")))).unwrap_or(false)
+}
 fn supported_root(current:&Path)->io::Result<Option<PathBuf>>{
     let base=startup_gui_entry::local_app_data()?;
+    if is_desktop() && same_path(current,&desktop_root()?.join("KaspaGateway.exe")) { return Ok(Some(desktop_root()?)); }
     for name in [ROOT,OPERATOR_ROOT]{
         let root=base.join(name);
         if same_path(current,&root.join("bin").join(EXE)){return Ok(Some(root));}
@@ -42,14 +49,28 @@ struct Installation {
 fn installation()->io::Result<Installation>{
     let current=std::env::current_exe()?;
     let root=supported_root(&current)?.ok_or_else(||invalid("Login activation requires a verified installed GUI"))?;
-    let exe=root.join("bin").join(EXE);
+    let desktop=is_desktop();
+    let exe=if desktop{root.join("KaspaGateway.exe")}else{root.join("bin").join(EXE)};
+    if desktop{startup_gui_entry::verify_plain_ancestry(&root)?;}else{
     for p in [&root, &root.join("bin"), &root.join("data"), &root.join("webview")]{
         startup_gui_entry::verify_plain_ancestry(p)?;
+    }
     }
     let image=verified::Image::open(&exe)?;
     if exe.canonicalize()?!=current.canonicalize()?{return Err(invalid("Installed executable differs"));}
     let mut i=Installation{root,exe,host:host()?,image,_deployment:None};
-    if i.root.file_name().is_some_and(|n|n==OPERATOR_ROOT){
+    if desktop {
+        // The per-user installer pins the payload and host at the stable product path.
+        // Separate user consent is required before any sign-in dispatch.
+        let (approval,raw)=verified::document(&i.root.join("installed-image.v1"))?;
+        let text=std::str::from_utf8(&raw).map_err(|_|invalid("Invalid deployment encoding"))?;
+        let mut fields=text.lines();
+        if fields.next()!=Some("KaspaGateway/1") || fields.next()!=Some(i.host.as_str())
+           || fields.next()!=Some(i.image.sha256()?) || fields.next().is_some(){
+            return Err(invalid("Installed application identity mismatch"));
+        }
+        i._deployment=Some(approval);
+    }else if i.root.file_name().is_some_and(|n|n==OPERATOR_ROOT){
         // Unlike a development checkout, the internal operator installation is
         // admitted only by an independent exact-binary, host-bound deployment
         // receipt. The active login consent is still separate and UI-controlled.
@@ -150,11 +171,13 @@ pub fn prepare_entry(args:&[OsString])->io::Result<()>{
         EntryKind::RegisteredGui => true,
         EntryKind::NonGui => return Ok(()),
     };
+    if is_desktop() && !login { return Ok(()); }
     if supported_root(&std::env::current_exe()?)?.is_none(){
         return if login{Err(invalid("Unapproved login installation"))}else{Ok(())};
     }
     let i=installation()?;
     if login&&!active(&i)?{return Err(invalid("Login registration/active receipt not verified"));}
+    if is_desktop(){return Ok(())}
     // Windows environment updates occur before any application-owned thread starts.
     unsafe{
         std::env::set_var("KASPA_GATEWAY_DATA_DIR",i.root.join("data"));
@@ -163,7 +186,7 @@ pub fn prepare_entry(args:&[OsString])->io::Result<()>{
     }
     Ok(())
 }
-pub fn installed_qa_root()->Option<PathBuf>{installation().ok().map(|i|i.root)}
+pub fn installed_qa_root()->Option<PathBuf>{if is_desktop(){return None} installation().ok().map(|i|i.root)}
 
 pub(crate) struct OperatorContext{pub root:PathBuf,pub host:String,pub sha256:String,pub login_active:bool}
 /// Return both views of the same verified installation without rehashing or
@@ -171,7 +194,7 @@ pub(crate) struct OperatorContext{pub root:PathBuf,pub host:String,pub sha256:St
 pub(crate) fn operator_snapshot() -> Result<Option<(OperatorContext, LoginStatus)>, String> {
     let current = std::env::current_exe().map_err(|e| e.to_string())?;
     let base = startup_gui_entry::local_app_data().map_err(|e| e.to_string())?.join(OPERATOR_ROOT);
-    if !same_path(&current, &base.join("bin").join(EXE)) {
+    if !is_desktop() && !same_path(&current, &base.join("bin").join(EXE)) {
         return Ok(None);
     }
     let _guard = LOCK.lock().map_err(|_| "Login activation lock unavailable")?;

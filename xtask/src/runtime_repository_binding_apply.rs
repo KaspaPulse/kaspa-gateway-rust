@@ -700,7 +700,7 @@ mod tests {
         mutate(
             &fixture.root,
             "crates/kaspa-gateway-rk-node/Cargo.toml",
-            "rev = \"01b532e8b553523216471682649693af92f0fd16\"",
+            "rev = \"2607c4629fe3eddad4e957247c6955358fc96e04\"",
             "rev = \"0000000000000000000000000000000000000000\"",
         );
         mutate(

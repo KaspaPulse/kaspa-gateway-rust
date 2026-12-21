@@ -2701,6 +2701,8 @@ fn kgw_runtime_listener_preflight_v1(
     Ok(())
 }
 
+#[cfg(all(windows, feature="v72-native-route",not(test)))]
+#[path="native_v72.rs"] mod native_v72;
 fn kgw_worker_start(
     role: &str,
     settings: &kaspa_gateway_rk_node::NodeSettings,
@@ -2708,6 +2710,11 @@ fn kgw_worker_start(
     bridge_config_path: Option<String>,
     independent_control: bool,
 ) -> Result<String, String> {
+#[cfg(all(windows, feature="v72-native-route",not(test)))]
+let _transition=native_v72::TRANSITION.lock().map_err(|_|"native transition failed")?;
+#[cfg(all(windows, feature="v72-native-route",not(test)))]
+if let Some(line)=native_v72::start(role,settings)?{return Ok(line)}
+
     let network = settings.network.as_str().to_string();
     let role = role.trim().to_ascii_lowercase();
     let key = kgw_worker_key(&role, &network);
@@ -3423,7 +3430,17 @@ fn kgw_worker_start(
             exit_logged: false,
             readiness_evidence: readiness_evidence.clone(),
             #[cfg(windows)]
-            operator_restore_settings: (!test_command && !independent_control && !settings.bridge_internal_cpu_miner && !has_bridge_config_path).then(||settings.clone()),
+            operator_restore_settings: (!test_command && !settings.bridge_internal_cpu_miner && !has_bridge_config_path &&
+                (!independent_control || (crate::startup_login_activation::is_desktop() && role=="bridge" && network=="testnet10" && bridge_node_mode=="external")))
+                .then(||{
+                    // Session restore stores only the RPC bridge. Never persist a miner control session.
+                    let mut profile=settings.clone();
+                    profile.bridge_internal_cpu_miner_address=None;
+                    profile.bridge_internal_cpu_miner_threads=None;
+                    profile.bridge_internal_cpu_miner_throttle_ms=None;
+                    profile.bridge_internal_cpu_miner_template_poll_ms=None;
+                    profile
+                }),
             terminal_error: None,
             lease_path,
             lease_worker_path,
@@ -3458,6 +3475,9 @@ pub(crate) fn kgw_raw_process_log_buffer_count_for_test_v1() -> usize {
 }
 
 fn kgw_worker_stop(network: &str, runtime_role: Option<&str>) -> Result<Option<String>, String> {
+#[cfg(all(windows, feature="v72-native-route",not(test)))]
+if let Some(line)=native_v72::stop(Some(network),runtime_role)?{return Ok(Some(line))}
+
     let mut workers = kgw_parallel_self_workers()
         .lock()
         .map_err(|_| "parallel self-worker lock failed".to_string())?;
@@ -3571,6 +3591,9 @@ pub(crate) fn kgw_owned_memory_snapshot_v1() -> serde_json::Value {
 }
 
 pub fn kgw_has_owned_parallel_runtime_workers_v1() -> Result<bool, String> {
+#[cfg(all(windows, feature="v72-native-route",not(test)))]
+if native_v72::active()?{return Ok(true)}
+
     let workers = kgw_parallel_self_workers()
         .try_lock()
         .map_err(|_| "owned self-worker registry busy; native close remains guarded".to_string())?;
@@ -3580,6 +3603,9 @@ pub fn kgw_has_owned_parallel_runtime_workers_v1() -> Result<bool, String> {
 // Keep bounded child waits off the native window thread.
 #[tauri::command(async)]
 pub fn kgw_shutdown_all_runtime_workers_v1() -> Result<String, String> {
+#[cfg(all(windows, feature="v72-native-route",not(test)))]
+if let Some(line)=native_v72::stop(None,None)?{return Ok(line)}
+
     let mut workers = kgw_parallel_self_workers()
         .lock()
         .map_err(|_| "parallel self-worker lock failed".to_string())?;
@@ -3599,12 +3625,27 @@ pub fn kgw_shutdown_all_runtime_workers_v1() -> Result<String, String> {
     let _stopping_guard = kgw_mark_workers_stopping_v1(&workers, &keys)?;
     let mut stopped = Vec::new();
 
-    for key in keys {
+    // Keep the registry lock and ownership leases until every child has exited.
+    // Quiesce bridges first. Each network in a phase gets its own STOP immediately.
+    for bridge_phase in [true,false] {
+        let mut results=std::thread::scope(|scope|{
+            let mut jobs=Vec::new();
+            for (key,worker) in workers.iter_mut(){
+                if (worker.role=="bridge")==bridge_phase {
+                    jobs.push((key.clone(),scope.spawn(move || kgw_worker_stop_one_v1(worker))));
+                }
+            }
+            jobs.into_iter().map(|(key,job)|{
+                let result=job.join().unwrap_or_else(|_|Err("graceful shutdown thread failed".to_owned()));
+                (key,result)
+            }).collect::<std::collections::HashMap<_,_>>()
+        });
+        for key in keys.iter().filter(|key|results.contains_key(*key)).cloned().collect::<Vec<_>>() {
         let result = {
             let worker = workers.get_mut(&key).ok_or_else(|| {
                 format!("parallel self-worker disappeared during shutdown-all;key={key}")
             })?;
-            match kgw_worker_stop_one_v1(worker) {
+            match results.remove(&key).ok_or_else(||format!("missing stop outcome for {key}"))? {
                 Ok(result) => result,
                 Err(error) => {
                     stopped.push(format!(
@@ -3679,6 +3720,7 @@ pub fn kgw_shutdown_all_runtime_workers_v1() -> Result<String, String> {
         });
     }
 
+    }
     let output = stopped.join("\n");
     if output.contains("shutdown-all FAILED") {
         Err(output)
@@ -4220,6 +4262,9 @@ fn kgw_worker_status(
     network: Option<&str>,
     runtime_role: Option<&str>,
 ) -> Result<Option<String>, String> {
+#[cfg(all(windows, feature="v72-native-route",not(test)))]
+if let Some(line)=native_v72::status(network,runtime_role)?{return Ok(Some(line))}
+
     let mut workers = match kgw_parallel_self_workers().try_lock() {
         Ok(workers) => workers,
         Err(std::sync::TryLockError::WouldBlock) => {
@@ -4726,6 +4771,15 @@ pub(crate) fn kgw_verify_existing_child_v49(settings:&kaspa_gateway_rk_node::Nod
 
 
 #[cfg(windows)]
+#[cfg(windows)]
+fn restore_store(net:&str)->Result<existing_node_selection::Selection,String>{
+ if let Some(s)=kgw_existing_node_selection_v49(net)?{return Ok(s)}
+ if !crate::startup_login_activation::is_desktop() || !matches!(net,"mainnet"|"testnet10"){return Err("Approve the existing local database first".into())}
+ let appdir=kaspa_gateway_config::default_user_data_dir().map_err(|e|e.to_string())?.join("nodes").join(net);
+ let ids=crate::rc21_db_preservation::desktop_ids(&appdir,net)?;
+ Ok(existing_node_selection::Selection{appdir,rpc_host:std::net::Ipv4Addr::LOCALHOST,meta:ids.meta,utxo:ids.utxo})
+}
+#[cfg(windows)]
 #[path="operator_session_policy_v50.rs"]
 pub(crate) mod operator_session_policy_v50;
 
@@ -4743,11 +4797,12 @@ pub(crate) fn kgw_validate_operator_restore_spec_v50(spec:&OperatorRestoreSpecV5
     use operator_session_policy_v50 as p;
     let key=format!("{}:{}",spec.role,spec.network);
     if p::parts(&key).is_none(){return Err("Unsupported automatic component".into());}
-    let selected=kgw_existing_node_selection_v49(&spec.network)?.ok_or("No approved existing local database")?;
+    let selected=restore_store(&spec.network)?;
     if selected.appdir!=std::path::Path::new(&spec.appdir)||selected.meta!=spec.meta||selected.utxo!=spec.utxo||!selected.rpc_host.is_loopback(){return Err("Existing database or approved local RPC identity changed".into());}
     if spec.role=="node"{
         if !matches!(spec.node_kind.as_str(),"integrated-as-daemon"|"integrated-inproc"|"integrated-as-passive-sync")||spec.bridge.is_some(){return Err("Unsupported automatic node owner mode".into());}
         let effective=spec.node.clone().ok_or("Missing qualified node settings")?;
+        if effective.reset_db || effective.unsafe_rpc || effective.enable_unsynced_mining || effective.override_params_file.is_some() || effective.rocksdb_wal_dir.is_some() || effective.archival {return Err("Incompatible settings for session restoration".into())}
         let mut expected=kaspa_gateway_rk_node::NodeSettings::from_strings(spec.network.clone(),spec.node_kind.clone(),"disable".into()).map_err(|e|e.to_string())?;
         expected.apply_effective_node_settings(effective.clone()).map_err(|e|e.to_string())?;
         kgw_existing_node_profile_v49(&mut expected,true)?;
@@ -4779,7 +4834,7 @@ pub(crate) fn kgw_operator_restore_synced_v50(net:&str)->Result<(),String>{
 #[cfg(windows)]
 pub(crate) fn kgw_capture_operator_restore_v50(key:&str)->Result<OperatorRestoreSpecV50,String>{
     let (role,net)=operator_session_policy_v50::parts(key).ok_or("Unsupported automatic component")?;
-    let selected=kgw_existing_node_selection_v49(net)?.ok_or("Approve the existing local database first")?;
+    let selected=restore_store(net)?;
     let settings={
         let mut workers=kgw_parallel_self_workers().try_lock().map_err(|_|"Runtime owner transition in progress")?;
         let w=workers.get_mut(&kgw_worker_key(role,net)).ok_or("Start and verify this component manually first")?;
@@ -4791,7 +4846,12 @@ pub(crate) fn kgw_capture_operator_restore_v50(key:&str)->Result<OperatorRestore
     let spec=OperatorRestoreSpecV50{role:role.into(),network:net.into(),node_kind:settings.node_kind.as_str().into(),appdir:settings.app_dir_name,meta:selected.meta,utxo:selected.utxo,
         node:(role=="node").then_some(settings.effective_node),bridge:if role=="bridge"{settings.effective_bridge}else{None}};
     kgw_validate_operator_restore_spec_v50(&spec)?;
-    kgw_operator_restore_synced_v50(net)?;
+    if crate::startup_login_activation::is_desktop(){
+        // Enrol a verified running node during IBD. Actual bridge launch still waits for sync.
+        let n=kaspa_gateway_rk_node::KgwNetwork::parse(net).map_err(|e|e.to_string())?;
+        let info=kaspa_gateway_rk_node::kgw_probe_remote_rpc_once_v1(n,operator_session_policy_v50::rpc(net).ok_or("Unknown local RPC")?).map_err(|e|e.to_string())?;
+        if info.observed_network_id!=info.expected_network_id{return Err("Network identity mismatch".into())}
+    }else{kgw_operator_restore_synced_v50(net)?;}
     Ok(spec)
 }
 

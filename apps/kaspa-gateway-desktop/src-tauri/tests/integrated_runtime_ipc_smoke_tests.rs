@@ -1976,7 +1976,7 @@ fn testnet10_uses_the_official_stable_runtime_family() {
         &plan,
         &[
             "network=testnet10",
-            "family=official-stable-v2.1.0",
+            "family=official-stable-v2.3.0",
             "branch=stable",
         ],
     );

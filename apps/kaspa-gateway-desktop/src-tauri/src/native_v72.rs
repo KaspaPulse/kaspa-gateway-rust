@@ -1,0 +1,59 @@
+//! Windows desktop ownership for the native passive node. No mining authority.
+use kgw_native::{desktop_runtime_adapter::{DesktopRuntimeAdapter as Adapter,Launch,Mode,Phase},worker_supervisor::Network,worker_ipc::{WorkerManifest,ArtifactPin}};
+use std::{sync::{Mutex,MutexGuard},collections::HashMap,io,net::SocketAddr};
+use kaspa_gateway_rk_node::{NodeSettings,KaspadNodeKind};
+struct Session{route:Adapter,network:Network,label:String}
+static OWNER:Mutex<Option<Session>>=Mutex::new(None);
+pub(super) static TRANSITION:Mutex<()>=Mutex::new(());
+fn lock()->Result<MutexGuard<'static,Option<Session>>,String>{
+ OWNER.try_lock().map_err(|_|"registry_busy=true;runtime_state=reconciling".to_owned())
+}
+pub(super) fn active()->Result<bool,String>{Ok(lock()?.is_some())}
+fn project(s:&Session)->String{
+ let v=s.route.view(s.network);
+ let state=match v.phase{Phase::Verified if v.synced=>"READY",Phase::Verified=>"SYNCING",Phase::Starting=>"STARTING",Phase::Stopped=>"STOPPED",Phase::Uncertain=>"RPC_UNAVAILABLE"};
+ format!("parallel-owned-self-worker status;role=node;runtime_role=node;network={};running={};node_running={};rpc_ready={};synced={};connected_peers={};semantic_readiness={state};bridge_running=false;node_mode=integrated-as-passive-sync;same_exe=false;external_kaspad_exe=true",s.label,v.node_running,v.node_running,v.rpc_attached,v.synced,v.peers)
+}
+fn open(settings:&NodeSettings)->io::Result<Session>{
+ let label=settings.network.as_str().to_string();
+ let network=match label.as_str(){"mainnet"=>Network::Mainnet,"testnet10"=>Network::Tn10,_=>return Err(io::Error::other("trusted passive peers required"))};
+ let rpc:SocketAddr=settings.rpc_endpoint.parse().map_err(|_|io::Error::other("explicit IPv4 RPC required"))?;
+ if !rpc.is_ipv4()||!rpc.ip().is_loopback()||rpc.port()==0{return Err(io::Error::other("local RPC required"))}
+ let art=std::env::current_exe()?.parent().ok_or_else(||io::Error::other("missing binary directory"))?.join("kgw-v72").canonicalize()?;
+ let root=std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or_else(||io::Error::other("no local application data"))?).join("KaspaGateway").join("native-v72");
+ let data=root.join(&label);std::fs::create_dir_all(&data)?;
+ let digest=include_str!("native_v72_host.sha256").trim();
+ let manifest=WorkerManifest{family:"mainline".into(),revision:"2607c4629fe3eddad4e957247c6955358fc96e04".into(),role:"node".into(),platform:"windows".into(),wrapper:ArtifactPin{path:art.join("windows-passive-sync-host.exe"),sha256:digest.into()},engine:ArtifactPin{path:art.join("kaspad.exe"),sha256:"d626dde47cfe20f16572e0741a0baf023cd04c345ca10b748956c57352c151b1".into()}};
+ for pin in [&manifest.wrapper,&manifest.engine]{if kgw_native::worker_ipc::sha256_file(&pin.path)?!=pin.sha256{return Err(io::Error::other("native package identity mismatch"))}}
+ let mut route=Adapter::open(art,root,HashMap::new())?;
+ if let Err(e)=route.register_passive(network,Launch{manifest,data,rpc,experimental:false},digest){route.close()?;return Err(e)}
+ Ok(Session{route,network,label})
+}
+pub(super) fn start(role:&str,settings:&NodeSettings)->Result<Option<String>,String>{
+ let mut guard=lock()?;
+ if guard.is_some(){return Err("native owner active; reconcile before switching routes".into())}
+ if role!="node"||settings.node_kind!=KaspadNodeKind::IntegratedAsPassiveSync{return Ok(None)}
+ if !super::kgw_parallel_self_workers().lock().map_err(|_|"registry unavailable")?.is_empty(){return Err("existing worker active".into())}
+ if super::kgw_existing_node_selection_v49(settings.network.as_str())?.is_some(){return Err("existing data selection requires explicit migration".into())}
+ if sysinfo::System::new_all().processes().values().any(|p|p.name().to_string_lossy().eq_ignore_ascii_case("kaspad.exe")){return Err("external kaspad active; no duplicate start".into())}
+ let session=guard.insert(open(settings).map_err(|e|e.to_string())?);
+ session.route.start(session.network,Mode::PassiveSync,false).map_err(|e|e.to_string())?;
+ Ok(Some(project(session)))
+}
+fn matches_session(s:&Session,n:Option<&str>,r:Option<&str>)->bool{
+ n.is_none_or(|v|v.eq_ignore_ascii_case(&s.label)||v=="all"||(v=="testnet"&&s.network==Network::Tn10))&&r.is_none_or(|v|v.eq_ignore_ascii_case("node")||v=="all"||v.is_empty())
+}
+pub(super) fn status(n:Option<&str>,r:Option<&str>)->Result<Option<String>,String>{
+ let mut guard=lock()?;
+ let Some(s)=guard.as_mut().filter(|s|matches_session(s,n,r)) else{return Ok(None)};
+ let _=s.route.refresh(s.network);
+ Ok(Some(project(s)))
+}
+pub(super) fn stop(n:Option<&str>,r:Option<&str>)->Result<Option<String>,String>{
+ let mut guard=lock()?;
+ let Some(s)=guard.as_mut().filter(|s|matches_session(s,n,r)) else{return Ok(None)};
+ s.route.stop(s.network).map_err(|e|e.to_string())?;
+ let response=format!("{};graceful=true;forced=false",project(s));
+ guard.take().ok_or("missing owner")?.route.close().map_err(|e|e.to_string())?;
+ Ok(Some(response))
+}

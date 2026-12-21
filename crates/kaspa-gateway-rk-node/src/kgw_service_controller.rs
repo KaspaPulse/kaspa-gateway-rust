@@ -48,7 +48,7 @@ impl KgwNetwork {
 
     pub fn revision(self) -> &'static str {
         match self {
-            Self::Mainnet | Self::Testnet10 => "01b532e8b553523216471682649693af92f0fd16",
+            Self::Mainnet | Self::Testnet10 => "2607c4629fe3eddad4e957247c6955358fc96e04",
             Self::Testnet13 => "da829d7c80c097b36560ccebadfb4cc00c5f1eb3",
             Self::Testnet14 => network_profiles::PQ_REV,
         }
@@ -1570,7 +1570,7 @@ fn timestamp_ms() -> u128 {
 }
 
 pub fn exact_kgw_service_controller_summary_v1() -> &'static str {
-    "Exact KGW controller flow: NodeSettings -> KaspadServiceEvents::from_node_settings -> service_events sender -> controller event loop -> handle_event lifecycle. mainnet/testnet10 use official stable v2.1.0; testnet13 uses the opt-in experimental tn13 runtime."
+    "Exact KGW controller flow: NodeSettings -> KaspadServiceEvents::from_node_settings -> service_events sender -> controller event loop -> handle_event lifecycle. mainnet/testnet10 use official stable v2.3.0; testnet13 uses the opt-in experimental tn13 runtime."
 }
 
 #[cfg(test)]

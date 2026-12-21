@@ -1217,7 +1217,7 @@ mod tests {
             assert!(!valid_id(s));
         }
         assert!(valid_id("ai-testnet10"));
-        assert!(valid_id("DESKTOP_TEST002"));
+        assert!(valid_id("DESKTOP_7EKF00O"));
         assert!(!valid_id(&"x".repeat(49)));
         assert_eq!(
             dns_name("ai-testnet10").unwrap(),

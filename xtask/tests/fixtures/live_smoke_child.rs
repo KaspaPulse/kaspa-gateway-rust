@@ -47,7 +47,7 @@ fn main() {
             let peers = if scenario == "no-peers" { 0 } else { 2 };
             let delta = if scenario == "stagnant" { 0 } else { count };
             let report = format!(
-                r#"{{"endpoint":"grpc://{endpoint}","network":"{actual}","serverVersion":"synthetic-2.1.0","isSynced":false,"peerCount":{peers},"virtualDaaScore":{},"blockCount":{},"headerCount":{}}}"#,
+                r#"{{"endpoint":"grpc://{endpoint}","network":"{actual}","serverVersion":"synthetic-2.3.0","isSynced":false,"peerCount":{peers},"virtualDaaScore":{},"blockCount":{},"headerCount":{}}}"#,
                 9007199254740993_u64 + delta,
                 100 + delta,
                 200 + delta

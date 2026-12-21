@@ -2,6 +2,7 @@ pub use kaspa_gateway_core::network_profiles;
 #[cfg(feature = "official-kaspa-runtime-mainline")]
 mod tn14_subscription;
 pub mod kgw_live_exposure_policy;
+pub mod worker_isolation_policy;
 #[cfg(windows)]
 mod native_bridge_reservation;
 pub mod observation;
@@ -72,7 +73,7 @@ impl BridgeRuntimeNetwork {
 
     pub fn revision(self) -> &'static str {
         match self {
-            Self::Mainnet | Self::Testnet10 => "01b532e8b553523216471682649693af92f0fd16",
+            Self::Mainnet | Self::Testnet10 => "2607c4629fe3eddad4e957247c6955358fc96e04",
             Self::Testnet13 => "da829d7c80c097b36560ccebadfb4cc00c5f1eb3",
             Self::Testnet14 => network_profiles::PQ_REV,
         }
@@ -80,7 +81,8 @@ impl BridgeRuntimeNetwork {
 
     pub fn family(self) -> BridgeRuntimeFamily {
         match self {
-            Self::Mainnet | Self::Testnet10 | Self::Testnet14 => BridgeRuntimeFamily::Mainline,
+            Self::Mainnet | Self::Testnet10 => BridgeRuntimeFamily::Mainline,
+            Self::Testnet14 => BridgeRuntimeFamily::Pq,
             Self::Testnet13 => BridgeRuntimeFamily::Tn13,
         }
     }
@@ -116,13 +118,15 @@ impl BridgeRuntimeNetwork {
 pub enum BridgeRuntimeFamily {
     Mainline,
     Tn13,
+    Pq,
 }
 
 impl BridgeRuntimeFamily {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Mainline => "official-stable-v2.1.0",
+            Self::Mainline => "official-stable-v2.3.0",
             Self::Tn13 => "official-dagknight",
+            Self::Pq => "official-pq-isolated-worker",
         }
     }
 }
@@ -1401,6 +1405,9 @@ fn local_bridge_endpoint(value: &str) -> Result<String, BridgeRuntimeError> {
 }
 
 fn local_bridge_event(mut event: BridgeServiceEvent) -> Result<BridgeServiceEvent, BridgeRuntimeError> {
+    if event.family != event.network.family() || event.branch != event.network.branch() {
+        return Err(BridgeRuntimeError::InvalidEffectiveBridgeSettings("bridge network/family/branch mismatch".into()));
+    }
     // KaspaApi, readiness and native server config must agree, including
     // when the public owner API receives a manually constructed event.
     let endpoint = local_bridge_endpoint(&event.kaspa_rpc_endpoint)?;
@@ -1587,7 +1594,8 @@ pub fn effective_bridge_settings_from_yaml_v1(
     content: &str,
 ) -> Result<EffectiveBridgeSettings, BridgeRuntimeError> {
     match network {
-        BridgeRuntimeNetwork::Mainnet | BridgeRuntimeNetwork::Testnet10 | BridgeRuntimeNetwork::Testnet14 => {
+        BridgeRuntimeNetwork::Testnet14 => Err(BridgeRuntimeError::FeatureRequired("PQ configuration requires isolated PQ worker".into())),
+        BridgeRuntimeNetwork::Mainnet | BridgeRuntimeNetwork::Testnet10 => {
             #[cfg(feature = "official-kaspa-runtime-mainline")]
             {
                 let settings = effective_bridge_settings_from_mainline_yaml_v1(content)?;
@@ -1885,11 +1893,13 @@ pub fn official_bridge_plan_from_settings_v1(
     let feature_expected = match network.family() {
         BridgeRuntimeFamily::Mainline => "official-kaspa-runtime-mainline",
         BridgeRuntimeFamily::Tn13 => "official-kaspa-runtime-tn13",
+        BridgeRuntimeFamily::Pq => "isolated-pq-worker-required",
     };
 
     let feature_enabled = match network.family() {
         BridgeRuntimeFamily::Mainline => cfg!(feature = "official-kaspa-runtime-mainline"),
         BridgeRuntimeFamily::Tn13 => cfg!(feature = "official-kaspa-runtime-tn13"),
+        BridgeRuntimeFamily::Pq => false,
     };
 
     let starts_now =
@@ -1963,6 +1973,7 @@ pub fn start_official_bridge_owner_thread_v1(
     match event.family {
         BridgeRuntimeFamily::Mainline => start_mainline_bridge_owner_thread(event),
         BridgeRuntimeFamily::Tn13 => start_tn13_bridge_owner_thread(event),
+        BridgeRuntimeFamily::Pq => Err(BridgeRuntimeError::FeatureRequired("isolated PQ bridge worker required".into())),
     }
 }
 
@@ -1988,6 +1999,7 @@ pub fn start_official_bridge_owner_thread_ready_v1(
     match event.family {
         BridgeRuntimeFamily::Mainline => start_mainline_bridge_owner_thread_ready(event),
         BridgeRuntimeFamily::Tn13 => start_tn13_bridge_owner_thread_ready(event),
+        BridgeRuntimeFamily::Pq => Err(BridgeRuntimeError::FeatureRequired("isolated PQ bridge worker required".into())),
     }
 }
 
@@ -2360,6 +2372,11 @@ fn start_mainline_bridge_owner_thread_with_control(
     independent:Option<MainlineControl>,
 ) -> Result<(BridgeOwnerRuntimeHandle, BridgeStartupReadiness), BridgeRuntimeError> {
     use kaspa_rpc_core_mainline::api::rpc::RpcApi;
+    use worker_isolation_policy::{Net, permits_mainline_owner};
+    let network = match event.network { BridgeRuntimeNetwork::Mainnet => Net::Mainnet, BridgeRuntimeNetwork::Testnet10 => Net::Tn10, BridgeRuntimeNetwork::Testnet13 => Net::Tn13, BridgeRuntimeNetwork::Testnet14 => Net::Tn14 };
+    if !permits_mainline_owner(network) {
+        return Err(BridgeRuntimeError::FeatureRequired("non-mainline bridge requires isolated family worker".into()));
+    }
 
     if event.network == BridgeRuntimeNetwork::Testnet14 {
         let listener = event.effective_instance.stratum_listen.parse::<std::net::SocketAddr>();
@@ -2374,6 +2391,8 @@ fn start_mainline_bridge_owner_thread_with_control(
     }
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let thread_shutdown = shutdown_rx.clone();
+    #[cfg(feature="rkstratum_cpu_miner")]
+    let paired_stop=shutdown_tx.clone();
     let cleanup_shutdown_tx = shutdown_tx.clone();
     let (startup_tx, startup_rx) = std::sync::mpsc::sync_channel(1);
     let event_for_thread = event.clone();
@@ -2505,6 +2524,30 @@ fn start_mainline_bridge_owner_thread_with_control(
                 if event_for_thread.network.cpu_only() {
                     #[cfg(feature = "rkstratum_cpu_miner")]
                     if let Some(controller)=independent{
+                        
+                        // Only the manually controlled local TN10 owner receives this socket.
+                        if event_for_thread.network==BridgeRuntimeNetwork::Testnet10
+                            && endpoint=="127.0.0.1:16210" && actual_network=="testnet-10" {
+                            let mut config=mainline_stratum_config_from_event(&event_for_thread);
+                            config.stratum_port="127.0.0.1:16120".into();
+                            let mut local=readiness;
+                            local.listener=config.stratum_port.clone();
+                            local.prometheus_listener=None;
+                            let listen=kaspa_stratum_bridge_mainline::listen_and_serve_with_shutdown(
+                                config,kaspa_api.clone(),Some(kaspa_api.clone()),thread_shutdown.clone());
+                            let server=attest_listener_and_serve_with_auxiliary_probe(
+                                listen,None,startup_tx,local,tokio::net::TcpStream::connect);
+                            let control=controller.run(kaspa_api,thread_shutdown);
+                            tokio::pin!(control,server);
+                            let outcome=tokio::select!{
+                                _=&mut server=>{let _=paired_stop.send(true);control.await},
+                                result=&mut control=>{let _=paired_stop.send(true);server.await;result}
+                            };
+                            if let Err(error)=outcome{
+                                if let Ok(mut terminal)=thread_terminal_error.lock(){*terminal=Some(error);}
+                            }
+                            return;
+                        }
                         let mut ready=readiness;
                         ready.listener.clear();ready.prometheus_listener=None;
                         if startup_tx.send(BridgeOwnerStartupOutcome::Ready(ready)).is_ok(){
@@ -3064,7 +3107,7 @@ pub fn all_parallel_bridge_plans_v1() -> Result<Vec<BridgeRuntimePlan>, BridgeRu
 }
 
 pub fn official_kaspa_bridge_summary_v1() -> &'static str {
-    "Kaspa bridge follows the KGW service-event mechanism. mainnet/testnet10 use official rusty-kaspa v2.1.0; testnet13 remains an explicit experimental tn13 build. Bridge start uses KaspaApi and listen_and_serve_with_shutdown inside owner."
+    "Kaspa bridge follows the KGW service-event mechanism. mainnet/testnet10 use official rusty-kaspa v2.3.0; testnet13 remains an explicit experimental tn13 build. Bridge start uses KaspaApi and listen_and_serve_with_shutdown inside owner."
 }
 
 #[cfg(feature = "official-kaspa-runtime-mainline")]
@@ -3091,7 +3134,7 @@ pub fn official_bridge_tn13_dependency_marker_v1() -> &'static str {
 mod runtime_binding_tests {
     use super::*;
 
-    const STABLE_REV: &str = "01b532e8b553523216471682649693af92f0fd16";
+    const STABLE_REV: &str = "2607c4629fe3eddad4e957247c6955358fc96e04";
     const TN13_REV: &str = "da829d7c80c097b36560ccebadfb4cc00c5f1eb3";
 
     #[cfg(feature = "official-kaspa-runtime-mainline")]
@@ -3944,4 +3987,16 @@ mod pq_network_tests {
         assert!(m.validate_for_network(net).is_err());
         assert_ne!(net.default_rpc(), BridgeRuntimeNetwork::Testnet13.default_rpc());
     }
+}
+
+#[cfg(feature = "official-kaspa-runtime-tn13")]
+compile_error!("Mainline-only qualification tree, TN13 and all-network builds prohibited");
+
+#[cfg(test)]
+#[test]
+fn tn14_requires_distinct_pq_family() {
+    let n = BridgeRuntimeNetwork::Testnet14;
+    assert_eq!(n.family(), BridgeRuntimeFamily::Pq);
+    assert_eq!(n.branch(), "pq");
+    assert_eq!(n.revision(), network_profiles::PQ_REV);
 }

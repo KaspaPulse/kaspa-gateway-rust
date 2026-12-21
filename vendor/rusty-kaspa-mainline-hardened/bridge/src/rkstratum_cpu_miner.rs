@@ -469,6 +469,7 @@ pub fn spawn_owned_internal_cpu_miner_with_raw(
             let mut nonce = thread_idx as u64;
             let mut report_check=0u32;
             let mut report_at=Instant::now();
+            let mut last_reported=metrics_threads.hashes_tried.load(Ordering::Relaxed);
 
             loop {
                 if shutdown_flag.load(Ordering::Acquire) {
@@ -499,7 +500,10 @@ pub fn spawn_owned_internal_cpu_miner_with_raw(
                     if thread_idx==0 {
                         report_check=report_check.wrapping_add(1);
                         if report_check % 16384 == 0 && report_at.elapsed() >= Duration::from_secs(2) {
-                            engine_log!(raw, stderr, "CPU miner work: total_hashes={} submitted={} confirmed_blue={}", metrics_threads.hashes_tried.load(Ordering::Relaxed), metrics_threads.blocks_submitted.load(Ordering::Relaxed), metrics_threads.blocks_accepted.load(Ordering::Relaxed));
+                            let current=metrics_threads.hashes_tried.load(Ordering::Relaxed);
+                            let rate=current.saturating_sub(last_reported) as f64 / report_at.elapsed().as_secs_f64();
+                            last_reported=current;
+                            engine_log!(raw, stderr, "CPU miner work: total_hashes={} rate={rate:.2} H/s submitted={} confirmed_blue={}", current, metrics_threads.blocks_submitted.load(Ordering::Relaxed), metrics_threads.blocks_accepted.load(Ordering::Relaxed));
                             report_at=Instant::now();
                         }
                     }

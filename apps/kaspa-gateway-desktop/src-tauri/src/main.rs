@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 fn main() {
     #[cfg(windows)]
     if let Err(error) = kaspa_gateway_desktop_lib::rc21_prepare_startup_entry() {

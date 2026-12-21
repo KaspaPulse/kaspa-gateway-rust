@@ -80,20 +80,43 @@ pub fn export_preview(request: ExportParityRequest) -> Result<Vec<Vec<String>>, 
 }
 
 #[tauri::command]
-pub fn export_report(request: ExportParityRequest) -> Result<ExportParityResult, String> {
-    let request = normalize_request(request)?;
-    // Validate the exact path that the writer will open, including the
-    // canonical extension. Do this before building a potentially large table.
-    let output_path = ensure_extension(PathBuf::from(&request.output_path), &request.format);
-    validate_output_path(&output_path.to_string_lossy())?;
+pub async fn export_report(app: tauri::AppHandle, request: ExportParityRequest) -> Result<ExportParityResult, String> {
+    use tauri_plugin_dialog::DialogExt;
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering;
+    tauri::async_runtime::spawn_blocking(move || {
+        if BUSY.swap(true, Ordering::AcqRel) { return Err("Export already in progress".into()); }
+        struct Reset;
+        impl Drop for Reset { fn drop(&mut self) { BUSY.store(false, Ordering::Release); } }
+        let _reset = Reset;
+        let mut request = normalize_request(request)?;
+        let suggested = PathBuf::from(&request.output_path);
+        validate_output_path(&request.output_path)?;
+        let fmt = &request.format;
+        let file = app.dialog().file().set_title("Save export")
+            .set_directory(suggested.parent().ok_or("Missing export directory")?)
+            .set_file_name(suggested.file_name().and_then(|v| v.to_str()).ok_or("Invalid filename")?)
+            .add_filter(fmt.to_uppercase(), &[fmt.as_str()])
+            .blocking_save_file().ok_or("Export cancelled.")?;
+        let path = file.into_path().map_err(|e|e.to_string())?;
+        if !path.is_absolute() { return Err("Select a local file".into()); }
+        let path = ensure_extension(path, fmt);
+        let root = path.parent().ok_or("Missing export folder")?.canonicalize().map_err(|e|e.to_string())?;
+        request.output_path = path.to_str().ok_or("Invalid export path")?.to_owned();
+        validate_output_path_under_root(&request.output_path, &root)?;
+        render_selected(request, path, &root)
+    }).await.map_err(|e|e.to_string())?
+}
+
+fn render_selected(request: ExportParityRequest, output_path: PathBuf, root: &Path) -> Result<ExportParityResult,String> {
     let table = build_report_table(&request)?;
 
     // The validated parent must already exist inside the exports sandbox.
     // Never create directories based on a frontend-controlled path.
     match request.format.as_str() {
-        "csv" => write_csv(&output_path, &table)?,
-        "html" => write_html(&output_path, &table, request.locale.as_deref())?,
-        "pdf" => write_pdf(&output_path, &table)?,
+        "csv" => write_csv(root, &output_path, &table)?,
+        "html" => write_html(root, &output_path, &table, request.locale.as_deref())?,
+        "pdf" => write_pdf(root, &output_path, &table)?,
         _ => return Err("Unsupported export format.".to_string()),
     }
 
@@ -171,7 +194,7 @@ fn validate_kcv_report_table(table: &ExportClientTable, format: &str) -> Result<
     if table.rows.is_empty() || table.rows.len() > 10_000 {
         return Err("KCV_EXPORT_ROW_LIMIT".into());
     }
-    if format == "pdf" && table.rows.len() > 1_200 {
+    if format == "pdf" && table.rows.len() > 10_000 {
         return Err("KCV_EXPORT_PDF_TOO_LARGE_USE_CSV_OR_HTML".into());
     }
     let disclaimer = table.rows.first();
@@ -203,7 +226,7 @@ fn validate_kcv_report_table(table: &ExportClientTable, format: &str) -> Result<
 // bounded independently of the user-controlled request.limit.
 fn validate_client_table_limits(table: &ExportClientTable, format: &str) -> Result<(), String> {
     const MAX_ROWS: usize = 100_000;
-    const MAX_PDF_ROWS: usize = 1_200;
+    const MAX_PDF_ROWS: usize = 10_000;
     const MAX_COLUMNS: usize = 32;
     const MAX_CELL_BYTES: usize = 16_384;
     const MAX_TOTAL_BYTES: usize = 32_000_000;
@@ -656,7 +679,7 @@ fn kgw_export_csv_write_comment_v13(output: &mut String, label: Option<&str>, va
     output.push('\n');
 }
 
-fn write_csv(path: &Path, table: &ReportTable) -> Result<(), String> {
+fn write_csv(root: &Path, path: &Path, table: &ReportTable) -> Result<(), String> {
     // KGW_EXPORT_PHASE_B_CSV_TEMPLATE_PARITY_V13
     //
     // Python parity intent:
@@ -710,7 +733,7 @@ fn write_csv(path: &Path, table: &ReportTable) -> Result<(), String> {
         output.push('\n');
     }
 
-    secure_export_write(path, output.as_bytes())
+    write_selected(root, path, output.as_bytes())
 }
 
 fn kgw_export_html_generated_on_v16() -> String {
@@ -1066,7 +1089,7 @@ fn kgw_pdf_compact_header_font_size_v6(headers: &[String]) -> f32 {
     } else if headers.len() <= 8 { 5.65 } else { 5.25 }
 }
 
-fn write_html(path: &Path, table: &ReportTable, locale: Option<&str>) -> Result<(), String> {
+fn write_html(root: &Path, path: &Path, table: &ReportTable, locale: Option<&str>) -> Result<(), String> {
     // KGW_EXPORT_PHASE_C_HTML_TEMPLATE_PARITY_V16C
     //
     // Python parity intent:
@@ -1347,7 +1370,7 @@ fn write_html(path: &Path, table: &ReportTable, locale: Option<&str>) -> Result<
         row_count = table.rows.len(),
     );
 
-    secure_export_write(path, html.as_bytes())
+    write_selected(root, path, html.as_bytes())
 }
 
 fn kgw_pdf_color_v29(r: f32, g: f32, b: f32) -> printpdf::Color {
@@ -2173,7 +2196,7 @@ fn kgw_pdf_build_pages_v29(table: &ReportTable) -> Vec<printpdf::PdfPage> {
     pages
 }
 
-fn write_pdf(path: &Path, table: &ReportTable) -> Result<(), String> {
+fn write_pdf(root: &Path, path: &Path, table: &ReportTable) -> Result<(), String> {
     // KGW_EXPORT_PDF_HTML_PARITY_WRITE_PDF_V2
     //
     // PDF output intentionally mirrors the HTML report model:
@@ -2190,12 +2213,25 @@ fn write_pdf(path: &Path, table: &ReportTable) -> Result<(), String> {
         .with_pages(pages)
         .save(&printpdf::PdfSaveOptions::default(), &mut warnings);
 
-    secure_export_write(path, &pdf_bytes)
+    write_selected(root, path, &pdf_bytes)
 }
 
 // Preserve the existing native CSV/HTML/PDF rendering, but never open a
 // frontend-controlled destination with std::fs::write (create+truncate).
 // The shared writer pins the parent folder and CREATE_NEW's the target.
+fn write_selected(root: &Path, path: &Path, data: &[u8]) -> Result<(),String> {
+    crate::export_secure_write::write_new_export(path, root, data)
+        .map_err(crate::export_secure_write::export_error)
+}
+
+#[cfg(test)]
+fn test_export(request: ExportParityRequest) -> Result<ExportParityResult,String> {
+    let request=normalize_request(request)?;
+    let path=ensure_extension(PathBuf::from(&request.output_path), &request.format);
+    validate_output_path(&path.to_string_lossy())?;
+    render_selected(request,path,&default_user_data_dir().map_err(|e|e.to_string())?.join("exports"))
+}
+
 pub(crate) fn secure_export_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let root = default_user_data_dir()
         .map_err(|error| error.to_string())?
@@ -2422,7 +2458,7 @@ mod tests {
             "EXPORT_CLIENT_ROW_LIMIT"
         );
         let mut large_pdf = base.clone();
-        large_pdf.rows = vec![vec!["x".into()]; 1_200];
+        large_pdf.rows = vec![vec!["x".into()]; 10_000];
         assert!(validate_client_table_limits(&large_pdf, "pdf").is_ok());
         large_pdf.rows.push(vec!["x".into()]);
         assert_eq!(
@@ -2757,7 +2793,7 @@ mod tests {
                 address_filter:None,time_range:"all".into(),limit:10_000,
                 locale:Some("en".into()),client_table:Some(table.clone()),
             };
-            let result=export_report(request).expect("native export_report");
+            let result=test_export(request).expect("native export_report");
             assert_eq!(result.rows_exported,table.rows.len());
             assert_eq!(result.output_path,path.display().to_string());
             assert!(result.bytes_written>200);
@@ -2890,7 +2926,7 @@ mod tests {
                 address_filter:None,time_range:"all".into(),limit:100_000,
                 locale:Some("en".into()),client_table:Some(table.clone()),
             };
-            let output=export_report(request).expect("native explorer file");
+            let output=test_export(request).expect("native explorer file");
             assert_eq!(output.rows_exported,67);
             let body=std::fs::read(&file).expect("read generated file");
             if format=="pdf"{assert!(body.starts_with(b"%PDF-"));}

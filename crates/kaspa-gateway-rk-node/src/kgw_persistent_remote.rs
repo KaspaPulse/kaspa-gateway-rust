@@ -504,7 +504,7 @@ mod tests {
             reconnections: 0,
             connection_failures: 0,
             last_verified_at_ms: 1,
-            server_version: Some("2.1.0".into()),
+            server_version: Some("2.3.0".into()),
             last_error: None,
             local_core_started: false,
             mining_enabled: false,

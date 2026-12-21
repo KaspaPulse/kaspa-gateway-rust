@@ -1,7 +1,7 @@
 // Exact original miner payloads only; a single read returns both engines.
 // Source reader status is not a claim that mining is active.
 import init, {localRawLogValidatePair,localRawLogValidateScoped,localRawLogInstall,localRawLogRead,localRawLogInvalidate,localRawLogFresh} from "../../../generated/kgw_frontend_wasm/kgw_frontend_wasm.js";
-const nets=['testnet10'];
+const nets=['testnet10','testnet13','testnet14'];
 const engines=['cpu','gpu'];
 const state=new Map();
 const fresh=s=>s.updated!==null&&localRawLogFresh(s.updated,performance.now());
@@ -67,18 +67,18 @@ function mount(net,p){
  const items=new Map();
  const s={panel:p,root,items,updated:null,identity:null};
  for(const engine of engines){
-  const details=document.createElement('details');details.id='kgw-local-miner-'+net+'-'+engine;
+  const details=document.createElement('div');details.className='miner-log-view';details.id='kgw-local-miner-'+net+'-'+engine;
   const summary=document.createElement('summary');summary.textContent=(engine==='cpu'?'CPU':'GPU')+' '+tr('raw log','السجل الخام');
   const status=document.createElement('div');status.setAttribute('role','status');status.textContent=tr('Reading local source','قراءة المصدر المحلي');
   const copy=document.createElement('button');copy.type='button';copy.textContent=tr('Copy Log','نسخ السجل');copy.disabled=true;
   const pre=document.createElement('pre');pre.id='kgw-local-miner-output-'+net+'-'+engine;pre.dir='ltr';pre.setAttribute('aria-label',(engine==='cpu'?'CPU':'GPU')+' raw log');pre.tabIndex=0;pre.style.cssText='white-space:pre;overflow:auto;direction:ltr;text-align:left;min-height:100px;max-height:36vh;max-width:100%';
-  details.append(summary,status,copy,pre);root.append(details);
+  details.append(status,copy,pre);root.append(details);
   const item={details,summary,status,copy,pre,copyEpoch:0};items.set(engine,item);
   copy.addEventListener('click',async()=>{if(copy.disabled||!visible(details))return;if(!fresh(s)){absent(s,tr('Local log read unavailable','تعذرت قراءة السجل المحلي'));return;}const epoch=++item.copyEpoch,text=pre.textContent??'';const current=()=>state.get(net)===s&&visible(details)&&fresh(s)&&!copy.disabled&&item.copyEpoch===epoch&&pre.textContent===text;try{await navigator.clipboard.writeText(text);if(current())set(copy,tr('Copied','تم النسخ'));}catch{if(current())set(copy,tr('Copy unavailable','تعذر النسخ'));}});
-  details.addEventListener('toggle',()=>{if(details.open){if(!fresh(s))absent(s,tr('Reading local source','قراءة المصدر المحلي'));void tick();}});
+
  }
  const bridgePre=p.querySelector('pre.bridge-v7-log');if(bridgePre)p.insertBefore(root,bridgePre);else p.append(root);
- state.set(net,s);return s;
+ state.set(net,s);logTabs(net,p,s,bridgePre);return s;
 }
 function renderPair(s,r,observedAt){
  if(!localRawLogFresh(observedAt,performance.now())){absent(s,tr('Local log read unavailable','تعذرت قراءة السجل المحلي'));return;}
@@ -122,7 +122,7 @@ function tick(){
   const p=panel(net);
   const inSettings=activeOwner('managed')&&engines.some(k=>visible(rawNode(k,'raw')));
   if(!p||(!visible(p)&&!inSettings)||activeOwner('scoped'))continue;
-  const s=mount(net,p);
+  const s=mount(net,p);if(net!=='testnet10')continue;
   for(const engine of engines){const i=s.items.get(engine);set(i.summary,(engine==='cpu'?'CPU':'GPU')+' '+tr('raw log','السجل الخام'));}
   if(inSettings||[...s.items.values()].some(i=>i.details.open)){if(s.updated!==null&&!fresh(s))absent(s,tr('Local log read unavailable','تعذرت قراءة السجل المحلي'));void read(net,s);}
  }
@@ -130,4 +130,44 @@ function tick(){
 if(typeof document!=='undefined'){
  await init();localRawLogInstall('miner',tick);
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'){for(const s of state.values())absent(s,tr('Local log read unavailable','تعذرت قراءة السجل المحلي'));}});
+}
+
+function logTabs(net,p,s,bridge){
+ if(!bridge)return;
+ const bar=document.createElement('div');
+ bar.className='miner-tabs';bar.setAttribute('role','tablist');bar.setAttribute('aria-label',tr('Raw logs','السجلات الخام'));
+ s.root.prepend(bar);
+ const keys=['bridge','cpu','gpu'];
+ const buttons=keys.map(k=>{
+  const btn=document.createElement('button');btn.type='button';btn.id='raw-tab-'+net+'-'+k;
+  btn.setAttribute('role','tab');
+  btn.textContent=k==='bridge'?tr('Bridge','الجسر'):k.toUpperCase();
+  const view=k==='bridge'?bridge:s.items.get(k).details;
+  if(!view.id)view.id='raw-view-'+net+'-'+k;
+  view.setAttribute('role','tabpanel');view.setAttribute('aria-labelledby',btn.id);btn.setAttribute('aria-controls',view.id);
+  btn.onclick=()=>select(k);
+  btn.onkeydown=e=>{
+   const i=keys.indexOf(k),n={ArrowRight:(i+1)%3,ArrowLeft:(i+2)%3,Home:0,End:2}[e.key];
+   if(n===undefined)return;
+   e.preventDefault();e.stopPropagation();select(keys[n]);buttons[n].focus()
+  };
+  bar.append(btn);return btn
+ });
+ function select(key){
+  s.root.classList.toggle('engine-active',key!=='bridge');
+  bridge.classList.toggle('other-log',key!=='bridge');
+  p.querySelector('.bridge-v7-log-toolbar')?.classList.toggle('other-log',key!=='bridge');
+  buttons.forEach((btn,i)=>{btn.tabIndex=keys[i]===key?0:-1;btn.setAttribute('aria-selected',String(keys[i]===key))});
+  for(const [engine,item] of s.items){
+   item.details.hidden=engine!==key;
+   item.details.open=engine===key;
+   if(engine===key){
+    if(net!=='testnet10')unavailable(item,tr('No local miner log source','لا يوجد مصدر سجل تعدين محلي'));
+    else if(!fresh(s))absent(s,tr('Reading local source','قراءة المصدر المحلي'));
+    requestAnimationFrame(()=>{item.pre.scrollTop=item.pre.scrollHeight});
+   }
+  }
+  if(key!=='bridge'&&net==='testnet10')tick()
+ }
+ select('bridge')
 }
