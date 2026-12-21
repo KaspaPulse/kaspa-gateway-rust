@@ -8,11 +8,11 @@ pub enum Mode { InProc, Daemon, PassiveSync, Remote }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Phase { Stopped, Starting, Verified, Uncertain }
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct View { pub phase:Phase,pub node_running:bool,pub rpc_attached:bool,pub bridge_running:bool,pub synced:bool,pub peers:u64,pub last_error:Option<String> }
+pub struct View { pub verified_pid:Option<u32>,pub phase:Phase,pub node_running:bool,pub rpc_attached:bool,pub bridge_running:bool,pub synced:bool,pub peers:u64,pub last_error:Option<String> }
 #[derive(Clone)]
 pub struct Launch { pub manifest:WorkerManifest,pub data:PathBuf,pub rpc:SocketAddr,pub experimental:bool }
 #[derive(Clone,Copy)]
-struct Sample { synced:bool,peers:u64 }
+struct Sample { pid:u32,synced:bool,peers:u64 }
 trait Owner {
  fn start(&self,n:Network,p:&Launch)->io::Result<()>;
  fn poll(&self,n:Network)->io::Result<Sample>;
@@ -20,7 +20,7 @@ trait Owner {
 }
 impl Owner for RuntimeActor {
  fn start(&self,n:Network,p:&Launch)->io::Result<()> { self.start_node(n,p.manifest.clone(),p.data.clone(),p.rpc,p.experimental) }
- fn poll(&self,n:Network)->io::Result<Sample> { let o=RuntimeActor::poll(self,n)?; Ok(Sample{synced:o.synced,peers:o.connected_peers}) }
+ fn poll(&self,n:Network)->io::Result<Sample> { let o=RuntimeActor::poll(self,n)?; Ok(Sample{pid:o.socket_owner_pid,synced:o.synced,peers:o.connected_peers}) }
  fn stop(&self,n:Network)->io::Result<()> {self.stop_node(n)}
 }
 struct Slot { phase:Phase,sample:Option<(Sample,Instant)>,error:Option<String> }
@@ -31,7 +31,7 @@ impl Slot {
   let sample=self.sample.filter(|(_,t)|now.checked_duration_since(*t).is_some_and(|age|age<Duration::from_secs(10)));
   let verified=self.phase==Phase::Verified&&sample.is_some();
   let stale=self.phase==Phase::Verified&&!verified;
-  View{phase:if stale{Phase::Uncertain}else{self.phase},node_running:verified,rpc_attached:verified,bridge_running:false,synced:verified&&sample.is_some_and(|(s,_)|s.synced&&s.peers>0),peers:if verified{sample.map_or(0,|(s,_)|s.peers)}else{0},last_error:if stale{Some("RPC evidence expired; ownership retained".into())}else{self.error.clone()}}
+  View{verified_pid:sample.filter(|s|verified && s.0.pid>0).map(|s|s.0.pid),phase:if stale{Phase::Uncertain}else{self.phase},node_running:verified,rpc_attached:verified,bridge_running:false,synced:verified&&sample.is_some_and(|(s,_)|s.synced&&s.peers>0),peers:if verified{sample.map_or(0,|(s,_)|s.peers)}else{0},last_error:if stale{Some("RPC evidence expired; ownership retained".into())}else{self.error.clone()}}
  }
 }
 struct Router<O>{owner:O,catalog:HashMap<Network,Launch>,passive:HashMap<Network,Launch>,slots:HashMap<Network,Slot>}
@@ -131,7 +131,7 @@ mod tests{
  #[derive(Default)]struct Fake{starts:Cell<u32>,stops:Cell<u32>,start_fail:Cell<bool>,poll_fail:Cell<bool>,stop_fail:Cell<bool>,synced:Cell<bool>,peers:Cell<u64>}
  impl Owner for Fake{
   fn start(&self,_:Network,_:&Launch)->io::Result<()>{self.starts.set(self.starts.get()+1);if self.start_fail.get(){Err(denied("start uncertain"))}else{Ok(())}}
-  fn poll(&self,_:Network)->io::Result<Sample>{if self.poll_fail.get(){Err(denied("no RPC"))}else{Ok(Sample{synced:self.synced.get(),peers:self.peers.get()})}}
+  fn poll(&self,_:Network)->io::Result<Sample>{if self.poll_fail.get(){Err(denied("no RPC"))}else{Ok(Sample{pid:123,synced:self.synced.get(),peers:self.peers.get()})}}
   fn stop(&self,_:Network)->io::Result<()>{self.stops.set(self.stops.get()+1);if self.stop_fail.get(){Err(denied("stop uncertain"))}else{Ok(())}}
  }
  fn catalog()->HashMap<Network,Launch>{[Network::Mainnet,Network::Tn10,Network::Tn13,Network::Tn14].into_iter().map(|n|{
@@ -170,7 +170,7 @@ mod tests{
   r.owner.stop_fail.set(false);r.stop(n).unwrap();assert!(guard_remote_attach(r.view(n).phase).is_ok());
  }
  #[test]fn future_local_observation_never_ready(){
-  let t=Instant::now();let s=Slot{phase:Phase::Verified,sample:Some((Sample{synced:true,peers:1},t+Duration::from_secs(1))),error:None};
+  let t=Instant::now();let s=Slot{phase:Phase::Verified,sample:Some((Sample{pid:123,synced:true,peers:1},t+Duration::from_secs(1))),error:None};
   let v=s.view(t);assert_eq!(v.phase,Phase::Uncertain);assert!(!v.node_running&&!v.rpc_attached&&!v.synced);
  }
  #[test]fn actual_actor_adapter_no_catalog_and_close(){let root=std::env::temp_dir().join(format!("kgw-desktop-route-{}",uuid::Uuid::new_v4()));let a=root.join("art");let d=root.join("data");std::fs::create_dir_all(&a).unwrap();std::fs::create_dir_all(&d).unwrap();let actor=RuntimeActor::open(a.clone(),d.clone()).unwrap();let mut route=DesktopRuntimeAdapter::new(actor,HashMap::new());let n=Network::Mainnet;assert_eq!(route.view(n).phase,Phase::Stopped);assert!(route.start(n,Mode::Daemon,false).is_err());assert!(route.register_passive(n,catalog().remove(&n).unwrap(),"unapproved").is_err());assert!(route.refresh(n).is_err());assert!(route.stop(n).is_err());assert!(route.secure_attach(n).is_err());route.configure_secure(HashMap::new()).unwrap();assert!(route.configure_secure(HashMap::new()).is_err());assert!(route.secure_attach(n).is_err());assert_eq!(route.secure_status(n).unwrap().phase,crate::secure_remote_worker::SecurePhase::Detached);route.secure_detach(n).unwrap();route.close().unwrap();RuntimeActor::open(a,d).unwrap().close().unwrap();std::fs::remove_dir_all(root).unwrap();}

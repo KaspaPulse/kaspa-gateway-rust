@@ -31,3 +31,27 @@ function compactStatus(el){
  }
 }
 setInterval(()=>{for(const el of document.querySelectorAll('.kgw-monitor-state'))if(el.parentElement.getClientRects().length)compactStatus(el);},900);
+
+// The isolated Windows PQ host does not implement indexing or peer discovery.
+function applyPqControls() {
+ const index=document.getElementById('node-testnet14-utxoIndex');
+ if(index instanceof HTMLInputElement) {
+   if(index.checked) {
+     index.checked=false;
+     index.dispatchEvent(new Event('change',{bubbles:true}));
+   }
+   index.disabled=true;
+   index.title=t('Unavailable for the isolated TN14 node','غير متاح لعقدة TN14 المعزولة');
+ }
+ const policy=document.querySelector('[data-node-network-enabled="testnet14"]')?.closest('section')?.querySelector('div:first-child > span:last-child');
+ if(policy) {
+   const note=t('TN14 is local only. Peer connections, UTXO indexing, bridge and mining are unavailable.','شبكة TN14 محلية فقط. الاتصال بالنظراء وفهرسة UTXO والجسر والتعدين غير متاحة.');
+   if(policy.textContent!==note) policy.textContent=note;
+ }
+}
+const pqPanelObserver=new MutationObserver(applyPqControls);
+pqPanelObserver.observe(document.body,{childList:true,subtree:true});
+document.addEventListener('click',event=>{
+ if(event.target.closest?.('[data-net="testnet14"][data-node-action]')) applyPqControls();
+},true);
+applyPqControls();

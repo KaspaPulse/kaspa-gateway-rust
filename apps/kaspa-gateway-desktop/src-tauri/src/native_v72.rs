@@ -12,7 +12,8 @@ pub(super) fn active()->Result<bool,String>{Ok(lock()?.is_some())}
 fn project(s:&Session)->String{
  let v=s.route.view(s.network);
  let state=match v.phase{Phase::Verified if v.synced=>"READY",Phase::Verified=>"SYNCING",Phase::Starting=>"STARTING",Phase::Stopped=>"STOPPED",Phase::Uncertain=>"RPC_UNAVAILABLE"};
- format!("parallel-owned-self-worker status;role=node;runtime_role=node;network={};running={};node_running={};rpc_ready={};synced={};connected_peers={};semantic_readiness={state};bridge_running=false;node_mode={};same_exe=false;external_kaspad_exe=true",s.label,v.node_running,v.node_running,v.rpc_attached,v.synced,v.peers,if s.network==Network::Tn14 {"integrated-as-daemon;isolated=true"} else {"integrated-as-passive-sync"})
+ let proof = v.verified_pid.map(|pid|format!("pid={pid};readiness=READY;runtime_state=running;")).unwrap_or_default();
+ format!("parallel-owned-self-worker status;{proof}role=node;runtime_role=node;network={};running={};node_running={};rpc_ready={};synced={};connected_peers={};semantic_readiness={state};bridge_running=false;node_mode={};same_exe=false;external_kaspad_exe=true",s.label,v.node_running,v.node_running,v.rpc_attached,v.synced,v.peers,if s.network==Network::Tn14 {"integrated-as-daemon;isolated=true"} else {"integrated-as-passive-sync"})
 }
 fn open(settings:&NodeSettings)->io::Result<Session>{
  let label=settings.network.as_str().to_string();
@@ -70,6 +71,16 @@ pub(super) fn start(role:&str,settings:&NodeSettings)->Result<Option<String>,Str
             failed.route.close().map_err(|err|err.to_string())?;
             return Err(e.to_string());
         }
+    }
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(45);
+    while session.route.view(session.network).verified_pid.is_none() {
+        if std::time::Instant::now() >= deadline {
+            session.route.stop(session.network).map_err(|e|e.to_string())?;
+            guard.take().ok_or("missing TN14 owner")?.route.close().map_err(|e|e.to_string())?;
+            return Err("TN14 RPC identity could not be verified; node stopped".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let _=session.route.refresh(session.network);
     }
     return Ok(Some(project(session)));
  }
