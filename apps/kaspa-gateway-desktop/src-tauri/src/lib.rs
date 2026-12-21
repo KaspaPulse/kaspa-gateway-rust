@@ -2947,6 +2947,7 @@ fn kgw_self_worker_default_appdir(network: &str) -> String {
     let network = match network.trim().to_ascii_lowercase().as_str() {
         "testnet" | "testnet10" => "testnet10",
         "testnet13" | "tn13" => "testnet13",
+        "testnet14" | "tn14" => "testnet14",
         _ => "mainnet",
     };
 
@@ -2971,6 +2972,7 @@ fn kgw_self_worker_default_rpc(network: &str) -> &'static str {
     match network.trim().to_ascii_lowercase().as_str() {
         "testnet10" | "testnet" => "127.0.0.1:16210",
         "testnet13" | "tn13" => "127.0.0.1:16210",
+        "testnet14" | "tn14" => "127.0.0.1:16810",
         _ => "127.0.0.1:16110",
     }
 }

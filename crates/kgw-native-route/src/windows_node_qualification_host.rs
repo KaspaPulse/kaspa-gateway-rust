@@ -45,7 +45,8 @@ fn run()->Result<(),Box<dyn std::error::Error>>{
  let parent=parent_witness(r.parent_pid)?;
  let data=r.data_path.canonicalize()?;let engine=r.engine_path.canonicalize()?;let wrapper=std::env::current_exe()?.canonicalize()?;
  if engine==wrapper||engine.starts_with(&data){return Err("separate artifact root required".into())}
- let mut trace=OpenOptions::new().create_new(true).write(true).open(data.join("windows-host.bootstrap.log"))?;
+ let session=if data.join("windows-host.bootstrap.log").exists(){let path=data.join(format!("session-{}",r.nonce));std::fs::create_dir(&path)?;path}else{data.clone()};
+ let mut trace=OpenOptions::new().create_new(true).write(true).open(session.join("windows-host.bootstrap.log"))?;
  writeln!(trace,"bootstrap_verified;hashing")?;trace.flush()?;
  let _wrapper_pin=pin(&wrapper,&r.wrapper_sha256)?;let _engine_pin=pin(&engine,&r.engine_sha256)?;
  writeln!(trace,"hash_verified;allocating_console")?;trace.flush()?;ensure_parent(&parent)?;let mut console=windows_private_console::PrivateConsole::allocate_for_worker().map_err(|e|{let _=writeln!(trace,"console_error={e}");let _=trace.flush();e})?;require_pipes().map_err(|e|{let _=writeln!(trace,"pipe_error={e}");let _=trace.flush();e})?;writeln!(trace,"console_and_pipes_verified")?;trace.flush()?;
@@ -53,13 +54,13 @@ fn run()->Result<(),Box<dyn std::error::Error>>{
  writeln!(trace,"artifact_pins_and_private_job_verified")?;trace.flush()?;
  let p2p=TcpListener::bind("127.0.0.1:0")?.local_addr()?;
  let mut cmd=Command::new(&engine);let system_root=std::env::var_os("SystemRoot").ok_or("SystemRoot unavailable")?;
- let stderr=OpenOptions::new().create_new(true).write(true).open(data.join("node.stderr.log"))?;
- let stdout=OpenOptions::new().create_new(true).write(true).open(data.join("node.stdout.log"))?;
+ let stderr=OpenOptions::new().create_new(true).write(true).open(session.join("node.stderr.log"))?;
+ let stdout=OpenOptions::new().create_new(true).write(true).open(session.join("node.stdout.log"))?;
  let raw=data.to_str().ok_or("non Unicode data path")?;
  let ordinary=std::path::Path::new(raw.strip_prefix(r"\\?\").unwrap_or(raw));
  if !matches!(ordinary.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_))) || !ordinary.is_absolute() || ordinary.canonicalize()?!=data{return Err("non-equivalent local data path".into())}
  let local=ordinary.join("AppData").join("Local");let roaming=ordinary.join("AppData").join("Roaming");
- std::fs::create_dir(data.join("AppData"))?;std::fs::create_dir(&local)?;std::fs::create_dir(&roaming)?;
+ for dir in [ordinary.join("AppData"),local.clone(),roaming.clone()] { if !dir.exists(){std::fs::create_dir(&dir)?;} if !dir.is_dir() || dir.canonicalize()? != data.join(dir.strip_prefix(ordinary)?) {return Err("invalid private profile".into())} }
  cmd.env_clear().env("LOCALAPPDATA",&local).env("APPDATA",&roaming).env("SystemRoot",system_root).env("TEMP",ordinary).env("TMP",ordinary).env("USERPROFILE",ordinary).current_dir(ordinary)
   .arg("--appdir").arg(ordinary).arg(format!("--rpclisten={}",r.rpc)).arg(format!("--listen={p2p}"))
   .args(["--disable-upnp","--nodnsseed","--outpeers=0","--maxinpeers=0"]).stdin(Stdio::null()).stdout(stdout).stderr(stderr);

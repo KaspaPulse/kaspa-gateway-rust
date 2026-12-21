@@ -3604,7 +3604,7 @@ if native_v72::active()?{return Ok(true)}
 #[tauri::command(async)]
 pub fn kgw_shutdown_all_runtime_workers_v1() -> Result<String, String> {
 #[cfg(all(windows, feature="v72-native-route",not(test)))]
-if let Some(line)=native_v72::stop(None,None)?{return Ok(line)}
+let native_stopped = native_v72::stop(None,None)?;
 
     let mut workers = kgw_parallel_self_workers()
         .lock()
@@ -3619,6 +3619,8 @@ if let Some(line)=native_v72::stop(None,None)?{return Ok(line)}
     });
 
     if keys.is_empty() {
+        #[cfg(all(windows, feature="v72-native-route",not(test)))]
+        if let Some(line) = native_stopped { return Ok(line); }
         return Ok("parallel-owned-self-worker shutdown-all;stopped=0".to_string());
     }
 

@@ -103,6 +103,7 @@ official-kaspa-runtime-mainline = [
 official-kaspa-runtime-tn13 = ["tn13-native"]
 
 official-kaspa-runtime-all = [
+    "v72-native-route",
     "official-kaspa-runtime-mainline",
     "official-kaspa-runtime-tn13"
 ]
